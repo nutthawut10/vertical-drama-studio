@@ -244,6 +244,11 @@ def _render_scenes(job_id: int) -> None:
         voices = {c.id: c.voice_id for c in series.characters}
         voices_names = {c.id: c.name for c in series.characters}
         appearances = {c.id: c.appearance_prompt for c in series.characters}
+        ref_images = {
+            c.id: Path(c.reference_image_path)
+            for c in series.characters
+            if c.reference_image_path and Path(c.reference_image_path).is_file()
+        }
         folder = settings.storage_path / f"series_{series.id}" / "episodes" / str(episode.id)
         total = len(scenes)
         actual = Decimal("0")
@@ -291,6 +296,7 @@ def _render_scenes(job_id: int) -> None:
                     duration_sec=target_dur,
                     destination=raw,
                     appearance_notes=appearances.get(scene.speaker_character_id, ""),
+                    reference_image_path=ref_images.get(scene.speaker_character_id),
                     aspect_ratio="9:16",
                     quality=quality,
                 )

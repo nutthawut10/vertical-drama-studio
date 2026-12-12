@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import FastAPI, Form, Request
+from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
@@ -1570,6 +1570,48 @@ def delete_series(request: Request, series_id: int, csrf: str = Form("")):
         db.commit()
         flash(request, f"ลบซีรีส์ \"{title}\" และไฟล์วิดีโอทั้งหมดเรียบร้อยแล้ว", "ok")
         return RedirectResponse("/studio", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/studio/series/{series_id}/characters/{character_id}/upload-avatar")
+async def upload_character_avatar(
+    request: Request,
+    series_id: int,
+    character_id: int,
+    avatar: UploadFile = File(...),
+    csrf: str = Form(""),
+):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        character = db.get(SeriesCharacter, character_id)
+        if series is None or character is None or character.series_id != series.id:
+            return RedirectResponse("/studio", status_code=303)
+        raw = await avatar.read()
+        if not raw or len(raw) > 15 * 1024 * 1024:
+            flash(request, "ไฟล์รูปต้องมีขนาดไม่เกิน 15 MB", "warn")
+            return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+        try:
+            import io
+            from PIL import Image, ImageOps
+
+            with Image.open(io.BytesIO(raw)) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                im = ImageOps.fit(im, (720, 960), method=Image.Resampling.LANCZOS)
+                dest = settings.storage_path / f"series_{series.id}" / "characters" / f"{character.id}.png"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                im.save(dest, "PNG", optimize=True)
+            character.reference_image_path = str(dest)
+            db.commit()
+            flash(request, f"อัปโหลดรูปหน้า «{character.name}» เรียบร้อยแล้ว — จะถูกส่งใช้สร้างวิดีโอ I2V ทุกฉากของตัวละครนี้", "ok")
+        except Exception as exc:
+            flash(request, f"ไฟล์รูปไม่ถูกต้อง ({exc.__class__.__name__})", "danger")
+        return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
     finally:
         db.close()
 
