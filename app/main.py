@@ -62,9 +62,11 @@ from app.services.key_check import check_provider
 from app.services.social_publisher import PLATFORM_LABELS, build_caption, key_name_for, schedule_block_reason
 from app.services.character_sheet import draw_reference_sheet
 from app.services.nas_storage import (
+    clear_nas_password,
     delete_file as nas_delete_file,
     download_file as nas_download_file,
     nas_config_summary,
+    save_nas_config,
     test_connection as nas_test_connection,
     upload_file as nas_upload_file,
 )
@@ -2003,6 +2005,70 @@ def public_media(exp: int, sig: str, rel_path: str):
     return FileResponse(target)
 
 
+@app.get("/settings/nas", response_class=HTMLResponse)
+def nas_settings_page(request: Request):
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        return render_page(request, "nas_settings.html", db)
+    finally:
+        db.close()
+
+
+@app.post("/settings/nas")
+def nas_settings_save(
+    request: Request,
+    enabled: str = Form(""),
+    protocol: str = Form("synology"),
+    host: str = Form("nas.que-home.com"),
+    webdav_url: str = Form("https://nas.que-home.com"),
+    base_path: str = Form("/video/drama-studio"),
+    nas_user: str = Form(""),
+    nas_password: str = Form(""),
+    mount_path: str = Form(""),
+    keep_local: str = Form(""),
+    csrf: str = Form(""),
+):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        save_nas_config(
+            enabled=enabled == "1",
+            protocol=protocol,
+            host=host,
+            webdav_url=webdav_url,
+            base_path=base_path,
+            user=nas_user,
+            password=nas_password,
+            mount_path=mount_path,
+            keep_local=keep_local == "1",
+        )
+        flash(request, "บันทึกการตั้งค่า NAS แล้ว (มีผลทันทีโดยไม่ต้องรีสตาร์ทเซิร์ฟเวอร์)", "ok")
+        return RedirectResponse("/settings/nas", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/settings/nas/clear-password")
+def nas_clear_password_route(request: Request, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        clear_nas_password()
+        flash(request, "ลบรหัสผ่าน NAS ที่บันทึกไว้แล้ว", "ok")
+        return RedirectResponse("/settings/nas", status_code=303)
+    finally:
+        db.close()
+
+
 @app.post("/settings/nas/test")
 def nas_test_route(request: Request, csrf: str = Form("")):
     db = db_session()
@@ -2013,7 +2079,7 @@ def nas_test_route(request: Request, csrf: str = Form("")):
             return go_login()
         ok, message = nas_test_connection()
         flash(request, message, "ok" if ok else "warn")
-        return RedirectResponse("/settings/vault", status_code=303)
+        return RedirectResponse("/settings/nas", status_code=303)
     finally:
         db.close()
 

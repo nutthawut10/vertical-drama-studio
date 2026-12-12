@@ -23,6 +23,7 @@
         <a href="/videos" class="{% if active_path.startswith('/videos') %}active{% endif %}">คลังวิดีโอ</a>
         <a href="/queue" class="{% if active_path.startswith('/queue') %}active{% endif %}">คิวงาน</a>
         <a href="/settings/vault" class="{% if active_path.startswith('/settings/vault') %}active{% endif %}">เชื่อมต่อ API</a>
+        <a href="/settings/nas" class="{% if active_path.startswith('/settings/nas') %}active{% endif %}">NAS</a>
         <a href="/settings/account" class="{% if active_path.startswith('/settings/account') %}active{% endif %}">บัญชี</a>
         {% if user.role == 'admin' %}
           <a href="/admin" class="{% if active_path.startswith('/admin') %}active{% endif %}">ระบบ</a>

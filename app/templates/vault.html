@@ -28,10 +28,13 @@
         <span class="badge gray">รอตั้งค่า NAS_USER / NAS_PASSWORD / NAS_ENABLED=true ใน .env</span>
       {% endif %}
     </div>
-    <form method="post" action="/settings/nas/test" style="margin:0">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-quiet btn-small" type="submit">ทดสอบเชื่อมต่อ NAS</button>
-    </form>
+    <div class="row">
+      <a class="btn-ios-quiet btn-small" href="/settings/nas">ตั้งค่า NAS</a>
+      <form method="post" action="/settings/nas/test" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn-ios-quiet btn-small" type="submit">ทดสอบเชื่อมต่อ NAS</button>
+      </form>
+    </div>
   </div>
 </div>
 <div class="grid-2 mt-16">
