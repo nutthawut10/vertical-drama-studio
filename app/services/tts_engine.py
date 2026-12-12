@@ -54,11 +54,45 @@ VOICE_OPTIONS = [
     ("en-US-AriaNeural", "English Female · Aria (Expressive)", "en"),
     ("en-US-GuyNeural", "English Male · Guy", "en"),
     ("en-US-AndrewNeural", "English Male · Andrew (Warm)", "en"),
+    ("gateway-th", "ไทย · Colab GPU (MMS-TTS ผ่าน AI Gateway)", "th"),
+    ("gateway-en", "English · Colab GPU (MMS-TTS via AI Gateway)", "en"),
 ]
 
 
 def _lang_for_voice(voice: str) -> str:
-    return "en" if str(voice or "").lower().startswith("en-") else "th"
+    v = str(voice or "").lower()
+    return "en" if v.startswith("en-") or v == "gateway-en" else "th"
+
+
+def _gateway_tts(text: str, lang: str, key: str, origin: str, destination: Path, speed: float = 1.0) -> bool:
+    """เรียก POST /v1/audio/speech บน AI Gateway (ปลายทางคือ Colab GPU) แล้วแปลง WAV -> MP3."""
+    if not key.strip():
+        return False
+    try:
+        r = httpx.post(
+            f"{origin.rstrip('/')}/v1/audio/speech",
+            headers={"Authorization": f"Bearer {key.strip()}"},
+            json={"input": text, "language": lang, "speed": speed},
+            timeout=300,
+        )
+    except httpx.HTTPError:
+        return False
+    if r.status_code != 200 or not r.content:
+        return False
+    wav = destination.with_suffix(".gw.wav")
+    wav.write_bytes(r.content)
+    ffmpeg = shutil.which("ffmpeg")
+    try:
+        if ffmpeg:
+            subprocess.run([ffmpeg, "-y", "-i", str(wav), "-ar", "24000", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "160k", str(destination)],
+                           check=True, capture_output=True)
+        else:
+            return False
+    except Exception:
+        return False
+    finally:
+        wav.unlink(missing_ok=True)
+    return destination.exists() and destination.stat().st_size > 0
 
 
 def direct_voice_with_llm(
@@ -295,6 +329,12 @@ def synthesize(
 
     lang = _lang_for_voice(voice)
     spoken, emotion, rate, pitch = direct_voice_with_llm(raw_spoken, ai_gateway_key, ai_gateway_url, language=lang)
+
+    if str(voice or "").startswith("gateway-"):
+        if _gateway_tts(spoken, lang, ai_gateway_key, ai_gateway_url, destination):
+            _master_voice(destination)
+            return "gateway-mms"
+        voice = "th-TH-PremwadeeNeural" if lang == "th" else "en-US-JennyNeural"  # fallback: Colab ออฟไลน์
 
     if eleven_key.strip() and _elevenlabs(eleven_key.strip(), spoken, voice, destination):
         _master_voice(destination)
