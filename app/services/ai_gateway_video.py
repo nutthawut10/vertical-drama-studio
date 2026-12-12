@@ -1,23 +1,53 @@
 from __future__ import annotations
 
+import math
+import shutil
 import time
 from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
 
+from app.services.ffmpeg_composer import stitch_shots_crossfade, upscale_and_match
+
 GATEWAY_ORIGIN = "https://ai.nutthawut.dev"
+
+QUALITY_STEPS = {
+    "fast": 20,
+    "production": 28,
+    "ss_cinema": 36,
+}
+
 NEGATIVE_PROMPT_DEFAULT = (
-    "blurry, low quality, distorted face, extra limbs, watermark, text overlay, subtitles, "
-    "logo, cartoon, deformed, flickering, oversaturated"
+    "cartoon, anime, 3d render, cgi, illustration, painting, plastic skin, wax figure, "
+    "doll face, uncanny valley, deformed face, distorted anatomy, extra fingers, extra limbs, "
+    "mutated hands, crossed eyes, blurry, low resolution, compression artifacts, flicker, "
+    "watermark, text overlay, subtitles, caption, logo, oversaturated, neon glitch"
+)
+
+_SHOT_ANGLES = (
+    "establishing medium-wide shot, gentle dolly push-in",
+    "over-the-shoulder medium close-up, shallow depth of field",
+    "intimate tight close-up focusing on real human facial emotion and eyes",
+    "side-profile cinematic angle, subtle handheld breathing motion",
 )
 
 
-def snap_wan_frames(duration_sec: int, fps: int = 16) -> int:
+def snap_wan_frames(duration_sec: float, fps: int = 16) -> int:
     """แปลงความยาว (วินาที) เป็น num_frames ของ Wan2.1 (17–81, snap 4k+1)."""
-    raw = max(17, min(int(duration_sec or 3) * fps + 1, 81))
+    raw = max(17, min(int(round(max(1.0, float(duration_sec or 4.0)) * fps)) + 1, 81))
     snapped = ((raw - 1) // 4) * 4 + 1
     return max(17, min(snapped, 81))
+
+
+def split_scene_durations(total_sec: int, max_shot_sec: float = 5.0) -> list[float]:
+    """แบ่งฉากยาว (เช่น 12 วิ) เป็นหลาย shot ย่อยที่แต่ละ shot ไม่เกิน max_shot_sec."""
+    total = max(2.0, min(float(total_sec or 4), 25.0))
+    if total <= max_shot_sec:
+        return [total]
+    count = int(math.ceil(total / max_shot_sec))
+    per_shot = round(total / count, 2)
+    return [per_shot for _ in range(count)]
 
 
 def enhance_prompt_via_gateway(
@@ -25,20 +55,26 @@ def enhance_prompt_via_gateway(
     api_key: str,
     visual_prompt: str,
     appearance_notes: str = "",
+    shot_hint: str = "",
     origin: str = GATEWAY_ORIGIN,
 ) -> str:
-    """แปลและเรียบเรียงพรอมป์ภาษาไทยเป็นภาษาอังกฤษสำหรับ Wan2.1 ผ่าน AI Gateway ฟรี."""
+    """สร้าง SS-class photorealistic human cinema prompt ภาษาอังกฤษสำหรับ Wan2.1 ผ่าน AI Gateway."""
     base = visual_prompt.strip()
     if appearance_notes.strip():
-        base = f"{base}\nCharacter consistency notes: {appearance_notes.strip()}"
+        base = f"{base}\nCharacter consistency lock: {appearance_notes.strip()}"
+    if shot_hint:
+        base = f"{base}\nShot direction: {shot_hint}"
     if not api_key:
-        return base[:1500]
+        return _cinema_suffix(base)[:1500]
     system_prompt = (
-        "You are a vertical short-drama cinematographer. Convert the user's scene description "
-        "(which may be in Thai or English) into ONE concise, vivid English prompt (max 110 words) "
-        "optimized for Wan2.1 text-to-video in 9:16 vertical format. Keep character appearance consistent "
-        "if provided. Include camera framing, lighting, emotion, and natural motion. "
-        "Do NOT include subtitles, captions, text on screen, or explanations. Output the prompt only."
+        "You are an elite Thai cinema director of photography writing prompts for realistic live-action "
+        "vertical 9:16 drama video generation. Convert the scene description (Thai or English) into ONE "
+        "vivid English prompt (90-120 words) depicting REAL LIVE-ACTION HUMAN ACTORS (never CGI, cartoon, "
+        "or plastic skin). Explicitly include: natural human skin texture with subtle pores, authentic "
+        "Thai facial features matching character lock, natural eye catchlights, realistic hair strands, "
+        "natural fabric folds, emotional micro-expressions, shot framing, camera movement, lens look "
+        "(ARRI Alexa 35, 85mm f/1.8 lens, natural bokeh, volumetric soft lighting), and subtle realistic motion. "
+        "No subtitles, no text on screen, no markdown. Output the English prompt only."
     )
     for model_name in ("gemini-2.5-flash", "auto"):
         try:
@@ -49,9 +85,9 @@ def enhance_prompt_via_gateway(
                     "model": model_name,
                     "messages": [
                         {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": base[:2000]},
+                        {"role": "user", "content": base[:2200]},
                     ],
-                    "temperature": 0.5,
+                    "temperature": 0.45,
                     "max_tokens": 1200,
                 },
                 timeout=45,
@@ -60,10 +96,20 @@ def enhance_prompt_via_gateway(
                 data = resp.json() if resp.content else {}
                 content = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
                 if content:
-                    return content[:1500]
+                    return _cinema_suffix(content)[:1500]
         except httpx.HTTPError:
             continue
-    return base[:1500]
+    return _cinema_suffix(base)[:1500]
+
+
+def _cinema_suffix(prompt: str) -> str:
+    lower = prompt.lower()
+    if "arri alexa" in lower or "live-action" in lower or "photorealistic" in lower:
+        return prompt
+    return (
+        f"{prompt}. Live-action photorealistic cinema, real human actors, natural skin pores and texture, "
+        "shot on ARRI Alexa 35, 85mm f/1.8, soft filmic lighting, shallow depth of field, 4k film grain."
+    )
 
 
 def _allowed_url(url: str, origin: str) -> bool:
@@ -72,47 +118,33 @@ def _allowed_url(url: str, origin: str) -> bool:
     return parsed.scheme in {"https", "http"} and parsed.hostname == expected.hostname
 
 
-def try_generate_colab_video(
+def _generate_single_shot(
     *,
     api_key: str,
     prompt: str,
-    duration_sec: int,
+    duration_sec: float,
     destination: Path,
-    appearance_notes: str = "",
-    aspect_ratio: str = "9:16",
-    num_steps: int = 20,
-    origin: str = GATEWAY_ORIGIN,
-    max_wait_sec: int = 660,
-    poll_interval_sec: int = 10,
-) -> tuple[bool, str]:
-    """ส่งงานสร้างวิดีโอแบบ Async ไปที่ ai.nutthawut.dev (Colab L4 · Wan2.1-T2V-1.3B)."""
-    api_key = api_key.strip()
-    if not api_key:
-        return False, "ยังไม่มีคีย์ AI Gateway (ai.nutthawut.dev) จึงเรนเดอร์พรีวิวในเครื่อง"
-
-    origin = origin.rstrip("/")
+    aspect_ratio: str,
+    num_steps: int,
+    origin: str,
+    max_wait_sec: int,
+    poll_interval_sec: int,
+) -> tuple[bool, str, str]:
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    final_prompt = enhance_prompt_via_gateway(
-        api_key=api_key,
-        visual_prompt=prompt,
-        appearance_notes=appearance_notes,
-        origin=origin,
-    )
     num_frames = snap_wan_frames(duration_sec)
     payload = {
         "model": "wan2.1-t2v-1.3b",
-        "prompt": final_prompt,
+        "prompt": prompt,
         "aspect_ratio": aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1"} else "9:16",
         "num_frames": num_frames,
-        "num_steps": max(12, min(int(num_steps or 20), 40)),
+        "num_steps": max(12, min(int(num_steps or 36), 40)),
         "negative_prompt": NEGATIVE_PROMPT_DEFAULT,
         "enhance_prompt": False,
     }
-
     try:
-        submitted = httpx.post(f"{origin}/v1/videos", headers=headers, json=payload, timeout=40)
+        submitted = httpx.post(f"{origin}/v1/videos", headers=headers, json=payload, timeout=45)
     except httpx.HTTPError as exc:
-        return False, f"ติดต่อ AI Gateway ไม่สำเร็จ ({exc.__class__.__name__}) ใช้พรีวิวในเครื่อง"
+        return False, f"ติดต่อ AI Gateway ไม่สำเร็จ ({exc.__class__.__name__})", ""
 
     if submitted.status_code == 503:
         detail = ""
@@ -120,9 +152,9 @@ def try_generate_colab_video(
             detail = str((submitted.json() or {}).get("detail") or "")
         except Exception:
             pass
-        return False, f"Colab Video Node ออฟไลน์ ({detail or 'กำลังปลุกเครื่อง'}) ใช้พรีวิวในเครื่อง"
+        return False, f"Colab Video Node ออฟไลน์ ({detail or 'กำลังปลุกเครื่อง'})", ""
     if submitted.status_code >= 400:
-        return False, f"AI Gateway ตอบ {submitted.status_code} ใช้พรีวิวในเครื่อง"
+        return False, f"AI Gateway ตอบ {submitted.status_code}", ""
 
     job = submitted.json() if submitted.content else {}
     job_id = str(job.get("id") or "")
@@ -130,7 +162,7 @@ def try_generate_colab_video(
     if polling_url.startswith("/"):
         polling_url = f"{origin}{polling_url}"
     if not polling_url or not _allowed_url(polling_url, origin):
-        return False, "AI Gateway ไม่คืนที่อยู่ติดตามงาน ใช้พรีวิวในเครื่อง"
+        return False, "AI Gateway ไม่คืนที่อยู่ติดตามงาน", job_id
 
     deadline = time.monotonic() + max_wait_sec
     while time.monotonic() < deadline:
@@ -145,7 +177,7 @@ def try_generate_colab_video(
         status = str(body.get("status") or "")
         if status in {"failed", "cancelled", "expired"}:
             err = str(body.get("error") or status)[:120]
-            return False, f"Colab L4 จบงานไม่สำเร็จ ({err}) ใช้พรีวิวในเครื่อง"
+            return False, f"Colab L4 จบงานไม่สำเร็จ ({err})", job_id
         if status != "completed":
             continue
 
@@ -153,20 +185,105 @@ def try_generate_colab_video(
         if video_url.startswith("/"):
             video_url = f"{origin}{video_url}"
         if not video_url or not _allowed_url(video_url, origin):
-            return False, "AI Gateway ไม่คืนลิงก์วิดีโอ ใช้พรีวิวในเครื่อง"
-
+            return False, "AI Gateway ไม่คืนลิงก์วิดีโอ", job_id
         try:
-            dl = httpx.get(video_url, headers=headers, timeout=120, follow_redirects=True)
+            dl = httpx.get(video_url, headers=headers, timeout=180, follow_redirects=True)
             dl.raise_for_status()
         except httpx.HTTPError:
-            return False, "ดาวน์โหลดไฟล์จาก AI Gateway ไม่สำเร็จ ใช้พรีวิวในเครื่อง"
+            return False, "ดาวน์โหลดไฟล์จาก AI Gateway ไม่สำเร็จ", job_id
         if len(dl.content) < 1000:
-            return False, "ไฟล์วิดีโอจาก AI Gateway มีขนาดผิดปกติ ใช้พรีวิวในเครื่อง"
+            return False, "ไฟล์วิดีโอจาก AI Gateway มีขนาดผิดปกติ", job_id
 
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(dl.content)
         dur = body.get("duration_s")
         node = body.get("node_name") or "colab-video-ads"
-        return True, f"เรนเดอร์ Wan2.1 ผ่าน {node} (job {job_id[:8]}{f' · {dur}s' if dur else ''})"
+        return True, f"{node} ({dur or duration_sec}s)", job_id
 
-    return False, f"รอผลจาก Colab L4 เกินเวลา ({max_wait_sec // 60} นาที) ใช้พรีวิวในเครื่อง"
+    return False, f"รอผลจาก Colab L4 เกินเวลา ({max_wait_sec // 60} นาที)", job_id
+
+
+def try_generate_colab_video(
+    *,
+    api_key: str,
+    prompt: str,
+    duration_sec: int,
+    destination: Path,
+    appearance_notes: str = "",
+    aspect_ratio: str = "9:16",
+    num_steps: int | None = None,
+    quality: str = "ss_cinema",
+    origin: str = GATEWAY_ORIGIN,
+    max_wait_sec: int = 900,
+    poll_interval_sec: int = 10,
+) -> tuple[bool, str]:
+    """สร้างวิดีโอระดับ SS-class ผ่าน ai.nutthawut.dev พร้อม Multi-shot chaining สำหรับฉากยาว (>5 วิ)."""
+    api_key = api_key.strip()
+    if not api_key:
+        return False, "ยังไม่มีคีย์ AI Gateway (ai.nutthawut.dev) จึงเรนเดอร์พรีวิวในเครื่อง"
+
+    origin = origin.rstrip("/")
+    steps = num_steps if num_steps is not None else QUALITY_STEPS.get(quality, 36)
+    shot_durations = split_scene_durations(duration_sec, max_shot_sec=5.0)
+    if len(shot_durations) == 1:
+        en_prompt = enhance_prompt_via_gateway(
+            api_key=api_key,
+            visual_prompt=prompt,
+            appearance_notes=appearance_notes,
+            origin=origin,
+        )
+        ok, info, job_id = _generate_single_shot(
+            api_key=api_key,
+            prompt=en_prompt,
+            duration_sec=shot_durations[0],
+            destination=destination,
+            aspect_ratio=aspect_ratio,
+            num_steps=steps,
+            origin=origin,
+            max_wait_sec=max_wait_sec,
+            poll_interval_sec=poll_interval_sec,
+        )
+        if not ok:
+            return False, f"{info} ใช้พรีวิวในเครื่อง"
+        return True, f"SS Cinema Wan2.1 ผ่าน {info} ({steps} steps · job {job_id[:8]})"
+
+    # Multi-shot chaining สำหรับฉากยาว (> 5 วินาที)
+    work_dir = destination.parent / f".shots_{destination.stem}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    shot_paths: list[Path] = []
+    job_ids: list[str] = []
+    try:
+        for idx, dur in enumerate(shot_durations):
+            angle = _SHOT_ANGLES[idx % len(_SHOT_ANGLES)]
+            en_prompt = enhance_prompt_via_gateway(
+                api_key=api_key,
+                visual_prompt=prompt,
+                appearance_notes=appearance_notes,
+                shot_hint=f"Shot {idx + 1}/{len(shot_durations)}: {angle}",
+                origin=origin,
+            )
+            shot_raw = work_dir / f"shot_{idx + 1:02d}_raw.mp4"
+            shot_up = work_dir / f"shot_{idx + 1:02d}.mp4"
+            ok, info, job_id = _generate_single_shot(
+                api_key=api_key,
+                prompt=en_prompt,
+                duration_sec=dur,
+                destination=shot_raw,
+                aspect_ratio=aspect_ratio,
+                num_steps=steps,
+                origin=origin,
+                max_wait_sec=max_wait_sec,
+                poll_interval_sec=poll_interval_sec,
+            )
+            if not ok:
+                return False, f"Shot {idx + 1}/{len(shot_durations)} ไม่สำเร็จ ({info}) ใช้พรีวิวในเครื่อง"
+            upscale_and_match(shot_raw, dur, shot_up, 720, 1280)
+            shot_paths.append(shot_up)
+            job_ids.append(job_id[:6])
+        stitch_shots_crossfade(shot_paths, destination, fade_sec=0.35)
+        return (
+            True,
+            f"Multi-Shot SS Cinema ({len(shot_paths)} shots · {duration_sec}s · {steps} steps · jobs {','.join(job_ids)})",
+        )
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)

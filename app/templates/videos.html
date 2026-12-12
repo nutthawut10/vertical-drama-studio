@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}คลังวิดีโอ — Drama Studio{% endblock %}
+{% block content %}
+<div class="studio-header">
+  <div>
+    <h1 style="margin:0">คลังวิดีโอ</h1>
+    <p class="muted" style="margin:4px 0 0">จัดการไฟล์วิดีโอทั้งหมด <strong>{{ items|length }}</strong> ตอน · พื้นที่รวมในเครื่อง <strong>{{ "%.2f"|format(total_mb) }} MB</strong></p>
+  </div>
+  <div class="row">
+    <a class="btn-ios-quiet btn-small" href="/settings/vault">ตั้งค่า NAS</a>
+    <a class="btn-ios-primary btn-small" href="/studio">+ สร้างซีรีส์ใหม่</a>
+  </div>
+</div>
+
+<div class="status-strip mt-16">
+  <div class="row">
+    <strong>พื้นที่จัดเก็บ NAS (<code>{{ nas_info.host }}</code>)</strong>
+    {% if nas_info.enabled and nas_info.configured %}
+      <span class="badge green">เชื่อมต่อแล้ว · {{ nas_info.base_path }}</span>
+    {% elif nas_info.configured %}
+      <span class="badge orange">รอเปิด NAS_ENABLED=true</span>
+    {% else %}
+      <span class="badge gray">โหมดเก็บในเครื่อง · ตั้งค่า NAS ใน .env เพื่อซิงค์อัตโนมัติ</span>
+    {% endif %}
+  </div>
+  <form method="post" action="/settings/nas/test" style="margin:0">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn-ios-quiet btn-small" type="submit">ทดสอบ NAS</button>
+  </form>
+</div>
+
+<form class="row mt-16" method="get" action="/videos">
+  <input name="q" value="{{ q }}" placeholder="ค้นชื่อตอน..." aria-label="ค้นหาชื่อตอน" style="max-width:280px">
+  <select name="series_id" aria-label="กรองตามซีรีส์" style="max-width:220px">
+    <option value="">ทุกซีรีส์</option>
+    {% for s in series_list %}
+      <option value="{{ s.id }}" {% if selected_series == (s.id|string) %}selected{% endif %}>{{ s.title }}</option>
+    {% endfor %}
+  </select>
+  <button class="btn-ios-quiet btn-small" type="submit">กรอง</button>
+  {% if q or selected_series %}<a class="tiny" href="/videos">ล้างตัวกรอง</a>{% endif %}
+</form>
+
+<div class="video-grid mt-24">
+  {% for item in items %}
+  <article class="ios-card video-card">
+    <div class="video-thumb">
+      {% if item.v9 %}
+        <video controls preload="metadata" playsinline src="/media/{{ item.v9 }}"></video>
+      {% elif item.v16 %}
+        <video controls preload="metadata" playsinline src="/media/{{ item.v16 }}"></video>
+      {% endif %}
+      <span class="video-dur-pill">{{ item.duration_sec }}s · {{ item.scene_count }} ฉาก</span>
+    </div>
+    <div class="video-body">
+      <div class="row" style="justify-content:space-between">
+        <span class="badge gray">{{ item.series.title[:22] }}</span>
+        <span class="tiny">{{ "%.2f"|format(item.size_mb) }} MB</span>
+      </div>
+      <h3 style="margin:8px 0 6px;font-size:16px">ตอน {{ item.episode.episode_number }} · {{ item.episode.title }}</h3>
+      <div class="row mt-8">
+        {% if item.v9 %}<a class="btn-ios-quiet btn-small" href="/media/{{ item.v9 }}" download>9:16</a>{% endif %}
+        {% if item.v4 %}<a class="btn-ios-quiet btn-small" href="/media/{{ item.v4 }}" download>4:5</a>{% endif %}
+        {% if item.v16 %}<a class="btn-ios-quiet btn-small" href="/media/{{ item.v16 }}" download>16:9</a>{% endif %}
+        <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ item.episode.id }}/subtitles.srt" download>.srt</a>
+      </div>
+      <div class="row mt-12" style="justify-content:space-between">
+        <a class="btn-ios-primary btn-small" href="/studio/episodes/{{ item.episode.id }}">เปิดห้องตัดต่อ</a>
+        <div class="row">
+          <form method="post" action="/videos/{{ item.episode.id }}/sync-nas" style="margin:0">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button class="btn-ios-quiet btn-small" type="submit">ซิงค์ NAS</button>
+          </form>
+          <form method="post" action="/videos/{{ item.episode.id }}/delete-files" style="margin:0" onsubmit="return confirm('ลบไฟล์วิดีโอของตอนนี้หรือไม่? (บทและฉากยังอยู่ครบ)')">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button class="btn-ios-danger btn-small" type="submit">ลบไฟล์</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </article>
+  {% else %}
+  <article class="ios-card" style="grid-column:1/-1;text-align:center;padding:40px">
+    <h3 style="margin-top:0">ยังไม่มีไฟล์วิดีโอที่เรนเดอร์เสร็จ</h3>
+    <p class="muted">เปิดซีรีส์แล้วกด "เรนเดอร์ด้วย Colab L4" หรือ "พรีวิวในเครื่อง" เพื่อให้ไฟล์มาแสดงที่นี่</p>
+    <a class="btn-ios-primary btn-small mt-8" href="/studio">ไปที่หน้าซีรีส์</a>
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}

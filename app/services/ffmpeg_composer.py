@@ -369,3 +369,57 @@ def upscale_and_match(
         ]
     )
     shutil.move(str(tmp), str(dest))
+
+
+def stitch_shots_crossfade(shots: list[Path], dest: Path, fade_sec: float = 0.35) -> None:
+    """ต่อหลาย shot เข้าด้วยกันแบบ crossfade เนียนตาสำหรับฉากยาว."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not shots:
+        raise ValueError("No shots to stitch")
+    if len(shots) == 1:
+        shutil.copyfile(shots[0], dest)
+        return
+    args = [ffmpeg_path(), "-y"]
+    for shot in shots:
+        args.extend(["-i", str(shot)])
+    durations = [max(1.0, probe_duration(s)) for s in shots]
+    filters: list[str] = []
+    cur_label = "[0:v]"
+    offset = max(0.2, durations[0] - fade_sec)
+    for i in range(1, len(shots)):
+        out_label = f"[v{i}]"
+        f = min(fade_sec, durations[i] * 0.25, durations[i - 1] * 0.25)
+        filters.append(f"{cur_label}[{i}:v]xfade=transition=fade:duration={f:.3f}:offset={offset:.3f}{out_label}")
+        cur_label = out_label
+        offset = max(offset + 0.2, offset + durations[i] - f)
+    args.extend([
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        cur_label,
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=channel_layout=stereo:sample_rate=44100",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-shortest",
+        str(dest),
+    ])
+    try:
+        _run(args)
+    except subprocess.CalledProcessError:
+        # Fallback: simple concat if xfade fails on odd codec/fps
+        lst = dest.with_suffix(".concat.txt")
+        lst.write_text("\n".join(f"file '{p.as_posix()}'" for p in shots), encoding="utf-8")
+        try:
+            _run([
+                ffmpeg_path(), "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(dest),
+            ])
+        finally:
+            lst.unlink(missing_ok=True)

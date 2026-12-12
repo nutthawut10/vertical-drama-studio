@@ -27,6 +27,15 @@ class Settings(BaseSettings):
     seed_demo: bool = True
     openrouter_enabled: bool = False
     ai_gateway_url: str = "https://ai.nutthawut.dev"
+    nas_enabled: bool = False
+    nas_host: str = "nas.que-home.com"
+    nas_protocol: str = "synology"
+    nas_webdav_url: str = "https://nas.que-home.com"
+    nas_user: str = ""
+    nas_password: str = ""
+    nas_base_path: str = "/video/drama-studio"
+    nas_mount_path: str = ""
+    nas_keep_local_copy: bool = True
     redis_url: str = "redis://127.0.0.1:6379/0"
 
     @property

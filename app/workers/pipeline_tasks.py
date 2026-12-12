@@ -15,6 +15,7 @@ from app.security import decrypt_secret
 from app.services.ai_gateway_video import try_generate_colab_video
 from app.services.character_sheet import draw_reference_sheet
 from app.services.ffmpeg_composer import burn_master, export_ratios, mix_voice, render_animatic, upscale_and_match
+from app.services.nas_storage import upload_many
 from app.services.llm_scriptwriter import (
     DraftCharacter,
     write_episode_local,
@@ -349,6 +350,17 @@ def _merge(job_id: int) -> None:
         episode.final_video_4_5 = str(out_4_5)
         episode.final_video_16_9 = str(out_16_9)
         db.commit()
+        try:
+            root = settings.storage_path.resolve()
+            pairs = []
+            for p in (master, out_4_5, out_16_9):
+                if p.is_file():
+                    rel = p.resolve().relative_to(root).as_posix()
+                    pairs.append((p, rel))
+            if pairs:
+                upload_many(pairs)
+        except Exception:
+            pass
     finally:
         db.close()
 

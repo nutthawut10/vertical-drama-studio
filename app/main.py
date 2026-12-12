@@ -61,6 +61,13 @@ from app.services.llm_scriptwriter import (
 from app.services.key_check import check_provider
 from app.services.social_publisher import PLATFORM_LABELS, build_caption, key_name_for, schedule_block_reason
 from app.services.character_sheet import draw_reference_sheet
+from app.services.nas_storage import (
+    delete_file as nas_delete_file,
+    download_file as nas_download_file,
+    nas_config_summary,
+    test_connection as nas_test_connection,
+    upload_file as nas_upload_file,
+)
 from app.services.video_providers import VIDEO_PROVIDERS, estimate_scene_cost, provider_choices
 from app.workers.pipeline_tasks import start_worker, stop_worker
 
@@ -179,6 +186,7 @@ def render_page(request: Request, name: str, db: Session, **extra):
         "status_labels": _STATUS_LABELS,
         "openrouter_enabled": settings.openrouter_enabled,
         "ai_gateway_url": settings.ai_gateway_url.rstrip("/"),
+        "nas_info": nas_config_summary(),
     }
     context.update(extra)
     return templates.TemplateResponse(request, name, context)
@@ -1092,8 +1100,8 @@ _STALE_KEY_NOTES = (
 
 
 def _snap_duration(provider: str, duration_sec: int) -> int:
-    spec = VIDEO_PROVIDERS.get(provider, VIDEO_PROVIDERS["kling_omni"])
-    raw = max(2, min(int(duration_sec or 6), 10))
+    spec = VIDEO_PROVIDERS.get(provider, VIDEO_PROVIDERS["colab_wan21"])
+    raw = max(2, min(int(duration_sec or 4), 20))
     return min(spec.allowed_durations, key=lambda item: (abs(item - raw), -item))
 
 
@@ -1975,6 +1983,150 @@ def public_media(exp: int, sig: str, rel_path: str):
     return FileResponse(target)
 
 
+@app.post("/settings/nas/test")
+def nas_test_route(request: Request, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        ok, message = nas_test_connection()
+        flash(request, message, "ok" if ok else "warn")
+        return RedirectResponse("/settings/vault", status_code=303)
+    finally:
+        db.close()
+
+
+def _video_size_bytes(path_str: str | None) -> int:
+    if not path_str:
+        return 0
+    p = Path(path_str)
+    return p.stat().st_size if p.is_file() else 0
+
+
+@app.get("/videos", response_class=HTMLResponse)
+def videos_library(request: Request, q: str = "", series_id: str = ""):
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series_list = (
+            db.query(SeriesProject)
+            .filter(SeriesProject.user_id == user.id)
+            .order_by(SeriesProject.id.desc())
+            .all()
+        )
+        ep_query = (
+            db.query(Episode)
+            .join(SeriesProject)
+            .options(joinedload(Episode.series), joinedload(Episode.scenes))
+            .filter(SeriesProject.user_id == user.id)
+            .order_by(Episode.id.desc())
+        )
+        if series_id.isdigit():
+            ep_query = ep_query.filter(Episode.series_id == int(series_id))
+        if q.strip():
+            like = f"%{q.strip()}%"
+            ep_query = ep_query.filter(Episode.title.like(like))
+        items = []
+        total_bytes = 0
+        for ep in ep_query.all():
+            v9 = _rel(ep.final_video_9_16)
+            v4 = _rel(ep.final_video_4_5)
+            v16 = _rel(ep.final_video_16_9)
+            size_b = (
+                _video_size_bytes(ep.final_video_9_16)
+                + _video_size_bytes(ep.final_video_4_5)
+                + _video_size_bytes(ep.final_video_16_9)
+            )
+            total_bytes += size_b
+            if v9 or v4 or v16:
+                dur = sum(int(s.duration_sec or 0) for s in ep.scenes)
+                items.append({
+                    "episode": ep,
+                    "series": ep.series,
+                    "v9": v9,
+                    "v4": v4,
+                    "v16": v16,
+                    "size_mb": round(size_b / (1024 * 1024), 2),
+                    "duration_sec": dur,
+                    "scene_count": len(ep.scenes),
+                })
+        return render_page(
+            request,
+            "videos.html",
+            db,
+            items=items,
+            series_list=series_list,
+            total_mb=round(total_bytes / (1024 * 1024), 2),
+            q=q,
+            selected_series=series_id,
+        )
+    finally:
+        db.close()
+
+
+@app.post("/videos/{episode_id}/sync-nas")
+def video_sync_nas(request: Request, episode_id: int, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/videos", status_code=303)
+        uploaded = 0
+        failed = []
+        for path_str in (episode.final_video_9_16, episode.final_video_4_5, episode.final_video_16_9):
+            if not path_str:
+                continue
+            p = Path(path_str)
+            rel = _rel(path_str)
+            if p.is_file() and rel:
+                ok, detail = nas_upload_file(p, rel)
+                if ok:
+                    uploaded += 1
+                else:
+                    failed.append(detail)
+        if uploaded:
+            flash(request, f"ซิงค์ไฟล์ขึ้น NAS ({settings.nas_host}) สำเร็จ {uploaded} ไฟล์", "ok")
+        else:
+            flash(request, f"ยังไม่ได้อัปโหลดไป NAS: {', '.join(failed) or 'ตรวจสอบการตั้งค่า NAS ใน .env'}", "warn")
+        return RedirectResponse("/videos", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/videos/{episode_id}/delete-files")
+def video_delete_files(request: Request, episode_id: int, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/videos", status_code=303)
+        for path_str in (episode.final_video_9_16, episode.final_video_4_5, episode.final_video_16_9):
+            rel = _rel(path_str)
+            if rel:
+                nas_delete_file(rel)
+        episode.final_video_9_16 = None
+        episode.final_video_4_5 = None
+        episode.final_video_16_9 = None
+        episode.status = "draft"
+        db.commit()
+        flash(request, f"ลบไฟล์วิดีโอของ {episode.title} แล้ว (บทและฉากยังอยู่ครบ)", "ok")
+        return RedirectResponse("/videos", status_code=303)
+    finally:
+        db.close()
+
+
 @app.get("/media/{rel_path:path}")
 def media(request: Request, rel_path: str):
     db = db_session()
@@ -1996,7 +2148,8 @@ def media(request: Request, rel_path: str):
             if series is None or series.user_id != user.id:
                 return JSONResponse({"error": "forbidden"}, status_code=403)
         if not target.is_file():
-            return JSONResponse({"error": "missing"}, status_code=404)
+            if not nas_download_file(rel_path, target):
+                return JSONResponse({"error": "missing"}, status_code=404)
         response = FileResponse(target)
         response.headers.setdefault("Cache-Control", "private, max-age=3600")
         return response

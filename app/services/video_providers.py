@@ -30,14 +30,14 @@ class ProviderSpec:
 VIDEO_PROVIDERS: dict[str, ProviderSpec] = {
     "colab_wan21": ProviderSpec(
         code="colab_wan21",
-        display_name="Wan2.1 (Colab L4 ฟรี)",
+        display_name="SS Cinema Wan2.1 (Colab L4 · Multi-Shot)",
         cost_per_sec_usd=0.0,
-        best_for="สร้างผ่าน ai.nutthawut.dev (Colab Pro+ L4 · ฟรี · ~2–5 นาที/ฉาก)",
+        best_for="สร้างผ่าน ai.nutthawut.dev (Colab Pro+ L4 · รองรับ Multi-Shot 2–20 วิ · 36 steps)",
         supports_char_ref=False,
         native_audio=False,
         key_provider="ai_gateway",
         router_model="wan2.1-t2v-1.3b",
-        allowed_durations=(2, 3, 4, 5),
+        allowed_durations=(2, 3, 4, 5, 6, 8, 10, 12, 15, 20),
     ),
     "google_veo_lite": ProviderSpec(
         code="google_veo_lite",

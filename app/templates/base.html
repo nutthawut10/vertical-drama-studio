@@ -20,6 +20,7 @@
       {% if user %}
         <a href="/dashboard" class="{% if active_path.startswith('/dashboard') %}active{% endif %}">แดชบอร์ด</a>
         <a href="/studio" class="{% if active_path.startswith('/studio') %}active{% endif %}">ซีรีส์</a>
+        <a href="/videos" class="{% if active_path.startswith('/videos') %}active{% endif %}">คลังวิดีโอ</a>
         <a href="/queue" class="{% if active_path.startswith('/queue') %}active{% endif %}">คิวงาน</a>
         <a href="/settings/vault" class="{% if active_path.startswith('/settings/vault') %}active{% endif %}">เชื่อมต่อ API</a>
         <a href="/settings/account" class="{% if active_path.startswith('/settings/account') %}active{% endif %}">บัญชี</a>

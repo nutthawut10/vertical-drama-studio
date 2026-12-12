@@ -83,7 +83,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="field"><label for="new-dlg">บทพูด</label><input id="new-dlg" name="dialogue_text" placeholder="ตัวละคร: ประโยค"></div>
       <div class="field"><label for="new-vp">ภาพที่ต้องการ</label><input id="new-vp" name="visual_prompt" placeholder="ฉากสนทนาแสงเย็น"></div>
-      <div class="field"><label for="new-dur">ความยาว (2–5 วิ)</label><input id="new-dur" name="duration_sec" type="number" min="2" max="5" value="4"></div>
+      <div class="field"><label for="new-dur">ความยาว (2–20 วิ · Multi-Shot)</label><input id="new-dur" name="duration_sec" type="number" min="2" max="20" value="4"></div>
       <button class="btn-ios-quiet btn-small btn-block" type="submit">+ เพิ่มฉาก</button>
     </form>
   </aside>
@@ -126,7 +126,7 @@
         <div class="field"><label for="vp-{{ scene.id }}">พรอมป์ภาพ</label><textarea id="vp-{{ scene.id }}" name="visual_prompt">{{ scene.visual_prompt }}</textarea></div>
         <div class="grid-2">
           <div class="field"><label for="cam-{{ scene.id }}">มุมกล้อง</label><input id="cam-{{ scene.id }}" name="camera_movement" value="{{ scene.camera_movement or '' }}"></div>
-          <div class="field"><label for="dur-{{ scene.id }}">ความยาว (2–5 วิ)</label><input id="dur-{{ scene.id }}" name="duration_sec" type="number" min="2" max="10" value="{{ scene.duration_sec }}"></div>
+          <div class="field"><label for="dur-{{ scene.id }}">ความยาว (2–20 วิ · Multi-Shot)</label><input id="dur-{{ scene.id }}" name="duration_sec" type="number" min="2" max="20" value="{{ scene.duration_sec }}"></div>
         </div>
         {% if openrouter_enabled %}
         <div class="field"><label for="prov-{{ scene.id }}">โมเดล</label>

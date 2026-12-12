@@ -18,6 +18,22 @@
     <a class="tiny" href="{{ ai_gateway_url }}" target="_blank" rel="noopener">จัดการคีย์ที่ ai.nutthawut.dev ↗</a>
   </div>
 </div>
+<div class="ios-card mt-16" style="padding:14px 18px">
+  <div class="row" style="justify-content:space-between">
+    <div class="row">
+      <strong>Synology NAS (<code>{{ nas_info.host }}</code>)</strong>
+      {% if nas_info.enabled and nas_info.configured %}
+        <span class="badge green">เปิดใช้งาน · {{ nas_info.base_path }}</span>
+      {% else %}
+        <span class="badge gray">รอตั้งค่า NAS_USER / NAS_PASSWORD / NAS_ENABLED=true ใน .env</span>
+      {% endif %}
+    </div>
+    <form method="post" action="/settings/nas/test" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn-ios-quiet btn-small" type="submit">ทดสอบเชื่อมต่อ NAS</button>
+    </form>
+  </div>
+</div>
 <div class="grid-2 mt-16">
   {% for card in cards %}
   <article class="ios-card">
