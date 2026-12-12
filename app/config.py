@@ -17,11 +17,16 @@ class Settings(BaseSettings):
     admin_email: str = "nutthawut@cook.co.th"
     admin_password: str = ""
     admin_name: str = "ณัฐวุฒิ มีกล้า"
+    owner_username: str = "nutthawut10"
+    owner_email: str = "nutthawut10@nutthawut.dev"
+    owner_password: str = ""
     base_url: str = "http://127.0.0.1:8011"
     google_client_id: str = ""
     google_client_secret: str = ""
     storage_dir: str = ""
     seed_demo: bool = True
+    openrouter_enabled: bool = False
+    ai_gateway_url: str = "https://ai.nutthawut.dev"
     redis_url: str = "redis://127.0.0.1:6379/0"
 
     @property

@@ -1,51 +1,96 @@
 {% extends "base.html" %}
-{% block title %}แดชบอร์ด — Vertical Drama Studio{% endblock %}
+{% block title %}แดชบอร์ด — Drama Studio{% endblock %}
 {% block content %}
-<h1>สวัสดี {{ user.full_name }}</h1>
-<p class="muted">แพ็กเกจ {{ user.plan_tier }} · งบ API เดือนนี้ ${{ "%.2f"|format(user.monthly_budget_usd) }}</p>
+<div class="row" style="justify-content:space-between">
+  <div>
+    <h1 style="margin:0">สวัสดี {{ user.full_name }}</h1>
+    <p class="muted" style="margin:4px 0 0">สตูดิโอส่วนตัว · LLM และ Video เชื่อมต่อผ่าน <code>ai.nutthawut.dev</code></p>
+  </div>
+  <div class="row">
+    <a class="btn-ios-quiet btn-small" href="/settings/vault">ตั้งค่า API Gateway</a>
+    <a class="btn-ios-primary" href="/studio">+ สร้างซีรีส์ใหม่</a>
+  </div>
+</div>
+
+<div class="ios-card mt-16" style="padding:14px 18px">
+  <div class="row" style="justify-content:space-between">
+    <div class="row">
+      <strong>สถานะ Colab L4 (<code>{{ gateway.node_name }}</code>)</strong>
+      {% if not gateway.configured %}
+        <span class="badge orange">ยังไม่ได้ใส่คีย์ AI Gateway</span>
+      {% elif gateway.online %}
+        <span class="badge green">ออนไลน์ · พร้อมเรนเดอร์</span>
+      {% else %}
+        <span class="badge gray">ออฟไลน์ · จะปลุกอัตโนมัติเมื่อส่งงาน</span>
+      {% endif %}
+      {% if gateway.queued_jobs %}
+        <span class="tiny">คิวบน Gateway: {{ gateway.queued_jobs }} งาน</span>
+      {% endif %}
+    </div>
+    <a class="tiny" href="{{ ai_gateway_url }}" target="_blank" rel="noopener">เปิดหน้ามอนิเตอร์ ↗</a>
+  </div>
+</div>
+
 <div class="grid-3 mt-16">
   <article class="ios-card">
-    <div class="tiny">ใช้ไปจริงเดือนนี้</div>
-    <div class="price" id="spent-label"></div>
-    <div class="progress"><span id="budget-bar"></span></div>
-    <p class="tiny">พรีวิวในเครื่องไม่นับเป็นค่า API</p>
+    <div class="tiny">ซีรีส์ทั้งหมด</div>
+    <div class="price">{{ series_list|length }}</div>
+    <p class="tiny" style="margin-bottom:0">รวมทั้งหมด {{ episode_count }} ตอน</p>
   </article>
   <article class="ios-card">
-    <div class="tiny">ดูจบโดยเฉลี่ย</div>
-    <div class="price" id="completion-label"></div>
-    <p class="tiny">จากโพสต์ที่ดึงสถิติกลับมาได้</p>
+    <div class="tiny">ตอนที่พร้อมโพสต์</div>
+    <div class="price">{{ ready_count }}</div>
+    <p class="tiny" style="margin-bottom:0">เรนเดอร์ครบแล้วพร้อมโหลด 3 สัดส่วน</p>
   </article>
   <article class="ios-card">
-    <div class="tiny">ผู้ติดตามจากตอนที่โพสต์</div>
-    <div class="price" id="subs-label"></div>
-    <p class="tiny">ยอดวิวรวม <span id="views-label"></span></p>
+    <div class="tiny">งานกำลังรันในคิว</div>
+    <div class="price">{{ queued_count }}</div>
+    <p class="tiny" style="margin-bottom:0"><a href="/queue">เปิดดูคิวงาน</a></p>
   </article>
 </div>
-<div class="grid-2 mt-16">
-  <article class="ios-card"><canvas id="costChart" height="180"></canvas></article>
-  <article class="ios-card"><canvas id="providerChart" height="180"></canvas></article>
-</div>
+
 <section class="mt-28">
   <div class="row" style="justify-content:space-between">
-    <h2>เรื่องในห้อง</h2>
-    <a class="btn-ios-primary" href="/studio">ทำเรื่องใหม่</a>
+    <h2 style="margin:0">ซีรีส์ในสตูดิโอ</h2>
+    <a class="btn-ios-quiet btn-small" href="/studio">จัดการทั้งหมด</a>
   </div>
   <div class="grid-2 mt-16">
     {% for series in series_list %}
-      <a class="ios-card" href="/studio/series/{{ series.id }}" style="color:inherit">
-        <div class="badge">{{ genres.get(series.genre, series.genre) }}</div>
+      <a class="ios-card ios-card-link" href="/studio/series/{{ series.id }}">
+        <div class="row" style="justify-content:space-between">
+          <span class="badge">{{ genres.get(series.genre, series.genre) }}</span>
+          <span class="tiny">{{ series.episodes|length }} ตอน · {{ series.default_aspect_ratio }}</span>
+        </div>
         <h3>{{ series.title }}</h3>
-        <p class="muted">{{ series.synopsis }}</p>
-        <p class="tiny">{{ series.episodes|length }} ตอน</p>
+        <p class="muted" style="margin-bottom:0">{{ series.synopsis }}</p>
       </a>
     {% else %}
-      <article class="ios-card">ยังไม่มีเรื่อง เริ่มจากไอเดียหนึ่งประโยคได้ที่หน้าซีรีย์</article>
+      <article class="ios-card">
+        <p class="muted" style="margin-top:0">ยังไม่มีซีรีส์ในสตูดิโอ เริ่มจากไอเดียหนึ่งประโยคได้เลย</p>
+        <a class="btn-ios-primary btn-small" href="/studio">สร้างซีรีส์แรก</a>
+      </article>
     {% endfor %}
   </div>
 </section>
-{% endblock %}
-{% block scripts %}
-<script type="application/json" id="chart-data">{{ chart_json|safe }}</script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
-<script src="/static/js/analytics.js"></script>
+
+{% if schedules %}
+<section class="mt-28">
+  <h2>ตารางโพสต์ล่าสุด</h2>
+  <article class="ios-card">
+    <table>
+      <thead><tr><th>แพลตฟอร์ม</th><th>เวลา (ไทย)</th><th>สถานะ</th><th>วิว</th></tr></thead>
+      <tbody>
+        {% for s in schedules %}
+        <tr>
+          <td>{{ platforms.get(s.platform, s.platform) }}</td>
+          <td>{{ s.scheduled_at|bangkok }} น.</td>
+          <td><span class="badge {% if s.publish_status == 'published' %}green{% elif s.publish_status == 'failed' %}red{% else %}gray{% endif %}">{{ status_labels.get(s.publish_status, s.publish_status) }}</span></td>
+          <td>{{ s.views_count or 0 }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </article>
+</section>
+{% endif %}
 {% endblock %}

@@ -1,22 +1,50 @@
 {% extends "base.html" %}
-{% block title %}คลังคีย์ — Vertical Drama Studio{% endblock %}
+{% block title %}เชื่อมต่อ API — Drama Studio{% endblock %}
 {% block content %}
-<h1>คลังคีย์</h1>
-<p class="muted">คีย์ถูกเข้ารหัสก่อนลงฐานข้อมูล คุณเป็นคนถือคีย์เอง ระบบใช้เฉพาะตอนเรนเดอร์หรือโพสต์</p>
+<h1 style="margin-top:0">เชื่อมต่อ API</h1>
+<p class="muted">ใช้คีย์ <code>sk-gw-...</code> จาก <strong>ai.nutthawut.dev</strong> ตัวเดียวทั้งเขียนบท LLM, แปลพรอมป์ และสร้างวิดีโอบน Colab Pro+ L4 (OpenRouter ปิดใช้งานชั่วคราว)</p>
+<div class="ios-card mt-16" style="padding:14px 18px">
+  <div class="row" style="justify-content:space-between">
+    <div class="row">
+      <strong>Colab Video Node (<code>{{ gateway.node_name }}</code>)</strong>
+      {% if not gateway.configured %}
+        <span class="badge orange">ยังไม่ได้ใส่คีย์</span>
+      {% elif gateway.online %}
+        <span class="badge green">ออนไลน์</span>
+      {% else %}
+        <span class="badge gray">ออฟไลน์</span>
+      {% endif %}
+    </div>
+    <a class="tiny" href="{{ ai_gateway_url }}" target="_blank" rel="noopener">จัดการคีย์ที่ ai.nutthawut.dev ↗</a>
+  </div>
+</div>
 <div class="grid-2 mt-16">
   {% for card in cards %}
   <article class="ios-card">
     <div class="row" style="justify-content:space-between">
-      <strong>{{ card.provider }}</strong>
-      {% if card.valid %}<span class="badge green">มีคีย์</span>{% else %}<span class="badge gray">ยังว่าง</span>{% endif %}
+      <strong>{{ card.label }}</strong>
+      {% if card.valid %}<span class="badge green">เชื่อมต่อได้</span>{% elif card.stored %}<span class="badge orange">ยังไม่ผ่านทดสอบ</span>{% else %}<span class="badge gray">ยังว่าง</span>{% endif %}
     </div>
-    {% if card.hint %}<p class="tiny">{{ card.hint }}</p>{% endif %}
+    {% if card.detail %}<p class="tiny" style="margin:8px 0">{{ card.detail }}</p>{% endif %}
+    {% if card.hint %}<p class="tiny" style="margin:0 0 10px">คีย์ปัจจุบัน: <code>{{ card.hint }}</code></p>{% endif %}
     <form method="post" action="/settings/vault">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="provider" value="{{ card.provider }}">
-      <div class="field"><label>วางคีย์ใหม่ หรือเว้นว่างเพื่อลบ</label><input name="secret" type="password" autocomplete="off"></div>
-      <button class="btn-ios-primary btn-small" type="submit">บันทึก</button>
+      <div class="field"><label for="key-{{ card.provider }}">วางคีย์ใหม่ (เว้นว่างเพื่อลบ)</label><input id="key-{{ card.provider }}" name="secret" type="password" autocomplete="off"></div>
+      <div class="row">
+        <button class="btn-ios-primary btn-small" type="submit">บันทึก</button>
+        {% if card.provider == 'youtube' %}
+          <a class="btn-ios-quiet btn-small" href="/auth/youtube">เชื่อมช่อง YouTube</a>
+        {% endif %}
+      </div>
     </form>
+    {% if card.stored %}
+    <form method="post" action="/settings/vault/test" class="mt-12">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="provider" value="{{ card.provider }}">
+      <button class="btn-ios-quiet btn-small" type="submit">ทดสอบการเชื่อมต่อ</button>
+    </form>
+    {% endif %}
   </article>
   {% endfor %}
 </div>

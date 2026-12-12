@@ -28,6 +28,7 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    username: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
     role: Mapped[str] = mapped_column(_enum("user_role", "user", "admin"), default="user")
@@ -61,6 +62,8 @@ class ApiKey(Base):
             "tiktok",
             "youtube",
             "meta",
+            "openrouter",
+            "ai_gateway",
         )
     )
     encrypted_key: Mapped[str] = mapped_column(Text, nullable=False)
@@ -215,5 +218,6 @@ class PublishSchedule(Base):
     views_count: Mapped[int] = mapped_column(Integer, default=0)
     completion_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0"))
     subscribers_gained: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     episode: Mapped[Episode] = relationship(back_populates="schedules")

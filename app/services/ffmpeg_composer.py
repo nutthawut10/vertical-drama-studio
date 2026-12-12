@@ -17,21 +17,72 @@ def _run(args: list[str]) -> None:
     subprocess.run(args, check=True, capture_output=True, text=True)
 
 
-def render_color_clip(destination: Path, duration_sec: int, scene_order: int) -> None:
+def _wrap(draw, text: str, font, width: int) -> list[str]:
+    words = text.replace("\n", " ").split(" ")
+    # ภาษาไทยไม่มีเว้นวรรคทุกคำ จึงตัดตามความกว้างทีละตัวอักษรถ้าคำยาวจนล้น
+    lines: list[str] = []
+    current = ""
+    pieces = words if len(words) > 1 else list(text)
+    joiner = " " if len(words) > 1 else ""
+    for piece in pieces:
+        trial = piece if not current else current + joiner + piece
+        if draw.textlength(trial, font=font) <= width:
+            current = trial
+        else:
+            if current:
+                lines.append(current)
+            current = piece
+    if current:
+        lines.append(current)
+    return lines[:6]
+
+
+def render_animatic(
+    destination: Path,
+    duration_sec: int,
+    scene_order: int,
+    title: str,
+    speaker: str,
+    dialogue: str,
+) -> None:
+    from PIL import Image, ImageDraw, ImageFont
+
     destination.parent.mkdir(parents=True, exist_ok=True)
-    color = PALETTE[(scene_order - 1) % len(PALETTE)]
+    card = destination.with_suffix(".png")
+    image = Image.new("RGB", (720, 1280), "#141820")
+    draw = ImageDraw.Draw(image)
+    font_path = settings.font_path
+    title_font = ImageFont.truetype(str(font_path), 28) if font_path.exists() else ImageFont.load_default()
+    name_font = ImageFont.truetype(str(font_path), 36) if font_path.exists() else ImageFont.load_default()
+    body_font = ImageFont.truetype(str(font_path), 42) if font_path.exists() else ImageFont.load_default()
+    draw.rounded_rectangle((48, 220, 672, 980), radius=28, fill="#1C1C1E")
+    draw.text((64, 80), f"ฉาก {scene_order}", font=title_font, fill="#8E8E93")
+    draw.text((64, 124), (title or "Vertical Drama")[:28], font=name_font, fill="#F2F2F7")
+    spoken = (dialogue or "").strip()
+    if ":" in spoken:
+        spoken = spoken.split(":", 1)[1].strip()
+    y = 280
+    for line in _wrap(draw, spoken or "…", body_font, 560):
+        draw.text((72, y), line, font=body_font, fill="#FFFFFF")
+        y += 58
+    draw.text((72, 900), speaker or "", font=name_font, fill="#007AFF")
+    image.save(card, "PNG")
     _run(
         [
             ffmpeg_path(),
             "-y",
-            "-f",
-            "lavfi",
+            "-loop",
+            "1",
             "-i",
-            f"color=c={color}:s=720x1280:d={max(duration_sec, 1)}:r=30",
+            str(card),
             "-f",
             "lavfi",
             "-i",
             "anullsrc=channel_layout=stereo:sample_rate=44100",
+            "-t",
+            str(max(duration_sec, 1)),
+            "-r",
+            "30",
             "-shortest",
             "-c:v",
             "libx264",
@@ -42,6 +93,10 @@ def render_color_clip(destination: Path, duration_sec: int, scene_order: int) ->
             str(destination),
         ]
     )
+
+
+def render_color_clip(destination: Path, duration_sec: int, scene_order: int) -> None:
+    render_animatic(destination, duration_sec, scene_order, "Vertical Drama", "", "")
 
 
 def mix_voice(clip: Path, voice: Path | None, destination: Path) -> None:
@@ -173,6 +228,10 @@ def burn_master(
         if spoken:
             cues.append((cursor + 0.2, cursor + max(duration - 0.2, 0.8), spoken))
         cursor += duration
+    if not cues:
+        shutil.copyfile(merged, destination)
+        shutil.rmtree(work, ignore_errors=True)
+        return
     # Safe zone: keep subtitles above the bottom caption bar.
     margin = int(height * 0.22)
     ass = work / "subs.ass"
@@ -229,3 +288,84 @@ def export_ratios(master_9_16: Path, out_4_5: Path, out_16_9: Path) -> None:
                 str(dest),
             ]
         )
+
+
+def probe_duration(path: Path) -> float:
+    """อ่านความยาววิดีโอ (วินาที) ด้วย ffprobe."""
+    ffprobe = shutil.which("ffprobe") or "ffprobe"
+    try:
+        out = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return max(0.0, float((out.stdout or "").strip()))
+    except Exception:
+        return 0.0
+
+
+def upscale_and_match(
+    src: Path,
+    target_duration: float,
+    dest: Path,
+    width: int = 720,
+    height: int = 1280,
+) -> None:
+    """Upscale คลิปจาก Colab (เช่น 480x832) เป็น 720x1280 พร้อมปรับความยาวให้พอดีฉาก."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    target = max(1.0, float(target_duration or 3.0))
+    actual = probe_duration(src)
+    vf_parts = [
+        f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos",
+        f"crop={width}:{height}",
+        "unsharp=3:3:0.45:3:3:0.0",
+    ]
+    if actual > 0.5 and target > actual + 0.15:
+        factor = min(1.6, target / actual)
+        if factor > 1.02:
+            vf_parts.append(f"setpts={factor:.4f}*PTS")
+        stretched = actual * factor
+        if target > stretched + 0.05:
+            pad_sec = target - stretched
+            vf_parts.append(f"tpad=stop_mode=clone:stop_duration={pad_sec:.3f}")
+    vf_parts.append("fps=30")
+    tmp = dest.with_suffix(".upscaled.mp4")
+    _run(
+        [
+            ffmpeg_path(),
+            "-y",
+            "-i",
+            str(src),
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=channel_layout=stereo:sample_rate=44100",
+            "-vf",
+            ",".join(vf_parts),
+            "-t",
+            f"{target:.3f}",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(tmp),
+        ]
+    )
+    shutil.move(str(tmp), str(dest))

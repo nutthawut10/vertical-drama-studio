@@ -12,12 +12,14 @@ from app.config import settings
 from app.database import SessionLocal
 from app.models import ApiKey, Episode, EpisodeScene, RenderJob, SeriesCharacter
 from app.security import decrypt_secret
+from app.services.ai_gateway_video import try_generate_colab_video
 from app.services.character_sheet import draw_reference_sheet
-from app.services.ffmpeg_composer import burn_master, export_ratios, mix_voice, render_color_clip
+from app.services.ffmpeg_composer import burn_master, export_ratios, mix_voice, render_animatic, upscale_and_match
 from app.services.llm_scriptwriter import (
     DraftCharacter,
     write_episode_local,
-    write_episode_with_gemini,
+    write_episode_with_ai_gateway,
+    write_episode_with_openrouter,
 )
 from app.services.remote_video import try_download_remote
 from app.services.social_publisher import build_caption, key_name_for, publish
@@ -144,11 +146,23 @@ def _ensure_script(job_id: int) -> None:
         characters = [
             DraftCharacter(c.name, c.role_type, c.appearance_prompt, c.voice_id) for c in series.characters
         ]
-        gemini = _user_secret(db, series.user_id, "gemini")
+        gateway_key = _user_secret(db, series.user_id, "ai_gateway")
+        router_key = _user_secret(db, series.user_id, "openrouter") if settings.openrouter_enabled else ""
         draft = None
-        if gemini:
-            draft = write_episode_with_gemini(
-                api_key=gemini,
+        if gateway_key:
+            draft = write_episode_with_ai_gateway(
+                api_key=gateway_key,
+                idea=series.idea or series.synopsis or series.title,
+                genre=series.genre,
+                episode_number=episode.episode_number,
+                episode_count=series.episode_target or 1,
+                characters=characters,
+                visual_style=series.visual_style,
+                origin=settings.ai_gateway_url,
+            )
+        if draft is None and router_key:
+            draft = write_episode_with_openrouter(
+                api_key=router_key,
                 idea=series.idea or series.synopsis or series.title,
                 genre=series.genre,
                 episode_number=episode.episode_number,
@@ -223,9 +237,11 @@ def _render_scenes(job_id: int) -> None:
             raise RuntimeError("ตอนนี้ยังไม่มีฉากให้เรนเดอร์")
         secrets = {
             name: _user_secret(db, series.user_id, name)
-            for name in ("gemini", "kling", "runway", "elevenlabs")
+            for name in ("openrouter", "ai_gateway", "elevenlabs")
         }
         voices = {c.id: c.voice_id for c in series.characters}
+        voices_names = {c.id: c.name for c in series.characters}
+        appearances = {c.id: c.appearance_prompt for c in series.characters}
         folder = settings.storage_path / f"series_{series.id}" / "episodes" / str(episode.id)
         total = len(scenes)
         actual = Decimal("0")
@@ -238,26 +254,60 @@ def _render_scenes(job_id: int) -> None:
             raw = folder / f"scene_{scene.scene_order:02d}_raw.mp4"
             voiced = folder / f"scene_{scene.scene_order:02d}.mp4"
             audio = folder / f"scene_{scene.scene_order:02d}.mp3"
+            mode = job.celery_task_id or ""
+            local_only = mode == "local-preview"
             spec = VIDEO_PROVIDERS.get(scene.video_provider)
-            key = secrets.get(spec.key_provider if spec else "", "")
-            ok, note = try_download_remote(
-                provider=scene.video_provider,
-                api_key=key,
-                prompt=scene.visual_prompt,
-                duration_sec=scene.duration_sec,
-                destination=raw,
-            )
+            use_colab = (not local_only) and (mode == "colab-gpu" or (spec is not None and spec.key_provider == "ai_gateway"))
+            if local_only:
+                ok, note = False, "พรีวิวในเครื่อง ไม่ได้เรียก API"
+            elif use_colab:
+                ok, note = try_generate_colab_video(
+                    api_key=secrets.get("ai_gateway", ""),
+                    prompt=scene.visual_prompt,
+                    duration_sec=scene.duration_sec,
+                    destination=raw,
+                    appearance_notes=appearances.get(scene.speaker_character_id, ""),
+                    aspect_ratio="9:16",
+                )
+                if ok:
+                    try:
+                        upscale_and_match(raw, scene.duration_sec, raw, 720, 1280)
+                    except Exception:
+                        pass
+            else:
+                key = secrets.get(spec.key_provider if spec else "", "")
+                ok, note = try_download_remote(
+                    provider=scene.video_provider,
+                    api_key=key,
+                    prompt=scene.visual_prompt,
+                    duration_sec=scene.duration_sec,
+                    destination=raw,
+                )
             if not ok:
-                render_color_clip(raw, scene.duration_sec, scene.scene_order)
+                speaker_name = ""
+                if scene.speaker_character_id:
+                    speaker_name = voices_names.get(scene.speaker_character_id, "")
+                render_animatic(
+                    raw,
+                    scene.duration_sec,
+                    scene.scene_order,
+                    episode.title,
+                    speaker_name,
+                    scene.dialogue_text or "",
+                )
+                scene.scene_cost_usd = Decimal("0")
+            elif use_colab:
                 scene.scene_cost_usd = Decimal("0")
             else:
                 actual += scene.scene_cost_usd or 0
             voice_id = voices.get(scene.speaker_character_id) or "th-TH-PremwadeeNeural"
-            spoken = synthesize(scene.dialogue_text or "", voice_id, audio)
-            mix_voice(raw, audio if spoken == "edge-tts" else None, voiced)
+            spoken = synthesize(scene.dialogue_text or "", voice_id, audio, secrets.get("elevenlabs", ""))
+            voiced_ok = spoken in {"edge-tts", "elevenlabs"}
+            mix_voice(raw, audio if voiced_ok else None, voiced)
             scene.clip_path = str(voiced)
-            scene.audio_path = str(audio) if spoken == "edge-tts" else None
-            scene.render_note = note[:255]
+            scene.audio_path = str(audio) if voiced_ok else None
+            voice_label = {"elevenlabs": "พากย์ ElevenLabs", "edge-tts": "พากย์เสียงในเครื่อง", "silent": "ไม่มีเสียงพากย์"}.get(spoken, "")
+            scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
             scene.status = "completed"
             progress = 30 + int(50 * index / total)
             job.current_step = "tts_audio" if index == total else "video_scenes"
@@ -267,6 +317,10 @@ def _render_scenes(job_id: int) -> None:
         db.commit()
     finally:
         db.close()
+
+
+def _local_preview_note(note: str) -> bool:
+    return "พรีวิวในเครื่อง" in note or note.startswith("ยังไม่มี")
 
 
 def _merge(job_id: int) -> None:
@@ -282,9 +336,10 @@ def _merge(job_id: int) -> None:
         master = folder / "final_9x16.mp4"
         out_4_5 = folder / "final_4x5.mp4"
         out_16_9 = folder / "final_16x9.mp4"
+        local_preview = all(_local_preview_note(s.render_note or "") for s in scenes)
         burn_master(
             clips,
-            [s.dialogue_text or "" for s in scenes],
+            [] if local_preview else [s.dialogue_text or "" for s in scenes],
             [s.duration_sec for s in scenes],
             master,
             (720, 1280),
@@ -340,7 +395,12 @@ def _publish_due() -> None:
 
         due = (
             db.query(PublishSchedule)
-            .filter(PublishSchedule.publish_status == "scheduled", PublishSchedule.scheduled_at <= datetime.utcnow())
+            .join(Episode, PublishSchedule.episode_id == Episode.id)
+            .filter(
+                PublishSchedule.publish_status == "scheduled",
+                PublishSchedule.scheduled_at <= datetime.utcnow(),
+                Episode.status.in_(("ready", "published")),
+            )
             .limit(5)
             .all()
         )
@@ -365,19 +425,7 @@ def _publish_due() -> None:
             else:
                 item.publish_status = "failed"
                 item.platform_post_url = None
-                item.pinned_comment = (item.pinned_comment or "")[:400]
-                # เก็บเหตุผลไว้ใน caption ไม่ทับแคปชันที่เขียนไว้แล้ว
-                if detail and detail not in (item.caption or ""):
-                    item.platform_post_url = None
-                episode.cliffhanger_hook = episode.cliffhanger_hook
+                item.last_error = (detail or "โพสต์ไม่สำเร็จ")[:500]
             db.commit()
-            if not ok:
-                # เขียน log ลงคิวเรนเดอร์ล่าสุดไม่ได้ เพราะคนละตาราง — เก็บใน pinned ถ้ายังว่าง
-                if not item.pinned_comment:
-                    item.pinned_comment = detail
-                    db.commit()
-                else:
-                    item.caption = f"{item.caption}\n\nสถานะ: {detail}"
-                    db.commit()
     finally:
         db.close()

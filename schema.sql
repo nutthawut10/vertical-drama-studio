@@ -4,6 +4,7 @@ USE vertical_drama_os;
 CREATE TABLE IF NOT EXISTS users (
   id INT AUTO_INCREMENT PRIMARY KEY,
   email VARCHAR(255) NOT NULL UNIQUE,
+  username VARCHAR(64) NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL,
   full_name VARCHAR(150) NOT NULL,
   role ENUM('user', 'admin') DEFAULT 'user',
@@ -20,7 +21,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS user_api_keys (
   id INT AUTO_INCREMENT PRIMARY KEY,
   user_id INT NOT NULL,
-  provider ENUM('gemini', 'claude', 'kling', 'runway', 'elevenlabs', 'tiktok', 'youtube', 'meta') NOT NULL,
+  provider ENUM('gemini', 'claude', 'kling', 'runway', 'elevenlabs', 'tiktok', 'youtube', 'meta', 'openrouter', 'ai_gateway') NOT NULL,
   encrypted_key TEXT NOT NULL,
   is_valid BOOLEAN DEFAULT TRUE,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -118,5 +119,6 @@ CREATE TABLE IF NOT EXISTS publish_schedules (
   views_count INT DEFAULT 0,
   completion_rate DECIMAL(5, 2) DEFAULT 0.00,
   subscribers_gained INT DEFAULT 0,
+  last_error VARCHAR(500) NULL,
   FOREIGN KEY (episode_id) REFERENCES episodes(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

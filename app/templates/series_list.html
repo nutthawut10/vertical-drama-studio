@@ -1,43 +1,46 @@
 {% extends "base.html" %}
-{% block title %}ซีรีย์ — Vertical Drama Studio{% endblock %}
+{% block title %}ซีรีส์ — Vertical Drama Studio{% endblock %}
 {% block content %}
-<h1>ซีรีย์</h1>
-<p class="muted">เปิดได้อีก {{ series_limit - series_list|length }} เรื่องจากโควตา {{ series_limit }}</p>
-<div class="grid-2 mt-16">
+<h1 style="margin-top:0">ซีรีส์</h1>
+<p class="muted">เปิดได้อีก <strong>{{ [series_limit - series_list|length, 0]|max }}</strong> เรื่องจากโควตา {{ series_limit }} เรื่อง</p>
+<div class="grid-2 mt-16 align-start">
   <article class="ios-card">
-    <h2>เรื่องใหม่</h2>
+    <h2>สร้างเรื่องใหม่</h2>
     <form method="post" action="/studio/series">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <div class="field"><label>ชื่อเรื่อง</label><input name="title" required maxlength="255" placeholder="ฝนหยุดที่ป้ายรถเมล์"></div>
-      <div class="field"><label>แนว</label>
-        <select name="genre">
+      <div class="field"><label for="s-title">ชื่อเรื่อง</label><input id="s-title" name="title" required maxlength="255" placeholder="ฝนหยุดที่ป้ายรถเมล์"></div>
+      <div class="field"><label for="s-genre">แนวเรื่อง</label>
+        <select id="s-genre" name="genre">
           {% for key, label in genres.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
         </select>
       </div>
-      <div class="field"><label>ไอเดีย</label><textarea name="idea" placeholder="สองคนที่เลิกกัน มาเจออีกครั้งตอนฝนหยุด"></textarea></div>
-      <div class="field"><label>จำนวนตอน</label><input name="episode_target" type="number" min="1" max="20" value="3"></div>
-      <div class="field"><label>กลุ่มคนดู</label><input name="audience" value="ผู้ชมซีรีย์สั้นอายุ 18-35"></div>
-      <div class="field"><label>การเลือกโมเดล</label>
-        <select name="routing_mode">
-          <option value="auto_cost_optimizer">จัดให้เอง ฉากเปิดใช้ตัวท็อป</option>
+      <div class="field"><label for="s-idea">ไอเดียหลัก</label><textarea id="s-idea" name="idea" placeholder="สองคนที่เลิกกัน มาเจออีกครั้งตอนฝนหยุด"></textarea></div>
+      <div class="field"><label for="s-ep">จำนวนตอน</label><input id="s-ep" name="episode_target" type="number" min="1" max="20" value="3"></div>
+      <div class="field"><label for="s-aud">กลุ่มคนดู</label><input id="s-aud" name="audience" value="ผู้ชมซีรีส์สั้นอายุ 18-35"></div>
+      <div class="field"><label for="s-mode">โหมดสร้างวิดีโอ</label>
+        <select id="s-mode" name="routing_mode">
+          <option value="auto_cost_optimizer">Colab Pro+ L4 (Wan2.1 · ฟรี)</option>
           <option value="manual">เลือกเองทีละฉาก</option>
         </select>
       </div>
-      <div class="field"><label>สัดส่วนหลัก</label>
-        <select name="aspect"><option>9:16</option><option>4:5</option><option>16:9</option></select>
+      <div class="field"><label for="s-aspect">สัดส่วนหลัก</label>
+        <select id="s-aspect" name="aspect"><option>9:16</option><option>4:5</option><option>16:9</option></select>
       </div>
-      <button class="btn-ios-primary" type="submit">ร่างทั้งซีซัน</button>
+      <button class="btn-ios-primary btn-block" type="submit">ร่างทั้งซีซัน</button>
     </form>
   </article>
   <div>
     {% for series in series_list %}
-      <a class="ios-card" href="/studio/series/{{ series.id }}" style="display:block;margin-bottom:12px;color:inherit">
-        <span class="badge">{{ genres.get(series.genre, series.genre) }}</span>
+      <a class="ios-card ios-card-link" href="/studio/series/{{ series.id }}" style="margin-bottom:14px">
+        <div class="row" style="justify-content:space-between">
+          <span class="badge">{{ genres.get(series.genre, series.genre) }}</span>
+          <span class="tiny">{{ series.default_aspect_ratio }}</span>
+        </div>
         <h3>{{ series.title }}</h3>
-        <p class="muted">{{ series.synopsis }}</p>
+        <p class="muted" style="margin-bottom:0">{{ series.synopsis }}</p>
       </a>
     {% else %}
-      <article class="ios-card">ยังไม่มีเรื่องในห้องนี้</article>
+      <article class="ios-card">ยังไม่มีเรื่องในห้องนี้ กรอกไอเดียด้านซ้ายเพื่อร่างทั้งซีซันได้เลย</article>
     {% endfor %}
   </div>
 </div>

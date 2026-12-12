@@ -1,24 +1,42 @@
 {% extends "base.html" %}
 {% block title %}คิวงาน — Vertical Drama Studio{% endblock %}
 {% block content %}
-<h1>คิวงาน</h1>
-<p class="muted">งานหนักเดินอยู่เบื้องหลัง รีเฟรชหน้านี้หรือเปิดตอนนั้นไว้ แถบจะขยับเอง</p>
+<h1 style="margin-top:0">คิวงาน</h1>
+<p class="muted">งานหนักเดินอยู่เบื้องหลัง หน้านี้รีเฟรชอัตโนมัติเมื่อมีงานกำลังรัน</p>
 <article class="ios-card mt-16">
   <table>
-    <thead><tr><th>งาน</th><th>ตอน</th><th>ขั้น</th><th>ความคืบหน้า</th><th>ลองใหม่</th></tr></thead>
+    <thead><tr><th>งาน</th><th>ตอน</th><th>ขั้นตอน</th><th>ความคืบหน้า</th><th>ลองใหม่ / รายละเอียด</th></tr></thead>
     <tbody>
       {% for job in jobs %}
+      {% set step_label = {'queued':'รอคิว','running':'กำลังทำ','script':'เขียนบท','character_ref':'ภาพตัวละคร','video_scenes':'เจนวิดีโอ','tts_audio':'พากย์เสียง','ffmpeg_merge':'ตัดต่อ','ready':'พร้อมโพสต์','failed':'ไม่สำเร็จ'}.get(job.current_step, job.current_step) %}
       <tr>
         <td>#{{ job.id }}</td>
-        <td><a href="/studio/episodes/{{ job.episode_id }}">ตอน {{ job.episode.episode_number }}</a></td>
-        <td>{{ job.current_step }}</td>
-        <td>{{ job.progress_percent }}%</td>
-        <td>{{ job.retry_count }}{% if job.error_log %}<br><span class="tiny">{{ job.error_log }}</span>{% endif %}</td>
+        <td><a href="/studio/episodes/{{ job.episode_id }}">ตอน {{ job.episode.episode_number }} · {{ job.episode.title }}</a></td>
+        <td>
+          <span class="badge {% if job.current_step == 'ready' %}green{% elif job.current_step == 'failed' %}red{% elif job.completed_at is none %}orange{% else %}gray{% endif %}">{{ step_label }}</span>
+          {% if job.celery_task_id == 'local-preview' %}<div class="tiny">พรีวิวในเครื่อง</div>{% elif job.celery_task_id == 'colab-gpu' %}<div class="tiny">Colab L4 (ฟรี)</div>{% endif %}
+        </td>
+        <td>
+          <strong>{{ job.progress_percent }}%</strong>
+          <div class="progress" style="max-width:120px"><span style="width:{{ job.progress_percent }}%"></span></div>
+        </td>
+        <td>{{ job.retry_count }}{% if job.error_log %}<div class="tiny" style="color:var(--ios-red)">{{ job.error_log }}</div>{% endif %}</td>
       </tr>
       {% else %}
-      <tr><td colspan="5">ยังไม่มีงานในคิว</td></tr>
+      <tr><td colspan="5" class="muted">ยังไม่มีงานในคิว</td></tr>
       {% endfor %}
     </tbody>
   </table>
 </article>
+{% endblock %}
+{% block scripts %}
+{% set live = namespace(on=false) %}
+{% for job in jobs %}
+  {% if job.completed_at is none and not job.error_log %}{% set live.on = true %}{% endif %}
+{% endfor %}
+{% if live.on %}
+<script>
+setTimeout(function () { window.location.reload(); }, 6000);
+</script>
+{% endif %}
 {% endblock %}

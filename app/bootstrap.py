@@ -12,10 +12,66 @@ from app.services.llm_scriptwriter import default_characters, write_season_local
 from app.services.video_providers import estimate_scene_cost
 
 
-def init_db() -> None:
+def ensure_schema() -> None:
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        user_cols = {row[0] for row in conn.execute(text("SHOW COLUMNS FROM users"))}
+        if "username" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN username VARCHAR(64) NULL"))
+            conn.execute(text("CREATE UNIQUE INDEX unique_username ON users (username)"))
+        schedule_cols = {row[0] for row in conn.execute(text("SHOW COLUMNS FROM publish_schedules"))}
+        if "last_error" not in schedule_cols:
+            conn.execute(text("ALTER TABLE publish_schedules ADD COLUMN last_error VARCHAR(500) NULL"))
+        provider_type = conn.execute(text("SHOW COLUMNS FROM user_api_keys LIKE 'provider'")).one()[1]
+        if "ai_gateway" not in str(provider_type):
+            conn.execute(
+                text(
+                    "ALTER TABLE user_api_keys MODIFY COLUMN provider "
+                    "ENUM('gemini','claude','kling','runway','elevenlabs','tiktok','youtube','meta','openrouter','ai_gateway') NOT NULL"
+                )
+            )
+
+
+def ensure_owner(db) -> User | None:
+    password = settings.owner_password.strip()
+    username = settings.owner_username.strip().lower()
+    if not password or not username:
+        return None
+    user = db.query(User).filter(User.username == username).one_or_none()
+    if user is None:
+        user = db.query(User).filter(User.email == settings.owner_email.strip().lower()).one_or_none()
+    if user is None:
+        user = User(
+            email=settings.owner_email.strip().lower(),
+            username=username,
+            password_hash=hash_password(password),
+            full_name=settings.admin_name,
+            role="admin",
+            plan_tier="studio",
+            monthly_budget_usd=Decimal("100.00"),
+            is_active=True,
+            email_verified=True,
+        )
+        db.add(user)
+    else:
+        user.username = username
+        user.role = "admin"
+        user.plan_tier = "studio"
+        user.is_active = True
+        user.email_verified = True
+        user.password_hash = hash_password(password)
+        if not user.full_name:
+            user.full_name = settings.admin_name
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def init_db() -> None:
+    ensure_schema()
     db = SessionLocal()
     try:
+        owner = ensure_owner(db)
         admin = db.query(User).filter(User.email == settings.admin_email).one_or_none()
         if admin is None and settings.admin_password:
             admin = User(
@@ -31,8 +87,9 @@ def init_db() -> None:
             db.add(admin)
             db.commit()
             db.refresh(admin)
-        if settings.seed_demo and admin is not None and db.query(SeriesProject).filter(SeriesProject.user_id == admin.id).count() == 0:
-            _seed_demo(db, admin)
+        seed_owner = owner or admin
+        if settings.seed_demo and seed_owner is not None and db.query(SeriesProject).count() == 0:
+            _seed_demo(db, seed_owner)
         db.execute(text("SELECT 1"))
     finally:
         db.close()

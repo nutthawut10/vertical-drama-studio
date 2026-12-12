@@ -111,6 +111,53 @@ def default_characters(genre: str) -> list[DraftCharacter]:
     return list(pairs.get(genre, pairs["romance"]))
 
 
+_LINES = {
+    "romance": {
+        "ความทรงจำที่หล่น": "{a}: ของชิ้นนี้ยังอยู่ในกระเป๋าฉัน ทั้งที่เราเลิกกันไปแล้ว",
+        "ประโยคที่ค้าง": "{a}: ฉันซ้อมประโยคนี้มาทั้งทาง แต่พอเจอหน้าเธอก็พูดไม่ออก",
+        "สายฝนบางๆ": "{b}: ฝนหยุดแล้ว นั่งตรงนี้สักครู่ได้ไหม",
+        "คำที่หลุดออกมา": "{a}: ฉันไม่ได้มาเพื่อขอคืนดี ฉันมาเพื่อบอกความจริงที่ปิดไว้",
+        "จังหวะที่โลกเงียบ": "{b}: งั้นพูดมาตรงๆ เลย ฉันยังไม่ลืมวันนั้น",
+        "มือที่ยังไม่แตะ": "{a}: อย่าเพิ่งจับมือ ถ้าเธอยังตอบคำถามนั้นไม่ได้",
+    },
+    "revenge": {
+        "ชื่อในรายการ": "{a}: ชื่อเธออยู่บรรทัดสุดท้าย และฉันขีดมันทิ้งไม่ได้",
+        "คนที่จำได้": "{b}: เราไม่เคยเจอกัน เลิกมองแบบนั้นได้แล้ว",
+        "ข้อเสนอที่ไม่มีทางปฏิเสธ": "{a}: เซ็นตรงนี้ แล้วเรื่องของครอบครัวฉันจะจบในคืนนี้",
+        "เสียงหัวเราะเก่า": "{b}: เธอเก็บคลิปนั้นไว้ทำไม",
+        "ทางเลือกสุดท้าย": "{a}: เลือกได้หนึ่งอย่าง ความจริง หรือชื่อเสียง",
+        "ราคาของความจริง": "{b}: ถ้าเปิดเอกสารนั้น เธอจะเสียมากกว่าฉัน",
+    },
+    "thriller": {
+        "ประตูที่แง้ม": "{a}: ฉันปิดประตูนี้ไว้ ใครเปิดอีกรอบ",
+        "ข้อความไม่มีผู้ส่ง": "{a}: ข้อความนี้รู้เรื่องที่ฉันไม่เคยบอกใคร",
+        "คนที่ไว้ใจ": "{b}: ฉันอยู่กับเธอทั้งคืน ไม่มีใครเข้ามา",
+        "กล้องที่ขยับเอง": "{a}: กล้องตัวนั้นหันเอง โดยไม่มีคนเดินผ่าน",
+        "เวลาที่หายไป": "{b}: นาฬิกาเธอช้าไปสิบสองนาที เช็กกับของฉันสิ",
+        "คำตอบที่ไม่ครบ": "{a}: ตอบมาให้ครบ ใครอยู่ในห้องตอนไฟดับ",
+    },
+    "fantasy": {
+        "ชื่อที่ถูกเรียก": "{b}: ที่นี่เรียกชื่อเธอได้ ทั้งที่เธอเพิ่งก้าวเข้ามา",
+        "ของขวัญที่จำไม่ได้": "{a}: ฉันไม่เคยเห็นของชิ้นนี้ แต่ฝาในมีชื่อฉัน",
+        "กฎของที่นี่": "{b}: ก้าวต่อไปได้ ถ้ายอมลืมหนึ่งอย่างจากโลกเดิม",
+        "ราคาของการข้าม": "{a}: ฉันจะไม่แลกความจำแม่กับทางกลับ",
+        "เงาสองชั้น": "{b}: เงาเธอขยับช้ากว่าตัว อย่าเพิ่งหันไปมอง",
+        "สัญญาที่ไม่ยอมเซ็น": "{a}: ฉันอ่านจบแล้ว และฉันจะไม่เซ็น",
+    },
+}
+
+
+def _line_for(genre: str, title: str, speaker: str, names: list[str]) -> str:
+    template = _LINES.get(genre, {}).get(title)
+    if not template:
+        return f"{speaker}: {title}"
+    filled = _fill(template, names)
+    # เก็บชื่อคนพูดให้ตรงกับบทที่สลับฉาก
+    if ":" in filled:
+        return f"{speaker}: {filled.split(':', 1)[1].strip()}"
+    return f"{speaker}: {filled}"
+
+
 def _fill(text: str, names: list[str]) -> str:
     a = names[0] if names else "มีน"
     b = names[1] if len(names) > 1 else "เขา"
@@ -131,7 +178,7 @@ def _scene_from_beat(
     is_last = order == total
     is_climax = order == max(2, total - 1)
     provider, reason, rate = recommend_scene_provider(order, total, bool(dialogue), is_climax=is_climax and not is_last)
-    duration = 5 if order == 1 else (7 if is_last else 6)
+    duration = 4 if order == 1 else (5 if is_last else 4)
     lock = appearances.get(speaker) or appearances.get(names[0] if names else "", "")
     prompt = (
         f"{visual}. {style}. Vertical 9:16, cinematic lighting, same character identity throughout the series. "
@@ -176,7 +223,7 @@ def write_episode_local(
         elif index == total:
             line = f"{speaker}: ยังไม่จบแค่นี้ เดี๋ยวเธอจะรู้ว่าใครเป็นคนเริ่มก่อน"
         else:
-            line = f"{speaker}: {title} — และมันเกี่ยวกับเราทั้งคู่"
+            line = _line_for(genre, title, speaker, names)
         visual_text = _fill(visual, names)
         if index == 1:
             visual_text = f"Hook เปิดเรื่อง: {visual_text}. {_fill(idea, names)}"
@@ -195,7 +242,7 @@ def synopsis_for(idea: str, genre: str, characters: list[DraftCharacter]) -> str
     names = " กับ ".join(c.name for c in characters[:2]) or "สองตัวละคร"
     idea_clean = re.sub(r"\s+", " ", idea).strip()
     return (
-        f"ซีรีย์แนวตั้งแนว{label} ว่าด้วย {idea_clean} "
+        f"ซีรีส์แนวตั้งแนว{label} ว่าด้วย {idea_clean} "
         f"ติดตาม {names} ทีละตอน จบทุกตอนด้วยปมที่ชวนให้กดดูต่อ"
     )
 
@@ -234,7 +281,52 @@ def _extract_json(text: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def write_episode_with_gemini(
+SCRIPT_MODELS = ("anthropic/claude-sonnet-5.5", "google/gemini-4-neon")
+
+
+def write_episode_with_ai_gateway(
+    *,
+    api_key: str,
+    idea: str,
+    genre: str,
+    episode_number: int,
+    episode_count: int,
+    characters: list[DraftCharacter],
+    visual_style: str,
+    origin: str = "https://ai.nutthawut.dev",
+) -> DraftEpisode | None:
+    """เขียนบท 1 ตอนผ่าน LLM ของ ai.nutthawut.dev (/v1/chat/completions)."""
+    if not api_key.strip():
+        return None
+    prompt = _script_prompt(idea, genre, episode_number, episode_count, characters, visual_style)
+    try:
+        response = httpx.post(
+            f"{origin.rstrip('/')}/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key.strip()}", "Content-Type": "application/json"},
+            json={
+                "model": "auto",
+                "messages": [
+                    {"role": "system", "content": "คุณเป็นนักเขียนบทซีรีส์แนวตั้ง ตอบกลับเป็น JSON เท่านั้น"},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.7,
+            },
+            timeout=90,
+        )
+        response.raise_for_status()
+        body = response.json()
+        text = str(body["choices"][0]["message"]["content"])
+    except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
+        return None
+    return _draft_from_text(
+        text,
+        episode_number=episode_number,
+        characters=characters,
+        visual_style=visual_style,
+    )
+
+
+def write_episode_with_openrouter(
     *,
     api_key: str,
     idea: str,
@@ -244,11 +336,33 @@ def write_episode_with_gemini(
     characters: list[DraftCharacter],
     visual_style: str,
 ) -> DraftEpisode | None:
+    prompt = _script_prompt(idea, genre, episode_number, episode_count, characters, visual_style)
+    for model in SCRIPT_MODELS:
+        text = _openrouter_chat(api_key, model, prompt)
+        draft = _draft_from_text(
+            text,
+            episode_number=episode_number,
+            characters=characters,
+            visual_style=visual_style,
+        )
+        if draft is not None:
+            return draft
+    return None
+
+
+def _script_prompt(
+    idea: str,
+    genre: str,
+    episode_number: int,
+    episode_count: int,
+    characters: list[DraftCharacter],
+    visual_style: str,
+) -> str:
     roster = [
         {"name": c.name, "role": c.role_type, "look": c.appearance_prompt}
         for c in characters
     ]
-    prompt = (
+    return (
         "คุณเป็นนักเขียนบทซีรีย์แนวตั้งภาษาไทย ตอบเป็น JSON เท่านั้น ไม่มี markdown. "
         "สร้าง 1 ตอน ความยาว 8 ฉาก ฉากละ 5-8 วินาที ฉากสุดท้ายต้องเป็น cliffhanger 5 วินาที. "
         "schema: {\"title\": str, \"cliffhanger_hook\": str, \"scenes\": [{\"scene_order\": int, "
@@ -258,18 +372,30 @@ def write_episode_with_gemini(
         f"ตอนที่ {episode_number} จาก {episode_count}\nตัวละคร: {json.dumps(roster, ensure_ascii=False)}\n"
         f"สไตล์ภาพ: {visual_style}"
     )
+
+
+def _openrouter_chat(api_key: str, model: str, prompt: str) -> str:
     try:
         response = httpx.post(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
-            params={"key": api_key},
-            json={"contents": [{"parts": [{"text": prompt}]}]},
-            timeout=45,
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={"model": model, "messages": [{"role": "user", "content": prompt}]},
+            timeout=25,
         )
         response.raise_for_status()
         body = response.json()
-        text = body["candidates"][0]["content"]["parts"][0]["text"]
-    except (httpx.HTTPError, KeyError, IndexError, ValueError):
-        return None
+        return str(body["choices"][0]["message"]["content"])
+    except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
+        return ""
+
+
+def _draft_from_text(
+    text: str,
+    *,
+    episode_number: int,
+    characters: list[DraftCharacter],
+    visual_style: str,
+) -> DraftEpisode | None:
     data = _extract_json(text)
     if not data or not isinstance(data.get("scenes"), list):
         return None
@@ -280,8 +406,8 @@ def write_episode_with_gemini(
     total = len(raw_scenes) or 1
     for item in raw_scenes:
         order = int(item.get("scene_order") or len(scenes) + 1)
-        duration = int(item.get("duration_sec") or 6)
-        duration = min(8, max(5, duration))
+        duration = int(item.get("duration_sec") or 4)
+        duration = min(5, max(2, duration)) if provider == "colab_wan21" else min(8, max(4, duration))
         speaker = str(item.get("speaker_name") or (names[0] if names else ""))
         dialogue = str(item.get("dialogue_text") or "")
         provider, reason, _rate = recommend_scene_provider(
@@ -313,4 +439,35 @@ def write_episode_with_gemini(
         title=str(data.get("title") or f"ตอนที่ {episode_number}"),
         cliffhanger_hook=str(data.get("cliffhanger_hook") or scenes[-1].dialogue_text),
         scenes=scenes,
+    )
+
+
+def write_episode_with_gemini(
+    *,
+    api_key: str,
+    idea: str,
+    genre: str,
+    episode_number: int,
+    episode_count: int,
+    characters: list[DraftCharacter],
+    visual_style: str,
+) -> DraftEpisode | None:
+    prompt = _script_prompt(idea, genre, episode_number, episode_count, characters, visual_style)
+    try:
+        response = httpx.post(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+            params={"key": api_key},
+            json={"contents": [{"parts": [{"text": prompt}]}]},
+            timeout=45,
+        )
+        response.raise_for_status()
+        body = response.json()
+        text = body["candidates"][0]["content"]["parts"][0]["text"]
+    except (httpx.HTTPError, KeyError, IndexError, ValueError):
+        return None
+    return _draft_from_text(
+        text,
+        episode_number=episode_number,
+        characters=characters,
+        visual_style=visual_style,
     )

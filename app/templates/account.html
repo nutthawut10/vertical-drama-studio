@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}บัญชี — Vertical Drama Studio{% endblock %}
+{% block content %}
+<h1 style="margin-top:0">บัญชี</h1>
+<p class="muted">เข้าสู่ระบบได้ทั้งอีเมลและชื่อผู้ใช้</p>
+<div class="grid-2 mt-16 align-start">
+  <article class="ios-card">
+    <form method="post" action="/settings/account">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label for="acc-name">ชื่อที่แสดง</label><input id="acc-name" name="full_name" value="{{ user.full_name }}" required></div>
+      <div class="field"><label for="acc-user">ชื่อผู้ใช้</label><input id="acc-user" name="username" value="{{ user.username or '' }}" autocomplete="username"></div>
+      <div class="field"><label for="acc-email">อีเมล</label><input id="acc-email" value="{{ user.email }}" disabled></div>
+      <div class="field"><label for="acc-cur">รหัสผ่านปัจจุบัน (ถ้าต้องการเปลี่ยนรหัส)</label><input id="acc-cur" name="current_password" type="password" autocomplete="current-password"></div>
+      <div class="field">
+        <label for="acc-new">รหัสผ่านใหม่</label>
+        <input id="acc-new" name="new_password" type="password" minlength="8" autocomplete="new-password">
+        <div class="field-hint">อย่างน้อย 8 ตัวอักษร</div>
+      </div>
+      <button class="btn-ios-primary" type="submit">บันทึกข้อมูล</button>
+    </form>
+  </article>
+  <article class="ios-card">
+    <h2 style="margin-top:0">แพ็กเกจและโควตา</h2>
+    <p><span class="badge">{{ user.plan_tier|capitalize }}</span> <span class="badge gray">{{ 'ผู้ดูแล' if user.role == 'admin' else 'สมาชิก' }}</span></p>
+    <ul class="feature-list">
+      <li>สร้างได้สูงสุด <strong>{{ series_limit }}</strong> ซีรีส์</li>
+      <li>คิวเรนเดอร์พร้อมกัน <strong>{{ queue_limit }}</strong> งาน</li>
+      <li>งบ API รายเดือน <strong>${{ "%.2f"|format(user.monthly_budget_usd) }}</strong></li>
+    </ul>
+    <hr style="border:0;border-top:1px solid var(--ios-line);margin:18px 0">
+    {% if user.google_sub %}
+      <p class="tiny" style="margin:0"><strong>เชื่อม Google แล้ว</strong> ปุ่มเข้าด้วย Google จะเข้าบัญชีนี้โดยตรง</p>
+    {% else %}
+      <a class="btn-ios-quiet" href="/auth/google/link">เชื่อมบัญชี Google</a>
+      <p class="tiny mt-8" style="margin-bottom:0">อีเมล Google ไม่จำเป็นต้องตรงกับอีเมลสตูดิโอ และจะไม่สร้างบัญชีใหม่</p>
+    {% endif %}
+  </article>
+</div>
+{% endblock %}

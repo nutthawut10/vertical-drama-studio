@@ -3,15 +3,17 @@ from __future__ import annotations
 import json
 import secrets
 import shutil
+import threading
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func
@@ -35,6 +37,7 @@ from app.security import (
     PLAN_QUEUE_LIMIT,
     PLAN_SERIES_LIMIT,
     PROVIDERS,
+    active_providers,
     check_csrf,
     current_user,
     decrypt_secret,
@@ -50,15 +53,35 @@ from app.services.llm_scriptwriter import (
     GENRE_LABELS,
     default_characters,
     write_episode_local,
-    write_episode_with_gemini,
+    write_episode_with_ai_gateway,
+    write_episode_with_openrouter,
     write_season_local,
     DraftCharacter,
 )
-from app.services.social_publisher import PLATFORM_LABELS, build_caption
+from app.services.key_check import check_provider
+from app.services.social_publisher import PLATFORM_LABELS, build_caption, key_name_for, schedule_block_reason
+from app.services.character_sheet import draw_reference_sheet
 from app.services.video_providers import VIDEO_PROVIDERS, estimate_scene_cost, provider_choices
 from app.workers.pipeline_tasks import start_worker, stop_worker
 
 templates = Jinja2Templates(directory=str(ROOT / "app" / "templates"))
+BANGKOK = timezone(timedelta(hours=7))
+
+
+def parse_bangkok_local(value: str) -> datetime:
+    local = datetime.fromisoformat(value)
+    if local.tzinfo is None:
+        local = local.replace(tzinfo=BANGKOK)
+    return local.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def format_bangkok(value: datetime | None) -> str:
+    if value is None:
+        return ""
+    return value.replace(tzinfo=timezone.utc).astimezone(BANGKOK).strftime("%Y-%m-%d %H:%M")
+
+
+templates.env.filters["bangkok"] = format_bangkok
 
 
 @asynccontextmanager
@@ -77,7 +100,63 @@ app.add_middleware(
     https_only=settings.base_url.startswith("https"),
     max_age=60 * 60 * 24 * 14,
 )
-app.mount("/static", StaticFiles(directory=str(ROOT / "app" / "static")), name="static")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    return response
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"error": str(exc.detail or "error")}, status_code=exc.status_code)
+    db = db_session()
+    try:
+        title = "ไม่พบหน้าที่ต้องการ" if exc.status_code == 404 else "เกิดข้อผิดพลาด"
+        detail = (
+            "หน้านี้อาจถูกย้ายหรือไม่มีอยู่แล้ว"
+            if exc.status_code == 404
+            else (str(exc.detail) if exc.status_code < 500 else "ระบบขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง")
+        )
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {
+                "request": request,
+                "user": current_user(request, db),
+                "csrf": ensure_csrf(request),
+                "flash_messages": [],
+                "app_name": settings.app_name,
+                "asset_v": _ASSET_V,
+                "active_path": request.url.path,
+                "base_url": settings.base_url.rstrip("/"),
+                "status_code": exc.status_code,
+                "error_title": title,
+                "error_detail": detail,
+            },
+            status_code=exc.status_code,
+        )
+    finally:
+        db.close()
+class CachedStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers.setdefault("Cache-Control", "public, max-age=86400")
+        return response
+
+
+app.mount("/static", CachedStaticFiles(directory=str(ROOT / "app" / "static")), name="static")
+
+_ASSET_V = int(
+    max((path.stat().st_mtime for path in (ROOT / "app" / "static").rglob("*") if path.is_file()), default=0)
+)
 
 
 def db_session() -> Session:
@@ -94,9 +173,68 @@ def render_page(request: Request, name: str, db: Session, **extra):
         "app_name": settings.app_name,
         "genres": GENRE_LABELS,
         "providers": provider_choices(),
+        "asset_v": _ASSET_V,
+        "active_path": request.url.path,
+        "base_url": settings.base_url.rstrip("/"),
+        "status_labels": _STATUS_LABELS,
+        "openrouter_enabled": settings.openrouter_enabled,
+        "ai_gateway_url": settings.ai_gateway_url.rstrip("/"),
     }
     context.update(extra)
     return templates.TemplateResponse(request, name, context)
+
+
+_GW_CACHE: dict[int, tuple[float, dict]] = {}
+
+
+def _gateway_status(db: Session, user: User | None) -> dict:
+    if user is None:
+        return {"configured": False, "online": False, "node_name": "colab-video-ads", "queued_jobs": 0}
+    row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
+    if row is None:
+        return {"configured": False, "online": False, "node_name": "colab-video-ads", "queued_jobs": 0}
+    import time as _time
+
+    now = _time.monotonic()
+    cached = _GW_CACHE.get(user.id)
+    if cached and now - cached[0] < 20:
+        return cached[1]
+    secret = decrypt_secret(row.encrypted_key)
+    info = {"configured": True, "online": False, "node_name": "colab-video-ads", "queued_jobs": 0}
+    if secret:
+        try:
+            r = httpx.get(
+                f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/status",
+                headers={"Authorization": f"Bearer {secret}"},
+                timeout=4,
+            )
+            if r.status_code == 200:
+                body = r.json() if r.content else {}
+                info = {
+                    "configured": True,
+                    "online": bool(body.get("online")),
+                    "node_name": str(body.get("node_name") or "colab-video-ads"),
+                    "queued_jobs": int(body.get("queued_jobs") or 0),
+                }
+        except httpx.HTTPError:
+            pass
+    _GW_CACHE[user.id] = (now, info)
+    return info
+
+
+_STATUS_LABELS = {
+    "draft": "ร่าง",
+    "queued": "รอคิว",
+    "rendering": "กำลังเรนเดอร์",
+    "ready": "พร้อมโพสต์",
+    "published": "โพสต์แล้ว",
+    "failed": "ไม่สำเร็จ",
+    "pending": "รอทำ",
+    "processing": "กำลังทำ",
+    "completed": "เสร็จแล้ว",
+    "scheduled": "รอถึงเวลา",
+    "posting": "กำลังโพสต์",
+}
 
 
 def go_login() -> RedirectResponse:
@@ -133,7 +271,15 @@ def _save_episode_draft(db: Session, episode: Episode, draft, characters: list[S
     episode.status = "draft"
 
 
-def _queue_episode(db: Session, user: User, episode: Episode, scene_id: int | None = None) -> str | None:
+def _queue_episode(
+    db: Session,
+    user: User,
+    episode: Episode,
+    scene_id: int | None = None,
+    *,
+    local_only: bool = False,
+    task_mode: str | None = None,
+) -> str | None:
     active = (
         db.query(RenderJob)
         .join(Episode)
@@ -148,11 +294,13 @@ def _queue_episode(db: Session, user: User, episode: Episode, scene_id: int | No
     limit = PLAN_QUEUE_LIMIT.get(user.plan_tier, 1)
     if active >= limit:
         return f"แพ็กเกจ {user.plan_tier} เรนเดอร์พร้อมกันได้ {limit} งาน"
+    resolved_mode = task_mode if task_mode is not None else ("local-preview" if local_only else None)
     job = RenderJob(
         episode_id=episode.id,
         current_step="queued",
         progress_percent=0,
         target_scene_id=scene_id,
+        celery_task_id=resolved_mode,
         started_at=None,
         completed_at=None,
     )
@@ -168,10 +316,44 @@ def health():
     return {"ok": True, "service": "vertical-drama-studio"}
 
 
+@app.get("/robots.txt", response_class=PlainTextResponse)
+def robots_txt():
+    base = settings.base_url.rstrip("/")
+    return (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /dashboard\n"
+        "Disallow: /studio\n"
+        "Disallow: /queue\n"
+        "Disallow: /settings\n"
+        "Disallow: /admin\n"
+        "Disallow: /api/\n"
+        "Disallow: /media/\n"
+        f"Sitemap: {base}/sitemap.xml\n"
+    )
+
+
+@app.get("/sitemap.xml")
+def sitemap_xml():
+    base = settings.base_url.rstrip("/")
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"  <url><loc>{base}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n"
+        f"  <url><loc>{base}/login</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>\n"
+        f"  <url><loc>{base}/register</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>\n"
+        "</urlset>\n"
+    )
+    return PlainTextResponse(xml, media_type="application/xml")
+
+
 @app.get("/", response_class=HTMLResponse)
 def landing(request: Request):
     db = db_session()
     try:
+        user = current_user(request, db)
+        if user:
+            return RedirectResponse("/dashboard", status_code=303)
         return render_page(request, "landing.html", db)
     finally:
         db.close()
@@ -193,7 +375,8 @@ def login_submit(request: Request, email: str = Form(""), password: str = Form("
     db = db_session()
     try:
         check_csrf(request, csrf)
-        user = db.query(User).filter(User.email == email.strip().lower()).one_or_none()
+        ident = email.strip().lower()
+        user = db.query(User).filter((User.email == ident) | (User.username == ident)).one_or_none()
         if user is None or not verify_password(password, user.password_hash):
             flash(request, "อีเมลหรือรหัสผ่านไม่ถูกต้อง", "danger")
             return RedirectResponse("/login", status_code=303)
@@ -281,7 +464,14 @@ def forgot_submit(request: Request, email: str = Form(""), csrf: str = Form(""))
         user.reset_token = token
         user.reset_expires = expires
         db.commit()
-        flash(request, "เครื่องนี้ไม่ได้ส่งอีเมล ใช้ลิงก์นี้ภายใน 2 ชั่วโมง: " + f"{settings.base_url}/reset/{token}", "info")
+        if settings.base_url.startswith("https"):
+            flash(
+                request,
+                "หากอีเมลนี้อยู่ในระบบ กรุณาติดต่อผู้ดูแลระบบเพื่อขอตั้งรหัสผ่านใหม่ หรือเข้าสู่ระบบด้วย Google หากเคยเชื่อมบัญชีไว้",
+                "info",
+            )
+        else:
+            flash(request, "ลิงก์สำหรับทดสอบภายในเครื่อง (หมดอายุใน 2 ชั่วโมง): " + f"{settings.base_url}/reset/{token}", "info")
         return RedirectResponse("/forgot", status_code=303)
     finally:
         db.close()
@@ -324,6 +514,27 @@ def google_start(request: Request):
         finally:
             db.close()
         return RedirectResponse("/login", status_code=303)
+    request.session.pop("google_link", None)
+    return _google_redirect(request)
+
+
+@app.get("/auth/google/link")
+def google_link(request: Request):
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        if not settings.google_client_id or not settings.google_client_secret:
+            flash(request, "ยังไม่ได้ตั้งค่า Google OAuth", "warn")
+            return RedirectResponse("/settings/account", status_code=303)
+        request.session["google_link"] = user.id
+        return _google_redirect(request)
+    finally:
+        db.close()
+
+
+def _google_redirect(request: Request) -> RedirectResponse:
     state = secrets.token_urlsafe(16)
     request.session["google_state"] = state
     query = urlencode(
@@ -333,14 +544,108 @@ def google_start(request: Request):
             "response_type": "code",
             "scope": "openid email profile",
             "state": state,
+            "prompt": "select_account",
         }
     )
     return RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + query, status_code=302)
 
 
+@app.get("/auth/youtube")
+def youtube_connect(request: Request):
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        if not settings.google_client_id or not settings.google_client_secret:
+            flash(request, "ยังไม่ได้ตั้งค่า Google OAuth สำหรับเชื่อมช่อง", "warn")
+            return RedirectResponse("/settings/vault", status_code=303)
+        state = secrets.token_urlsafe(16)
+        request.session["youtube_state"] = state
+        query = urlencode(
+            {
+                "client_id": settings.google_client_id,
+                "redirect_uri": settings.base_url.rstrip("/") + "/auth/youtube/callback",
+                "response_type": "code",
+                "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly",
+                "state": state,
+                "access_type": "offline",
+                "prompt": "consent select_account",
+                "include_granted_scopes": "true",
+            }
+        )
+        return RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + query, status_code=302)
+    finally:
+        db.close()
+
+
+@app.get("/auth/youtube/callback")
+def youtube_callback(request: Request, code: str = "", state: str = ""):
+    expected_state = request.session.pop("youtube_state", None)
+    if not state or state != expected_state:
+        return RedirectResponse("/settings/vault", status_code=303)
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        token_res = httpx.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": settings.google_client_id,
+                "client_secret": settings.google_client_secret,
+                "redirect_uri": settings.base_url.rstrip("/") + "/auth/youtube/callback",
+                "grant_type": "authorization_code",
+            },
+            timeout=20,
+        )
+        if token_res.status_code >= 400:
+            flash(request, "Google ไม่ได้ให้โทเคนของช่อง", "danger")
+            return RedirectResponse("/settings/vault", status_code=303)
+        payload = token_res.json()
+        stored = str(payload.get("refresh_token") or payload.get("access_token") or "")
+        if not stored:
+            flash(request, "Google ไม่ได้ส่งโทเคนกลับมา", "danger")
+            return RedirectResponse("/settings/vault", status_code=303)
+        access = str(payload.get("access_token") or "")
+        probe = httpx.get(
+            "https://www.googleapis.com/youtube/v3/channels",
+            params={"part": "snippet", "mine": "true", "access_token": access},
+            timeout=20,
+        )
+        if probe.status_code != 200:
+            flash(request, f"YouTube ตอบ {probe.status_code}", "danger")
+            return RedirectResponse("/settings/vault", status_code=303)
+        items = probe.json().get("items") or []
+        title = ""
+        if items:
+            title = str(items[0].get("snippet", {}).get("title") or "")
+        row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "youtube").one_or_none()
+        cipher = encrypt_secret(stored)
+        if row is None:
+            db.add(ApiKey(user_id=user.id, provider="youtube", encrypted_key=cipher, is_valid=True))
+        else:
+            row.encrypted_key = cipher
+            row.is_valid = True
+        db.commit()
+        flash(
+            request,
+            f"เชื่อมช่อง YouTube แล้ว{(' · ' + title) if title else ''} · ช่องนี้ใช้โพสต์ Shorts ได้ คีย์ Data API ในตู้ถูกแทนที่ด้วยการล็อกอินช่อง",
+            "ok",
+        )
+        return RedirectResponse("/settings/vault", status_code=303)
+    except httpx.HTTPError:
+        flash(request, "เชื่อมช่อง YouTube ไม่สำเร็จ", "danger")
+        return RedirectResponse("/settings/vault", status_code=303)
+    finally:
+        db.close()
+
+
 @app.get("/auth/google/callback")
 def google_callback(request: Request, code: str = "", state: str = ""):
-    if not state or state != request.session.get("google_state"):
+    expected_state = request.session.pop("google_state", None)
+    if not state or state != expected_state:
         return RedirectResponse("/login", status_code=303)
     db = db_session()
     try:
@@ -365,23 +670,40 @@ def google_callback(request: Request, code: str = "", state: str = ""):
         profile.raise_for_status()
         info = profile.json()
         email = str(info.get("email", "")).lower()
+        sub = str(info.get("sub") or "")
         if not email:
             flash(request, "Google ไม่ได้ส่งอีเมลมา", "danger")
             return RedirectResponse("/login", status_code=303)
-        user = db.query(User).filter(User.email == email).one_or_none()
+        link_id = request.session.pop("google_link", None)
+        if link_id and request.session.get("uid") == link_id:
+            owner = db.get(User, link_id)
+            taken = db.query(User).filter(User.google_sub == sub, User.id != link_id).first() if sub else None
+            if owner is None or taken is not None:
+                flash(request, "บัญชี Google นี้ผูกกับผู้ใช้อื่นแล้ว", "danger")
+                return RedirectResponse("/settings/account", status_code=303)
+            owner.google_sub = sub
+            db.commit()
+            flash(request, f"เชื่อม Google แล้ว · {email} · เข้าสู่ระบบด้วยบัญชีนี้จะเข้าสตูดิโอนี้", "ok")
+            return RedirectResponse("/settings/account", status_code=303)
+        user = db.query(User).filter(User.google_sub == sub).one_or_none() if sub else None
+        if user is None:
+            user = db.query(User).filter(User.email == email).one_or_none()
         if user is None:
             user = User(
                 email=email,
                 password_hash=hash_password(secrets.token_urlsafe(24)),
                 full_name=str(info.get("name") or email.split("@")[0])[:150],
                 role="user",
-                google_sub=str(info.get("sub") or ""),
+                google_sub=sub,
                 email_verified=True,
                 is_active=True,
             )
             db.add(user)
             db.commit()
             db.refresh(user)
+        elif sub and not user.google_sub:
+            user.google_sub = sub
+            db.commit()
         if not user.is_active:
             flash(request, "บัญชีนี้ถูกระงับ", "danger")
             return RedirectResponse("/login", status_code=303)
@@ -437,9 +759,11 @@ def dashboard(request: Request):
         if rated:
             completion = round(sum(rated) / len(rated), 1)
         budget = float(user.monthly_budget_usd or 0)
+        spent_value = float(spent or 0)
         chart = {
-            "spent": float(spent or 0),
+            "spent": spent_value,
             "budget": budget,
+            "budget_ratio": int(min(100, (spent_value / budget) * 100)) if budget else 0,
             "providers": [{"name": VIDEO_PROVIDERS[k].display_name, "count": provider_counts[k]} for k in provider_counts],
             "funnel": {"views": views, "completion": completion, "subscribers": subs},
             "episodes": [
@@ -448,7 +772,33 @@ def dashboard(request: Request):
                 for ep in sorted(item.episodes, key=lambda e: e.episode_number)[:4]
             ][:8],
         }
-        return render_page(request, "dashboard.html", db, series_list=series, chart_json=json.dumps(chart), schedules=schedules)
+        ready_count = 0
+        queued_count = 0
+        if episode_ids:
+            ready_count = (
+                db.query(Episode)
+                .filter(Episode.id.in_(episode_ids), Episode.status.in_(("ready", "published")))
+                .count()
+            )
+            queued_count = (
+                db.query(RenderJob)
+                .filter(RenderJob.episode_id.in_(episode_ids), RenderJob.completed_at.is_(None))
+                .count()
+            )
+        return render_page(
+            request,
+            "dashboard.html",
+            db,
+            series_list=series,
+            chart=chart,
+            chart_json=json.dumps(chart),
+            schedules=schedules,
+            episode_count=len(episode_ids),
+            ready_count=ready_count,
+            queued_count=queued_count,
+            gateway=_gateway_status(db, user),
+            platforms=PLATFORM_LABELS,
+        )
     finally:
         db.close()
 
@@ -462,14 +812,35 @@ def vault_page(request: Request):
             return go_login()
         saved = {row.provider: row for row in user.api_keys}
         cards = []
-        for provider in PROVIDERS:
+        for provider in active_providers():
             row = saved.get(provider)
             hint = ""
             if row:
                 plain = decrypt_secret(row.encrypted_key)
                 hint = ("••••" + plain[-4:]) if len(plain) >= 4 else "บันทึกแล้ว"
-            cards.append({"provider": provider, "hint": hint, "valid": bool(row and row.is_valid)})
-        return render_page(request, "vault.html", db, cards=cards)
+            cards.append({
+                "provider": provider,
+                "label": {
+                    "ai_gateway": "AI Gateway (LLM + Colab L4)",
+                    "openrouter": "OpenRouter (ปิดใช้งานชั่วคราว)",
+                    "elevenlabs": "ElevenLabs (เสียงพากย์)",
+                    "tiktok": "TikTok",
+                    "youtube": "YouTube Shorts",
+                    "meta": "Meta (Reels)",
+                }.get(provider, provider),
+                "detail": {
+                    "ai_gateway": "วางคีย์ sk-gw-... จาก ai.nutthawut.dev ใช้ทั้งเขียนบท LLM, แปลพรอมป์ และสร้างวิดีโอผ่าน Colab Pro+ L4 ฟรี",
+                    "openrouter": "สำรองไว้สำหรับกรณีต้องการเปิดใช้งานภายหลัง (OPENROUTER_ENABLED=true)",
+                    "elevenlabs": "ถ้าใส่คีย์ ระบบพากย์ด้วย ElevenLabs ถ้าเว้นว่างจะใช้เสียงไทย Edge-TTS ในเครื่องฟรี",
+                    "tiktok": "วางโทเคน OAuth ของบัญชี TikTok หรือคัดลอกแคปชันจากหน้าห้องตัดต่อไปโพสต์เองได้เลย",
+                    "youtube": "กดเชื่อมช่อง YouTube ผ่าน OAuth เพื่อโพสต์ Shorts อัตโนมัติ",
+                    "meta": "วางโทเคนที่เข้าถึงเพจและบัญชี Instagram ธุรกิจ",
+                }.get(provider, ""),
+                "hint": hint,
+                "stored": row is not None,
+                "valid": bool(row and row.is_valid),
+            })
+        return render_page(request, "vault.html", db, cards=cards, gateway=_gateway_status(db, user))
     finally:
         db.close()
 
@@ -496,12 +867,86 @@ def vault_save(request: Request, provider: str = Form(""), secret: str = Form(""
         cipher = encrypt_secret(secret)
         if existing:
             existing.encrypted_key = cipher
-            existing.is_valid = True
+            existing.is_valid = False
         else:
-            db.add(ApiKey(user_id=user.id, provider=provider, encrypted_key=cipher, is_valid=True))
+            db.add(ApiKey(user_id=user.id, provider=provider, encrypted_key=cipher, is_valid=False))
         db.commit()
         flash(request, "เก็บคีย์แบบเข้ารหัสแล้ว", "ok")
         return RedirectResponse("/settings/vault", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/settings/vault/test")
+def vault_test(request: Request, provider: str = Form(""), csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == provider).one_or_none()
+        secret = decrypt_secret(row.encrypted_key) if row else ""
+        ok, message = check_provider(provider, secret)
+        if row is not None:
+            row.is_valid = ok
+            db.commit()
+        flash(request, message, "ok" if ok else "danger")
+        return RedirectResponse("/settings/vault", status_code=303)
+    finally:
+        db.close()
+
+
+@app.get("/settings/account", response_class=HTMLResponse)
+def account_page(request: Request):
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        return render_page(
+            request,
+            "account.html",
+            db,
+            series_limit=PLAN_SERIES_LIMIT.get(user.plan_tier, 1),
+            queue_limit=PLAN_QUEUE_LIMIT.get(user.plan_tier, 1),
+        )
+    finally:
+        db.close()
+
+
+@app.post("/settings/account")
+def account_save(
+    request: Request,
+    full_name: str = Form(""),
+    username: str = Form(""),
+    current_password: str = Form(""),
+    new_password: str = Form(""),
+    csrf: str = Form(""),
+):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        if full_name.strip():
+            user.full_name = full_name.strip()[:150]
+        handle = username.strip().lower()
+        if handle:
+            taken = db.query(User).filter(User.username == handle, User.id != user.id).first()
+            if taken:
+                flash(request, "ชื่อผู้ใช้นี้มีคนใช้แล้ว", "danger")
+                return RedirectResponse("/settings/account", status_code=303)
+            user.username = handle[:64]
+        if new_password:
+            if len(new_password) < 8 or not verify_password(current_password, user.password_hash):
+                flash(request, "รหัสเดิมไม่ถูกต้อง หรือรหัสใหม่สั้นกว่า 8 ตัว", "danger")
+                return RedirectResponse("/settings/account", status_code=303)
+            user.password_hash = hash_password(new_password)
+        db.commit()
+        flash(request, "บันทึกบัญชีแล้ว", "ok")
+        return RedirectResponse("/settings/account", status_code=303)
     finally:
         db.close()
 
@@ -598,7 +1043,11 @@ def create_series(
             db.flush()
             _save_episode_draft(db, episode, draft, char_rows)
         db.commit()
-        flash(request, "ร่างซีรีส์และบททุกตอนแล้ว ตรวจฉากได้จากห้องตัดต่อ", "ok")
+        flash(
+            request,
+            "ร่างบทจากห้องเครื่องแล้ว ตรวจฉากได้เลย ถ้าต้องการบทจาก OpenRouter ให้กดเขียนบทใหม่ในแต่ละตอน",
+            "info",
+        )
         return RedirectResponse(f"/studio/series/{series.id}", status_code=303)
     finally:
         db.close()
@@ -615,15 +1064,92 @@ def series_detail(request: Request, series_id: int):
         if series is None:
             return RedirectResponse("/studio", status_code=303)
         episodes = sorted(series.episodes, key=lambda e: e.episode_number)
-        return render_page(request, "series_detail.html", db, series=series, episodes=episodes)
+        for episode in episodes:
+            _align_episode_costs(db, episode)
+        sheets = {character.id: _ensure_character_sheet(character) for character in series.characters}
+        db.commit()
+        return render_page(
+            request,
+            "series_detail.html",
+            db,
+            series=series,
+            episodes=episodes,
+            sheets=sheets,
+            role_labels=_ROLE_LABELS,
+        )
     finally:
         db.close()
+
+
+_LOCAL_PREVIEW_NOTE = "ตอนนั้นเรนเดอร์เป็นพรีวิวในเครื่อง"
+_STALE_KEY_NOTES = (
+    "ยังไม่มีคีย์ gemini",
+    "ยังไม่มีคีย์ kling",
+    "ยังไม่มีคีย์ runway",
+    "ยังไม่มีคีย์ claude",
+    "ยังไม่มีคีย์ openrouter",
+)
+
+
+def _snap_duration(provider: str, duration_sec: int) -> int:
+    spec = VIDEO_PROVIDERS.get(provider, VIDEO_PROVIDERS["kling_omni"])
+    raw = max(2, min(int(duration_sec or 6), 10))
+    return min(spec.allowed_durations, key=lambda item: (abs(item - raw), -item))
+
+
+def _align_episode_costs(db: Session, episode: Episode) -> None:
+    total = Decimal("0")
+    dirty = False
+    for scene in episode.scenes:
+        snapped = _snap_duration(scene.video_provider, scene.duration_sec)
+        if scene.duration_sec != snapped:
+            scene.duration_sec = snapped
+            dirty = True
+        cost = estimate_scene_cost(scene.video_provider, scene.duration_sec)
+        if scene.scene_cost_usd != cost:
+            scene.scene_cost_usd = cost
+            dirty = True
+        total += cost
+        note = scene.render_note or ""
+        if any(old in note.lower() for old in _STALE_KEY_NOTES):
+            scene.render_note = _LOCAL_PREVIEW_NOTE
+            dirty = True
+        reason = (scene.recommendation_reason or "").replace("Kling Omni", "Runway Gen-4.5").replace("Veo 3.1 Standard", "Veo 3.1")
+        if reason != (scene.recommendation_reason or ""):
+            scene.recommendation_reason = reason[:255]
+            dirty = True
+    if episode.estimated_cost_usd != total:
+        episode.estimated_cost_usd = total
+        dirty = True
+    if dirty:
+        db.commit()
+
+
+_ROLE_LABELS = {"protagonist": "ตัวละครหลัก", "antagonist": "ตัวร้าย", "supporting": "ตัวละครสมทบ"}
+
+
+def _ensure_character_sheet(character: SeriesCharacter) -> str:
+    existing = Path(character.reference_image_path) if character.reference_image_path else None
+    if existing is not None and existing.is_file():
+        return _rel(str(existing))
+    path = settings.storage_path / f"series_{character.series_id}" / "characters" / f"{character.id}.png"
+    draw_reference_sheet(
+        character.name,
+        _ROLE_LABELS.get(character.role_type, character.role_type),
+        character.appearance_prompt,
+        path,
+    )
+    character.reference_image_path = str(path)
+    return _rel(str(path))
 
 
 def _own_series(db: Session, user: User, series_id: int) -> SeriesProject | None:
     series = (
         db.query(SeriesProject)
-        .options(joinedload(SeriesProject.characters), joinedload(SeriesProject.episodes))
+        .options(
+            joinedload(SeriesProject.characters),
+            joinedload(SeriesProject.episodes).joinedload(Episode.scenes),
+        )
         .filter(SeriesProject.id == series_id)
         .one_or_none()
     )
@@ -654,17 +1180,57 @@ def add_character(
             return RedirectResponse(f"/studio/series/{series_id}", status_code=303)
         if role_type not in {"protagonist", "antagonist", "supporting"}:
             role_type = "supporting"
-        db.add(
-            SeriesCharacter(
-                series_id=series.id,
-                name=name.strip()[:100],
-                role_type=role_type,
-                appearance_prompt=appearance.strip(),
-                voice_id=voice_id.strip() or "th-TH-PremwadeeNeural",
-            )
+        character = SeriesCharacter(
+            series_id=series.id,
+            name=name.strip()[:100],
+            role_type=role_type,
+            appearance_prompt=appearance.strip(),
+            voice_id=voice_id.strip() or "th-TH-PremwadeeNeural",
         )
+        db.add(character)
+        db.flush()
+        _ensure_character_sheet(character)
         db.commit()
         flash(request, "เพิ่มตัวละครแล้ว ระบบจะล็อกหน้านี้ในทุกพรอมป์", "ok")
+        return RedirectResponse(f"/studio/series/{series_id}", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/studio/series/{series_id}/delete")
+def delete_series(request: Request, series_id: int, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None or (series.user_id != user.id and user.role != "admin"):
+            return RedirectResponse("/studio", status_code=303)
+        db.delete(series)
+        db.commit()
+        flash(request, "ลบเรื่องแล้ว", "ok")
+        return RedirectResponse("/studio", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/studio/series/{series_id}/characters/{character_id}/delete")
+def delete_character(request: Request, series_id: int, character_id: int, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        character = db.get(SeriesCharacter, character_id)
+        if series is None or character is None or character.series_id != series.id:
+            return RedirectResponse("/studio", status_code=303)
+        db.delete(character)
+        db.commit()
+        flash(request, "ลบตัวละครแล้ว", "ok")
         return RedirectResponse(f"/studio/series/{series_id}", status_code=303)
     finally:
         db.close()
@@ -680,12 +1246,21 @@ def workspace(request: Request, episode_id: int):
         episode = _own_episode(db, user, episode_id)
         if episode is None:
             return RedirectResponse("/studio", status_code=303)
+        _align_episode_costs(db, episode)
         scenes = sorted(episode.scenes, key=lambda s: s.scene_order)
         job = (
             db.query(RenderJob)
             .filter(RenderJob.episode_id == episode.id)
             .order_by(RenderJob.id.desc())
             .first()
+        )
+        videos = {
+            "9:16": _rel(episode.final_video_9_16),
+            "4:5": _rel(episode.final_video_4_5),
+            "16:9": _rel(episode.final_video_16_9),
+        }
+        caption_preview, pinned_preview = build_caption(
+            episode.title, episode.cliffhanger_hook or "", "tiktok"
         )
         return render_page(
             request,
@@ -696,7 +1271,11 @@ def workspace(request: Request, episode_id: int):
             job=job,
             progress=progress_payload(episode, job),
             platforms=PLATFORM_LABELS,
-            video_rel=_rel(episode.final_video_9_16),
+            video_rel=videos["9:16"],
+            videos=videos,
+            gateway=_gateway_status(db, user),
+            caption_preview=caption_preview,
+            pinned_preview=pinned_preview,
         )
     finally:
         db.close()
@@ -718,6 +1297,178 @@ def _own_episode(db: Session, user: User, episode_id: int) -> Episode | None:
     if episode.series.user_id != user.id and user.role != "admin":
         return None
     return episode
+
+
+@app.post("/studio/series/{series_id}/episodes")
+def add_episode(request: Request, series_id: int, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        next_num = max((e.episode_number for e in series.episodes), default=0) + 1
+        characters = [
+            DraftCharacter(c.name, c.role_type, c.appearance_prompt, c.voice_id) for c in series.characters
+        ]
+        draft = write_episode_local(
+            idea=series.idea or series.title,
+            genre=series.genre,
+            episode_number=next_num,
+            episode_count=max(next_num, series.episode_target or next_num),
+            characters=characters,
+            visual_style=series.visual_style,
+        )
+        episode = Episode(
+            series_id=series.id,
+            episode_number=next_num,
+            title=draft.title,
+            cliffhanger_hook=draft.cliffhanger_hook,
+            status="draft",
+        )
+        db.add(episode)
+        db.flush()
+        _save_episode_draft(db, episode, draft, list(series.characters))
+        series.episode_target = max(series.episode_target or 0, next_num)
+        db.commit()
+        flash(request, f"เพิ่มตอนที่ {next_num} แล้ว สามารถกดให้ AI เขียนบทใหม่ในห้องตัดต่อได้เลย", "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/studio/episodes/{episode_id}/meta")
+def update_episode_meta(
+    request: Request,
+    episode_id: int,
+    title: str = Form(""),
+    cliffhanger_hook: str = Form(""),
+    csrf: str = Form(""),
+):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        if title.strip():
+            episode.title = title.strip()[:255]
+        episode.cliffhanger_hook = cliffhanger_hook.strip()
+        db.commit()
+        flash(request, "บันทึกชื่อตอนและปมท้ายตอนแล้ว", "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/studio/episodes/{episode_id}/scenes")
+def add_scene(
+    request: Request,
+    episode_id: int,
+    dialogue_text: str = Form(""),
+    visual_prompt: str = Form(""),
+    duration_sec: int = Form(4),
+    csrf: str = Form(""),
+):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        next_order = max((s.scene_order for s in episode.scenes), default=0) + 1
+        provider = "colab_wan21" if not settings.openrouter_enabled else "kling_omni"
+        dur = _snap_duration(provider, duration_sec)
+        scene = EpisodeScene(
+            episode_id=episode.id,
+            scene_order=next_order,
+            duration_sec=dur,
+            camera_movement="slow push-in",
+            dialogue_text=dialogue_text.strip(),
+            visual_prompt=visual_prompt.strip() or "Vertical 9:16 cinematic Thai drama scene",
+            video_provider=provider,
+            recommendation_reason="เพิ่มฉากเอง",
+            scene_cost_usd=estimate_scene_cost(provider, dur),
+            status="pending",
+        )
+        db.add(scene)
+        db.commit()
+        flash(request, f"เพิ่มฉาก {next_order} แล้ว", "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/studio/episodes/{episode_id}/scenes/{scene_id}/delete")
+def delete_scene(request: Request, episode_id: int, scene_id: int, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        scene = db.get(EpisodeScene, scene_id) if episode else None
+        if episode is None or scene is None or scene.episode_id != episode.id:
+            return RedirectResponse("/studio", status_code=303)
+        db.delete(scene)
+        db.flush()
+        for idx, item in enumerate(sorted(episode.scenes, key=lambda s: s.scene_order), start=1):
+            item.scene_order = idx
+        db.commit()
+        flash(request, "ลบฉากและจัดลำดับใหม่แล้ว", "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+    finally:
+        db.close()
+
+
+def _srt_ts(seconds: float) -> str:
+    ms = int(round(max(0.0, seconds) * 1000))
+    hrs, ms = divmod(ms, 3_600_000)
+    mins, ms = divmod(ms, 60_000)
+    secs, ms = divmod(ms, 1000)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d},{ms:03d}"
+
+
+@app.get("/studio/episodes/{episode_id}/subtitles.srt")
+def download_srt(request: Request, episode_id: int):
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        lines: list[str] = []
+        cursor = 0.0
+        idx = 1
+        for scene in sorted(episode.scenes, key=lambda s: s.scene_order):
+            text = (scene.dialogue_text or "").strip()
+            dur = float(scene.duration_sec or 4)
+            if text:
+                lines.append(f"{idx}\n{_srt_ts(cursor)} --> {_srt_ts(cursor + dur)}\n{text}\n")
+                idx += 1
+            cursor += dur
+        body = "\n".join(lines) or "1\n00:00:00,000 --> 00:00:04,000\n...\n"
+        return PlainTextResponse(
+            body,
+            headers={
+                "Content-Disposition": f'attachment; filename="episode-{episode.episode_number}.srt"',
+                "Content-Type": "text/plain; charset=utf-8",
+            },
+        )
+    finally:
+        db.close()
 
 
 @app.post("/studio/episodes/{episode_id}/scenes/{scene_id}")
@@ -748,13 +1499,97 @@ def update_scene(
         scene.visual_prompt = visual_prompt.strip() or scene.visual_prompt
         scene.video_provider = video_provider
         scene.camera_movement = camera_movement.strip() or scene.camera_movement
-        scene.duration_sec = max(4, min(int(duration_sec or 6), 8))
+        scene.duration_sec = _snap_duration(video_provider, duration_sec)
         scene.scene_cost_usd = estimate_scene_cost(scene.video_provider, scene.duration_sec)
         scene.recommendation_reason = VIDEO_PROVIDERS[scene.video_provider].best_for
         episode.estimated_cost_usd = sum((s.scene_cost_usd or 0 for s in episode.scenes), Decimal("0"))
         db.commit()
         flash(request, f"บันทึกฉาก {scene.scene_order} แล้ว", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
+    finally:
+        db.close()
+
+
+def _rewrite_background(episode_id: int) -> None:
+    db = SessionLocal()
+    try:
+        episode = (
+            db.query(Episode)
+            .options(joinedload(Episode.scenes), joinedload(Episode.series).joinedload(SeriesProject.characters))
+            .filter(Episode.id == episode_id)
+            .one_or_none()
+        )
+        if episode is None:
+            return
+        series = episode.series
+        had_scenes = bool(list(episode.scenes))
+        restore = "ready" if episode.final_video_9_16 else "draft"
+        characters = [
+            DraftCharacter(c.name, c.role_type, c.appearance_prompt, c.voice_id) for c in series.characters
+        ]
+        gw_row = (
+            db.query(ApiKey)
+            .filter(ApiKey.user_id == series.user_id, ApiKey.provider == "ai_gateway")
+            .one_or_none()
+        )
+        router_row = (
+            db.query(ApiKey)
+            .filter(ApiKey.user_id == series.user_id, ApiKey.provider == "openrouter", ApiKey.is_valid.is_(True))
+            .one_or_none()
+            if settings.openrouter_enabled
+            else None
+        )
+        draft = None
+        note = ""
+        if gw_row:
+            draft = write_episode_with_ai_gateway(
+                api_key=decrypt_secret(gw_row.encrypted_key),
+                idea=series.idea or series.title,
+                genre=series.genre,
+                episode_number=episode.episode_number,
+                episode_count=series.episode_target or 1,
+                characters=characters,
+                visual_style=series.visual_style,
+                origin=settings.ai_gateway_url,
+            )
+            if draft is not None:
+                note = "เขียนบทผ่าน AI Gateway (ai.nutthawut.dev)"
+        if draft is None and router_row:
+            draft = write_episode_with_openrouter(
+                api_key=decrypt_secret(router_row.encrypted_key),
+                idea=series.idea or series.title,
+                genre=series.genre,
+                episode_number=episode.episode_number,
+                episode_count=series.episode_target or 1,
+                characters=characters,
+                visual_style=series.visual_style,
+            )
+            if draft is not None:
+                note = "เขียนบทผ่าน OpenRouter"
+        if draft is None and had_scenes:
+            episode.status = restore
+            db.commit()
+            return
+        if draft is None:
+            draft = write_episode_local(
+                idea=series.idea or series.title,
+                genre=series.genre,
+                episode_number=episode.episode_number,
+                episode_count=series.episode_target or 1,
+                characters=characters,
+                visual_style=series.visual_style,
+            )
+            note = "เขียนจากห้องเครื่อง เพราะยังไม่ได้ตั้งค่าคีย์ AI Gateway"
+        _save_episode_draft(db, episode, draft, list(series.characters))
+        for scene in episode.scenes:
+            scene.render_note = note[:255]
+        db.commit()
+    except Exception:
+        db.rollback()
+        episode = db.get(Episode, episode_id)
+        if episode is not None and episode.status == "queued":
+            episode.status = "ready" if episode.final_video_9_16 else "draft"
+            db.commit()
     finally:
         db.close()
 
@@ -770,39 +1605,18 @@ def rewrite_episode(request: Request, episode_id: int, csrf: str = Form("")):
         episode = _own_episode(db, user, episode_id)
         if episode is None:
             return RedirectResponse("/studio", status_code=303)
-        characters = [
-            DraftCharacter(c.name, c.role_type, c.appearance_prompt, c.voice_id) for c in episode.series.characters
-        ]
-        gemini_row = (
-            db.query(ApiKey)
-            .filter(ApiKey.user_id == user.id, ApiKey.provider == "gemini", ApiKey.is_valid.is_(True))
-            .one_or_none()
+        busy = (
+            db.query(RenderJob)
+            .filter(RenderJob.episode_id == episode.id, RenderJob.completed_at.is_(None))
+            .first()
         )
-        draft = None
-        if gemini_row:
-            draft = write_episode_with_gemini(
-                api_key=decrypt_secret(gemini_row.encrypted_key),
-                idea=episode.series.idea or episode.series.title,
-                genre=episode.series.genre,
-                episode_number=episode.episode_number,
-                episode_count=episode.series.episode_target or 1,
-                characters=characters,
-                visual_style=episode.series.visual_style,
-            )
-        if draft is None:
-            draft = write_episode_local(
-                idea=episode.series.idea or episode.series.title,
-                genre=episode.series.genre,
-                episode_number=episode.episode_number,
-                episode_count=episode.series.episode_target or 1,
-                characters=characters,
-                visual_style=episode.series.visual_style,
-            )
-            flash(request, "เขียนบทจากห้องเครื่องของสตูดิโอ เพราะยังไม่มีคีย์ Gemini หรือ API ไม่ตอบ", "info")
-        else:
-            flash(request, "เขียนบทใหม่ด้วย Gemini แล้ว", "ok")
-        _save_episode_draft(db, episode, draft, list(episode.series.characters))
+        if busy or episode.status == "queued":
+            flash(request, "มีงานค้างอยู่ รอให้จบก่อนเขียนบทใหม่", "warn")
+            return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+        episode.status = "queued"
         db.commit()
+        threading.Thread(target=_rewrite_background, args=(episode.id,), daemon=True).start()
+        flash(request, "กำลังเขียนบทใหม่เบื้องหลัง หน้านี้จะโหลดเองเมื่อเสร็จ และจะไม่ลบบทเดิมถ้า OpenRouter ไม่ตอบ", "info")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
     finally:
         db.close()
@@ -824,7 +1638,59 @@ def render_episode(request: Request, episode_id: int, csrf: str = Form("")):
             flash(request, message, "warn")
         else:
             db.commit()
-            flash(request, "เข้าคิวแล้ว ปิดหน้านี้ได้ งานยังเดินอยู่เบื้องหลัง", "ok")
+            flash(request, "เข้าคิวแล้ว ระบบจะขอคลิปจาก OpenRouter ก่อน งานที่รับแล้วอาจมีค่าใช้จ่าย", "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/studio/episodes/{episode_id}/render-colab")
+def render_episode_colab(request: Request, episode_id: int, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        has_key = (
+            db.query(ApiKey)
+            .filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway")
+            .first()
+        )
+        if not has_key:
+            flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าคลังคีย์ก่อน", "warn")
+            return RedirectResponse("/settings/vault", status_code=303)
+        message = _queue_episode(db, user, episode, None, task_mode="colab-gpu")
+        if message:
+            flash(request, message, "warn")
+        else:
+            db.commit()
+            flash(request, "เข้าคิวเรนเดอร์ฟรีผ่าน ai.nutthawut.dev (Colab L4 · Wan2.1) แล้ว อาจใช้เวลา ~2–5 นาทีต่อฉาก", "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/studio/episodes/{episode_id}/preview")
+def preview_episode(request: Request, episode_id: int, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        message = _queue_episode(db, user, episode, None, local_only=True)
+        if message:
+            flash(request, message, "warn")
+        else:
+            db.commit()
+            flash(request, "เข้าคิวพรีวิวในเครื่องแล้ว ไม่ได้เรียก OpenRouter", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
     finally:
         db.close()
@@ -848,7 +1714,7 @@ def rerender_scene(request: Request, episode_id: int, scene_id: int, csrf: str =
             flash(request, message, "warn")
         else:
             db.commit()
-            flash(request, f"ส่งฉาก {scene.scene_order} เข้าคิวใหม่ ทั้งตอนไม่ต้องทำซ้ำ", "ok")
+            flash(request, f"ส่งฉาก {scene.scene_order} เข้าคิวใหม่ ระบบจะขอคลิปจาก OpenRouter", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
     finally:
         db.close()
@@ -872,10 +1738,29 @@ def schedule_post(
         if episode is None or platform not in PLATFORM_LABELS:
             return RedirectResponse("/studio", status_code=303)
         try:
-            when = datetime.fromisoformat(scheduled_at)
+            when = parse_bangkok_local(scheduled_at)
         except ValueError:
             flash(request, "เวลาไม่ถูกต้อง", "danger")
             return RedirectResponse(f"/studio/episodes/{episode_id}", status_code=303)
+        key_row = (
+            db.query(ApiKey)
+            .filter(
+                ApiKey.user_id == user.id,
+                ApiKey.provider == key_name_for(platform),
+                ApiKey.is_valid.is_(True),
+            )
+            .one_or_none()
+        )
+        token = decrypt_secret(key_row.encrypted_key) if key_row else ""
+        blocked = schedule_block_reason(
+            status=episode.status,
+            video_path=episode.final_video_9_16 or "",
+            platform=platform,
+            token=token,
+        )
+        if blocked:
+            flash(request, blocked, "warn")
+            return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
         caption, pinned = build_caption(episode.title, episode.cliffhanger_hook or "", platform)
         db.add(
             PublishSchedule(
@@ -974,6 +1859,7 @@ def queue_page(request: Request):
             return go_login()
         jobs = (
             db.query(RenderJob)
+            .options(joinedload(RenderJob.episode))
             .join(Episode)
             .join(SeriesProject)
             .filter(SeriesProject.user_id == user.id)
@@ -999,7 +1885,9 @@ def admin_page(request: Request, q: str = "", plan: str = ""):
         query = db.query(User).order_by(User.id.desc())
         if q.strip():
             like = f"%{q.strip()}%"
-            query = query.filter((User.email.like(like)) | (User.full_name.like(like)))
+            query = query.filter(
+                (User.email.like(like)) | (User.full_name.like(like)) | (User.username.like(like))
+            )
         if plan in {"free", "creator", "studio"}:
             query = query.filter(User.plan_tier == plan)
         users = query.limit(200).all()
@@ -1045,6 +1933,7 @@ def admin_update_user(
         if action == "suspend":
             if target.id != actor.id:
                 target.is_active = not target.is_active
+                flash(request, f"อัปเดตสถานะของ {target.email} แล้ว", "ok")
         elif action == "reset":
             temporary = secrets.token_urlsafe(8)
             target.password_hash = hash_password(temporary)
@@ -1053,15 +1942,37 @@ def admin_update_user(
             if plan_tier in {"free", "creator", "studio"}:
                 target.plan_tier = plan_tier
             try:
-                target.monthly_budget_usd = Decimal(monthly_budget_usd)
+                budget_val = Decimal(monthly_budget_usd)
+                if budget_val >= 0:
+                    target.monthly_budget_usd = budget_val
+                else:
+                    flash(request, "งบรายเดือนต้องไม่ติดลบ", "warn")
             except Exception:
-                pass
+                flash(request, "รูปแบบงบรายเดือนไม่ถูกต้อง", "warn")
+            else:
+                flash(request, f"บันทึกโควตาของ {target.email} แล้ว", "ok")
         elif action == "verify":
             target.email_verified = True
+            flash(request, f"ยืนยันอีเมลให้ {target.email} แล้ว", "ok")
         db.commit()
         return RedirectResponse("/admin", status_code=303)
     finally:
         db.close()
+
+
+@app.get("/media/public/{exp}/{sig}/{rel_path:path}")
+def public_media(exp: int, sig: str, rel_path: str):
+    from app.services.social_publisher import verify_public_media
+
+    if not verify_public_media(rel_path, exp, sig):
+        return JSONResponse({"error": "expired"}, status_code=404)
+    root = settings.storage_path.resolve()
+    target = (root / rel_path).resolve()
+    if root not in target.parents and target != root:
+        return JSONResponse({"error": "path"}, status_code=404)
+    if not target.is_file():
+        return JSONResponse({"error": "missing"}, status_code=404)
+    return FileResponse(target)
 
 
 @app.get("/media/{rel_path:path}")
@@ -1075,8 +1986,19 @@ def media(request: Request, rel_path: str):
         target = (root / rel_path).resolve()
         if root not in target.parents and target != root:
             return JSONResponse({"error": "path"}, status_code=404)
+        parts = target.relative_to(root).parts
+        if user.role != "admin" and parts and parts[0].startswith("series_"):
+            try:
+                series_id = int(parts[0].split("_", 1)[1])
+            except ValueError:
+                return JSONResponse({"error": "forbidden"}, status_code=403)
+            series = db.get(SeriesProject, series_id)
+            if series is None or series.user_id != user.id:
+                return JSONResponse({"error": "forbidden"}, status_code=403)
         if not target.is_file():
             return JSONResponse({"error": "missing"}, status_code=404)
-        return FileResponse(target)
+        response = FileResponse(target)
+        response.headers.setdefault("Cache-Control", "private, max-age=3600")
+        return response
     finally:
         db.close()

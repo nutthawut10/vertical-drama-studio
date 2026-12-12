@@ -3,41 +3,59 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2f2f7">
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
-  <meta name="description" content="สตูดิโอสร้างซีรีย์แนวตั้ง ตั้งแต่บท ตัวละคร เสียงพากย์ คิวเรนเดอร์ ไปจนถึงตั้งเวลาโพสต์">
+  <meta name="description" content="สตูดิโอส่วนตัวสำหรับสร้างซีรีส์สั้นแนวตั้ง เชื่อมต่อ LLM และ Colab Pro+ L4 ผ่าน ai.nutthawut.dev">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/ios-theme.css">
+  <link rel="stylesheet" href="/static/css/ios-theme.css?v={{ asset_v }}">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 </head>
 <body>
+  <a class="skip-link" href="#main-content">ข้ามไปที่เนื้อหา</a>
   <header class="ios-navbar">
-    <a class="brand" href="/"><span class="brand-mark">ด</span> Vertical Drama Studio</a>
-    <nav class="nav-links">
+    <a class="brand" href="{{ '/dashboard' if user else '/' }}"><span class="brand-mark" aria-hidden="true">ด</span> Drama Studio</a>
+    <nav class="nav-links" aria-label="เมนูหลัก">
       {% if user %}
-        <a href="/dashboard">แดชบอร์ด</a>
-        <a href="/studio">ซีรีย์</a>
-        <a href="/queue">คิวงาน</a>
-        <a href="/settings/vault">คลังคีย์</a>
-        {% if user.role == 'admin' %}<a href="/admin">ผู้ดูแล</a>{% endif %}
+        <a href="/dashboard" class="{% if active_path.startswith('/dashboard') %}active{% endif %}">แดชบอร์ด</a>
+        <a href="/studio" class="{% if active_path.startswith('/studio') %}active{% endif %}">ซีรีส์</a>
+        <a href="/queue" class="{% if active_path.startswith('/queue') %}active{% endif %}">คิวงาน</a>
+        <a href="/settings/vault" class="{% if active_path.startswith('/settings/vault') %}active{% endif %}">เชื่อมต่อ API</a>
+        <a href="/settings/account" class="{% if active_path.startswith('/settings/account') %}active{% endif %}">บัญชี</a>
+        {% if user.role == 'admin' %}
+          <a href="/admin" class="{% if active_path.startswith('/admin') %}active{% endif %}">ระบบ</a>
+        {% endif %}
         <form method="post" action="/logout" style="margin:0">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <button class="btn-ios-quiet btn-small" type="submit">ออก</button>
         </form>
       {% else %}
-        <a href="/#pricing">แพ็กเกจ</a>
-        <a href="/login">เข้าสู่ระบบ</a>
-        <a class="btn-ios-primary btn-small" href="/register">เริ่มทำเรื่อง</a>
+        <a href="/login" class="btn-ios-primary btn-small">เข้าสตูดิโอ</a>
       {% endif %}
     </nav>
   </header>
-  <main class="wrap page">
+  <main id="main-content" class="wrap page">
     {% for item in flash_messages %}
-      <div class="flash {{ item.k }}">{{ item.m }}</div>
+      <div class="flash {{ item.k }}" role="status">{{ item.m }}</div>
     {% endfor %}
     {% block content %}{% endblock %}
   </main>
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div><strong>Drama Studio</strong> · สตูดิโอสร้างซีรีส์แนวตั้งส่วนตัว (nutthawut.dev)</div>
+      <div class="footer-links">
+        <a href="{{ ai_gateway_url }}" target="_blank" rel="noopener">AI Gateway</a>
+        {% if user %}
+          <a href="/dashboard">แดชบอร์ด</a>
+          <a href="/studio">ซีรีส์</a>
+          <a href="/settings/vault">เชื่อมต่อ API</a>
+        {% else %}
+          <a href="/login">เข้าสตูดิโอ</a>
+        {% endif %}
+      </div>
+    </div>
+  </footer>
   {% block scripts %}{% endblock %}
 </body>
 </html>

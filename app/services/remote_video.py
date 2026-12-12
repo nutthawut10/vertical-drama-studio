@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 
 from app.services.video_providers import VIDEO_PROVIDERS
+
+_ORIGIN = "https://openrouter.ai"
 
 
 def try_download_remote(
@@ -15,68 +19,82 @@ def try_download_remote(
     duration_sec: int,
     destination: Path,
 ) -> tuple[bool, str]:
-    """พยายามขอไฟล์จากผู้ให้บริการ. ถ้าไม่ได้ไฟล์กลับมาในรอบนี้ จะให้พรีวิวในเครื่องทำงานแทน."""
-    if not api_key:
-        spec = VIDEO_PROVIDERS.get(provider)
-        owner = spec.key_provider if spec else provider
-        return False, f"ยังไม่มีคีย์ {owner} จึงเรนเดอร์พรีวิวในเครื่อง"
+    """ขอคลิปจาก OpenRouter ถ้ามีคีย์. ไม่มีคีย์หรืองานไม่เสร็จในรอบนี้ ให้พรีวิวในเครื่องทำงานแทน."""
     spec = VIDEO_PROVIDERS.get(provider)
+    if not api_key:
+        return False, "ยังไม่มีคีย์ OpenRouter จึงเรนเดอร์พรีวิวในเครื่อง"
+    if spec is None or spec.key_provider != "openrouter":
+        return False, "โมเดลนี้ไม่ได้ผูกกับ OpenRouter จึงเรนเดอร์พรีวิวในเครื่อง"
+    duration = min(spec.allowed_durations, key=lambda item: (abs(item - duration_sec), -item))
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    if spec and spec.key_provider == "gemini":
-        url = "https://generativelanguage.googleapis.com/v1beta/models/veo-3.1-generate-preview:predictLongRunning"
-        payload = {
-            "instances": [{"prompt": prompt}],
-            "parameters": {"durationSeconds": duration_sec, "aspectRatio": "9:16"},
-        }
-        request = lambda: httpx.post(url, params={"key": api_key}, json=payload, timeout=40)
-    elif provider == "kling_omni":
-        request = lambda: httpx.post(
-            "https://api.klingai.com/v1/videos/text2video",
-            headers=headers,
-            json={"model": "kling-v2", "prompt": prompt, "duration": str(duration_sec), "aspect_ratio": "9:16"},
-            timeout=40,
-        )
-    else:
-        request = lambda: httpx.post(
-            "https://api.dev.runwayml.com/v1/image_to_video",
-            headers={**headers, "X-Runway-Version": "2024-11-06"},
-            json={"model": "gen4_turbo", "promptText": prompt, "duration": duration_sec, "ratio": "720:1280"},
-            timeout=40,
-        )
+    payload = {
+        "model": spec.router_model,
+        "prompt": prompt[:4000],
+        "duration": duration,
+        "aspect_ratio": "9:16",
+        "resolution": "720p",
+        "generate_audio": False,
+    }
     try:
-        response = request()
+        submitted = httpx.post(f"{_ORIGIN}/api/v1/videos", headers=headers, json=payload, timeout=40)
     except httpx.HTTPError as exc:
-        return False, f"ติดต่อ API ไม่สำเร็จ ({exc.__class__.__name__}) ใช้พรีวิวในเครื่อง"
-    if response.status_code >= 400:
-        return False, f"API ตอบ {response.status_code} ใช้พรีวิวในเครื่อง"
-    video_url = _find_video_url(response.json() if response.content else {})
-    if not video_url:
-        return False, "API รับงานแล้วแต่ยังไม่ส่งไฟล์ในรอบนี้ ใช้พรีวิวในเครื่อง"
+        return False, f"ติดต่อ OpenRouter ไม่สำเร็จ ({exc.__class__.__name__}) ใช้พรีวิวในเครื่อง"
+    if submitted.status_code >= 400:
+        return False, f"OpenRouter ตอบ {submitted.status_code} ใช้พรีวิวในเครื่อง"
+    job = submitted.json() if submitted.content else {}
+    polling_url = str(job.get("polling_url") or "")
+    if not _openrouter_url(polling_url):
+        return False, "OpenRouter ไม่คืนที่อยู่ติดตามงาน ใช้พรีวิวในเครื่อง"
+    for _ in range(15):
+        time.sleep(8)
+        try:
+            polled = httpx.get(polling_url, headers=headers, timeout=30)
+        except httpx.HTTPError:
+            continue
+        if polled.status_code >= 400:
+            continue
+        body = polled.json() if polled.content else {}
+        status = str(body.get("status") or "")
+        if status in {"failed", "cancelled", "expired"}:
+            return False, f"OpenRouter จบงานเป็น {status} ใช้พรีวิวในเครื่อง"
+        if status != "completed":
+            continue
+        saved = _save_completed(body, headers, destination)
+        if saved:
+            cost = ""
+            usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+            if usage.get("cost") is not None:
+                cost = f" ค่าที่ OpenRouter แจ้ง ${usage['cost']}"
+            return True, f"เรนเดอร์ {spec.router_model} ผ่าน OpenRouter{cost}"
+        return False, "ดาวน์โหลดไฟล์จาก OpenRouter ไม่สำเร็จ ใช้พรีวิวในเครื่อง"
+    return False, "OpenRouter รับงานแล้วแต่ยังไม่ส่งไฟล์ในรอบนี้ ใช้พรีวิวในเครื่อง"
+
+
+def _save_completed(body: dict, headers: dict, destination: Path) -> bool:
+    urls = body.get("urls") if isinstance(body.get("urls"), list) else []
+    unsigned = body.get("unsigned_urls") if isinstance(body.get("unsigned_urls"), list) else []
+    for url in urls:
+        if isinstance(url, str) and _openrouter_url(url) and _write_download(url, {}, destination):
+            return True
+    for url in unsigned:
+        if isinstance(url, str) and _openrouter_url(url) and _write_download(url, headers, destination):
+            return True
+    return False
+
+
+def _write_download(url: str, headers: dict, destination: Path) -> bool:
     try:
-        download = httpx.get(video_url, timeout=120, follow_redirects=True)
+        download = httpx.get(url, headers=headers, timeout=120, follow_redirects=True)
         download.raise_for_status()
     except httpx.HTTPError:
-        return False, "ดาวน์โหลดไฟล์จาก API ไม่สำเร็จ ใช้พรีวิวในเครื่อง"
+        return False
     if len(download.content) < 1000:
-        return False, "ไฟล์จาก API สั้นผิดปกติ ใช้พรีวิวในเครื่อง"
+        return False
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(download.content)
-    return True, "เรนเดอร์จาก API"
+    return True
 
 
-def _find_video_url(payload: object) -> str:
-    if isinstance(payload, dict):
-        for key in ("video_url", "url", "output"):
-            value = payload.get(key)
-            if isinstance(value, str) and value.startswith("http"):
-                return value
-        for value in payload.values():
-            found = _find_video_url(value)
-            if found:
-                return found
-    elif isinstance(payload, list):
-        for item in payload:
-            found = _find_video_url(item)
-            if found:
-                return found
-    return ""
+def _openrouter_url(url: str) -> bool:
+    host = urlparse(url).hostname or ""
+    return url.startswith("https://") and (host == "openrouter.ai" or host.endswith(".openrouter.ai"))

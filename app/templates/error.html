@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{{ status_code }} — {{ error_title }}{% endblock %}
+{% block content %}
+<article class="ios-card error-card">
+  <div class="error-code">{{ status_code }}</div>
+  <h1>{{ error_title }}</h1>
+  <p class="muted">{{ error_detail }}</p>
+  <div class="row mt-24" style="justify-content:center">
+    <a class="btn-ios-primary" href="/">กลับหน้าแรก</a>
+    {% if user %}<a class="btn-ios-quiet" href="/dashboard">ไปแดชบอร์ด</a>{% endif %}
+  </div>
+</article>
+{% endblock %}

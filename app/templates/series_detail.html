@@ -1,29 +1,51 @@
 {% extends "base.html" %}
-{% block title %}{{ series.title }} — Vertical Drama Studio{% endblock %}
+{% block title %}{{ series.title }} — Drama Studio{% endblock %}
 {% block content %}
-<p class="tiny"><a href="/studio">ซีรีย์ทั้งหมด</a></p>
-<h1>{{ series.title }}</h1>
-<p class="muted">{{ series.synopsis }}</p>
-<div class="grid-2 mt-16">
+<p class="tiny" style="margin-bottom:6px"><a href="/studio">← ซีรีส์ทั้งหมด</a></p>
+<div class="row" style="justify-content:space-between">
+  <div>
+    <h1 style="margin:0">{{ series.title }}</h1>
+    <p class="muted" style="margin:6px 0 0">{{ series.synopsis }}</p>
+  </div>
+  <div class="row">
+    <span class="badge">{{ genres.get(series.genre, series.genre) }}</span>
+    <form method="post" action="/studio/series/{{ series.id }}/episodes">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn-ios-primary btn-small" type="submit">+ เพิ่มตอนใหม่</button>
+    </form>
+  </div>
+</div>
+<div class="grid-2 mt-16 align-start">
   <article class="ios-card">
-    <h2>ตัวละครที่ล็อกหน้าไว้</h2>
+    <h2 style="margin-top:0">ตัวละครที่ล็อกลักษณะไว้</h2>
     {% for character in series.characters %}
-      <p><strong>{{ character.name }}</strong> <span class="badge gray">{{ character.role_type }}</span><br>
-      <span class="tiny">{{ character.appearance_prompt }}</span></p>
+      <div style="padding:12px 0;border-bottom:1px solid var(--ios-line)">
+        <div class="row" style="justify-content:space-between">
+          <strong>{{ character.name }}</strong>
+          <span class="badge gray">{{ role_labels.get(character.role_type, character.role_type) }}</span>
+        </div>
+        {% if sheets.get(character.id) %}<img class="cast-sheet" src="/media/{{ sheets[character.id] }}" alt="ภาพล็อกหน้า {{ character.name }}" loading="lazy">{% endif %}
+        <p class="tiny" style="margin:6px 0 8px">{{ character.appearance_prompt }}</p>
+        <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/delete" onsubmit="return confirm('ลบตัวละคร {{ character.name }} หรือไม่')">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn-ios-quiet btn-small" type="submit">ลบ {{ character.name }}</button>
+        </form>
+      </div>
     {% endfor %}
     <form method="post" action="/studio/series/{{ series.id }}/characters" class="mt-16">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <div class="field"><label>ชื่อ</label><input name="name" required></div>
-      <div class="field"><label>บทบาท</label>
-        <select name="role_type">
+      <h3 style="margin-top:0">เพิ่มตัวละคร</h3>
+      <div class="field"><label for="c-name">ชื่อตัวละคร</label><input id="c-name" name="name" required></div>
+      <div class="field"><label for="c-role">บทบาท</label>
+        <select id="c-role" name="role_type">
           <option value="supporting">สมทบ</option>
           <option value="protagonist">หลัก</option>
           <option value="antagonist">ตัวร้าย</option>
         </select>
       </div>
-      <div class="field"><label>ลักษณะใบหน้าและชุด ที่ต้องคงทุกตอน</label><textarea name="appearance" required></textarea></div>
-      <div class="field"><label>เสียง</label>
-        <select name="voice_id">
+      <div class="field"><label for="c-app">ลักษณะใบหน้าและชุดที่ต้องคงทุกตอน</label><textarea id="c-app" name="appearance" required></textarea></div>
+      <div class="field"><label for="c-voice">เสียงพากย์</label>
+        <select id="c-voice" name="voice_id">
           <option value="th-TH-PremwadeeNeural">ไทย หญิง · Premwadee</option>
           <option value="th-TH-NiwatNeural">ไทย ชาย · Niwat</option>
           <option value="en-US-JennyNeural">English · Jenny</option>
@@ -33,14 +55,24 @@
     </form>
   </article>
   <article class="ios-card">
-    <h2>ตอน</h2>
-    {% for episode in episodes %}
-      <p>
-        <a href="/studio/episodes/{{ episode.id }}"><strong>ตอน {{ episode.episode_number }}</strong> {{ episode.title }}</a>
-        <span class="badge gray">{{ episode.status }}</span>
-        <span class="tiny">ประมาณ ${{ "%.2f"|format(episode.estimated_cost_usd or 0) }}</span>
-      </p>
-    {% endfor %}
+    <h2 style="margin-top:0">ตอนทั้งหมด ({{ episodes|length }})</h2>
+    <div class="mt-12">
+      {% for episode in episodes %}
+        <a class="scene-link" href="/studio/episodes/{{ episode.id }}">
+          <div class="row" style="justify-content:space-between">
+            <strong>ตอน {{ episode.episode_number }} · {{ episode.title }}</strong>
+            <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}">{{ status_labels.get(episode.status, episode.status) }}</span>
+          </div>
+          {% if episode.cliffhanger_hook %}<span class="tiny">{{ episode.cliffhanger_hook }}</span>{% endif %}
+        </a>
+      {% else %}
+        <p class="muted">ยังไม่มีตอนในเรื่องนี้ กดปุ่ม "+ เพิ่มตอนใหม่" ด้านบนได้เลย</p>
+      {% endfor %}
+    </div>
+    <form method="post" action="/studio/series/{{ series.id }}/delete" class="mt-24" onsubmit="return confirm('ลบเรื่องนี้และทุกตอนหรือไม่')">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn-ios-danger btn-small" type="submit">ลบเรื่องนี้</button>
+    </form>
   </article>
 </div>
 {% endblock %}
