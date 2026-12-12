@@ -155,7 +155,7 @@ def _generate_single_shot(
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     num_frames = snap_wan_frames(duration_sec)
     payload = {
-        "model": "wan2.1-i2v" if reference_image_b64 else "wan2.1-t2v-1.3b",
+        "model": "ltx-video-i2v" if reference_image_b64 else "wan2.1-t2v-1.3b",
         "prompt": prompt,
         "aspect_ratio": aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1"} else "9:16",
         "num_frames": num_frames,
@@ -280,7 +280,7 @@ def try_generate_colab_video(
                 time.sleep(8)
         if not ok:
             return False, f"{info} ใช้พรีวิวในเครื่อง"
-        return True, f"SS Cinema Wan2.1 ผ่าน {info} ({steps} steps · job {job_id[:8]})"
+        return True, f"SS Cinema ผ่าน {info} ({steps} steps · job {job_id[:8]})"
 
     # Multi-shot chaining สำหรับฉากยาว (> 5 วินาที)
     work_dir = destination.parent / f".shots_{destination.stem}"
