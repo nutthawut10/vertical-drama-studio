@@ -160,6 +160,7 @@ class EpisodeScene(Base):
     video_provider: Mapped[str] = mapped_column(
         _enum(
             "video_provider",
+            "colab_wan21",
             "google_veo_lite",
             "kling_omni",
             "runway_gen4",

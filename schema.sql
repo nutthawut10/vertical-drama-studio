@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS episode_scenes (
   dialogue_text TEXT,
   speaker_character_id INT NULL,
   visual_prompt TEXT NOT NULL,
-  video_provider ENUM('google_veo_lite', 'kling_omni', 'runway_gen4', 'google_veo_fast', 'google_veo_standard') DEFAULT 'kling_omni',
+  video_provider ENUM('colab_wan21', 'google_veo_lite', 'kling_omni', 'runway_gen4', 'google_veo_fast', 'google_veo_standard') DEFAULT 'colab_wan21',
   recommendation_reason VARCHAR(255) NULL,
   scene_cost_usd DECIMAL(10, 4) DEFAULT 0.0000,
   clip_path VARCHAR(500),

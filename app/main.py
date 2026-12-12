@@ -1322,6 +1322,11 @@ def _own_episode(db: Session, user: User, episode_id: int) -> Episode | None:
     return episode
 
 
+@app.get("/studio/series/{series_id}/episodes")
+def list_series_episodes_redirect(series_id: int):
+    return RedirectResponse(f"/studio/series/{series_id}", status_code=303)
+
+
 @app.post("/studio/series/{series_id}/episodes")
 def add_episode(request: Request, series_id: int, csrf: str = Form("")):
     db = db_session()
