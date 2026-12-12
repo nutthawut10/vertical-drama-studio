@@ -40,9 +40,16 @@ if (card) {
       const error = document.getElementById("progress-error");
       if (error) error.textContent = payload.error || "";
 
+      const totalBar = card.querySelector(".progress > span");
+      if (totalBar) totalBar.style.width = (payload.progress || 0) + "%";
+
       for (const step of payload.steps || []) {
         const bar = card.querySelector('[data-step="' + step.key + '"]');
         if (bar) bar.style.width = step.percent + "%";
+        const pill = card.querySelector('[data-step-pill="' + step.key + '"]');
+        if (pill) {
+          pill.className = "step-pill " + (step.percent >= 100 ? "done" : step.percent > 0 ? "active" : "");
+        }
       }
 
       if (isWaiting && payload.status && payload.status !== "queued") {

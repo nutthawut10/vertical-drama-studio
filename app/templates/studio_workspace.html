@@ -1,94 +1,78 @@
 {% extends "base.html" %}
 {% block title %}{{ episode.title }} — ห้องตัดต่อ{% endblock %}
 {% block content %}
-<p class="tiny" style="margin-bottom:6px"><a href="/studio/series/{{ episode.series.id }}">← {{ episode.series.title }}</a></p>
-<div class="row" style="justify-content:space-between">
+<p class="tiny" style="margin:0 0 4px"><a href="/studio/series/{{ episode.series.id }}">← {{ episode.series.title }}</a></p>
+<div class="studio-header">
   <div>
     <h1 style="margin:0">{{ episode.title }}</h1>
     <div class="row mt-8">
       {% if not gateway.configured %}
-        <span class="badge orange">Colab L4: ยังไม่ได้ใส่คีย์ AI Gateway</span>
+        <span class="badge orange">Colab L4: ยังไม่ใส่คีย์</span>
       {% elif gateway.online %}
-        <span class="badge green">Colab L4: ออนไลน์พร้อมเรนเดอร์</span>
+        <span class="badge green">Colab L4: ออนไลน์</span>
       {% else %}
-        <span class="badge gray">Colab L4: ออฟไลน์ (ปลุกอัตโนมัติ)</span>
+        <span class="badge gray">Colab L4: ออฟไลน์</span>
       {% endif %}
-      <span class="tiny">ใช้ LLM และ Wan2.1 ผ่าน <code>ai.nutthawut.dev</code></span>
+      <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}" id="status-badge">{{ status_labels.get(episode.status, episode.status) }}</span>
+      {% if episode.cliffhanger_hook %}<span class="tiny">ปม: {{ episode.cliffhanger_hook[:64] }}</span>{% endif %}
     </div>
   </div>
   <div class="row">
-    <form method="post" action="/studio/episodes/{{ episode.id }}/rewrite">
+    <form method="post" action="/studio/episodes/{{ episode.id }}/rewrite" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-quiet btn-small" type="submit">เขียนบทใหม่ (AI)</button>
+      <button class="btn-ios-quiet btn-small" type="submit">เขียนบท AI</button>
     </form>
-    <form method="post" action="/studio/episodes/{{ episode.id }}/preview">
+    <form method="post" action="/studio/episodes/{{ episode.id }}/preview" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn-ios-quiet btn-small" type="submit">พรีวิวในเครื่อง</button>
     </form>
-    <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab">
+    <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-primary btn-small" type="submit">เรนเดอร์ด้วย Colab L4</button>
+      <button class="btn-ios-primary btn-small" type="submit">เรนเดอร์ Colab L4</button>
     </form>
-    {% if openrouter_enabled %}
-    <form method="post" action="/studio/episodes/{{ episode.id }}/render">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-quiet btn-small" type="submit">OpenRouter</button>
-    </form>
-    {% endif %}
   </div>
 </div>
 
-{% if episode.cliffhanger_hook %}<p class="muted mt-8">{{ episode.cliffhanger_hook }}</p>{% endif %}
-
-<details class="ios-card mt-12" style="padding:14px 18px">
-  <summary style="font-weight:700;cursor:pointer">แก้ไขชื่อตอนและปมท้ายตอน</summary>
-  <form method="post" action="/studio/episodes/{{ episode.id }}/meta" class="mt-12">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="field"><label for="ep-title">ชื่อตอน</label><input id="ep-title" name="title" value="{{ episode.title }}" required></div>
-    <div class="field"><label for="ep-hook">ปมท้ายตอน (Cliffhanger)</label><textarea id="ep-hook" name="cliffhanger_hook" style="min-height:64px">{{ episode.cliffhanger_hook or '' }}</textarea></div>
-    <button class="btn-ios-quiet btn-small" type="submit">บันทึกข้อมูลตอน</button>
-  </form>
-</details>
-
-<section class="ios-card mt-16" id="progress-card" data-episode="{{ episode.id }}" data-status="{{ episode.status }}" data-waiting="{% if episode.status == 'queued' and not job %}1{% else %}0{% endif %}">
+<section class="ios-card mt-12" id="progress-card" data-episode="{{ episode.id }}" data-status="{{ episode.status }}" data-waiting="{% if episode.status == 'queued' and not job %}1{% else %}0{% endif %}" style="padding:12px 16px">
   <div class="row" style="justify-content:space-between">
-    <strong>ความคืบหน้า <span id="progress-total">{{ progress.progress }}</span>%</strong>
-    <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}" id="status-badge">{{ status_labels.get(episode.status, episode.status) }}</span>
+    <strong style="font-size:13px">ความคืบหน้า <span id="progress-total">{{ progress.progress }}</span>%</strong>
+    <span class="tiny" id="progress-error" style="color:var(--ios-red)">{{ progress.error }}</span>
   </div>
-  {% if episode.status == 'queued' and not job %}<p class="tiny">กำลังเขียนบทใหม่เบื้องหลังผ่าน AI Gateway</p>{% endif %}
-  <p class="tiny" id="progress-error" style="color:var(--ios-red);margin-bottom:0">{{ progress.error }}</p>
-  {% for step in progress.steps %}
-    <div style="margin-top:8px">
-      <span class="tiny">{{ step.label }}</span>
-      <div class="progress"><span data-step="{{ step.key }}" style="width:{{ step.percent }}%"></span></div>
-    </div>
-  {% endfor %}
+  <div class="progress"><span style="width:{{ progress.progress }}%"></span></div>
+  <div class="step-pills">
+    {% for step in progress.steps %}
+      <span class="step-pill {% if step.percent >= 100 %}done{% elif step.percent > 0 %}active{% endif %}" data-step-pill="{{ step.key }}">{{ step.label }}</span>
+    {% endfor %}
+  </div>
 </section>
 
-<div class="studio mt-16">
-  <aside class="ios-card">
-    <h2 style="margin-top:0">ฉาก ({{ scenes|length }})</h2>
+<div class="studio mt-12">
+  <aside class="ios-card" style="padding:12px">
+    <h2 style="margin:0 0 8px;font-size:14.5px">ฉาก ({{ scenes|length }})</h2>
     {% for scene in scenes %}
       <a class="scene-link" href="#scene-{{ scene.id }}">
         <div class="row" style="justify-content:space-between">
-          <strong>ฉาก {{ scene.scene_order }} · {{ scene.duration_sec }} วิ</strong>
+          <strong>ฉาก {{ scene.scene_order }} · {{ scene.duration_sec }}s</strong>
           <span class="badge {% if scene.status == 'completed' %}green{% elif scene.status == 'failed' %}red{% else %}gray{% endif %}">{{ status_labels.get(scene.status, scene.status) }}</span>
         </div>
-        <div class="tiny mt-8">{{ (scene.dialogue_text or scene.visual_prompt)[:64] }}</div>
+        <div class="tiny" style="margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ scene.dialogue_text or scene.visual_prompt }}</div>
       </a>
     {% endfor %}
-    <hr style="border:0;border-top:1px solid var(--ios-line);margin:14px 0">
-    <h3 style="margin-top:0;font-size:15px">เพิ่มฉากใหม่</h3>
-    <form method="post" action="/studio/episodes/{{ episode.id }}/scenes">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <div class="field"><label for="new-dlg">บทพูด</label><input id="new-dlg" name="dialogue_text" placeholder="ตัวละคร: ประโยค"></div>
-      <div class="field"><label for="new-vp">ภาพที่ต้องการ</label><input id="new-vp" name="visual_prompt" placeholder="ฉากสนทนาแสงเย็น"></div>
-      <div class="field"><label for="new-dur">ความยาว (2–20 วิ · Multi-Shot)</label><input id="new-dur" name="duration_sec" type="number" min="2" max="20" value="4"></div>
-      <button class="btn-ios-quiet btn-small btn-block" type="submit">+ เพิ่มฉาก</button>
-    </form>
+    <details class="compact-panel mt-8" style="box-shadow:none">
+      <summary style="padding:8px 10px;font-size:12.5px">+ เพิ่มฉากใหม่</summary>
+      <div class="panel-body" style="padding:10px">
+        <form method="post" action="/studio/episodes/{{ episode.id }}/scenes">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="field"><label for="new-dlg">บทพูด</label><input id="new-dlg" name="dialogue_text" placeholder="ตัวละคร: ประโยค"></div>
+          <div class="field"><label for="new-vp">ภาพ</label><input id="new-vp" name="visual_prompt" placeholder="ฉากสนทนาแสงเย็น"></div>
+          <div class="field"><label for="new-dur">วินาที (2–20)</label><input id="new-dur" name="duration_sec" type="number" min="2" max="20" value="4"></div>
+          <button class="btn-ios-primary btn-small btn-block" type="submit">เพิ่มฉาก</button>
+        </form>
+      </div>
+    </details>
   </aside>
 
-  <section>
+  <section class="studio-preview-col">
     <div class="phone" id="preview-frame" data-videos='{{ {"9:16": ("/media/" ~ videos["9:16"]) if videos["9:16"] else "", "4:5": ("/media/" ~ videos["4:5"]) if videos["4:5"] else "", "16:9": ("/media/" ~ videos["16:9"]) if videos["16:9"] else ""}|tojson }}'>
       {% if video_rel %}
         <video id="preview-video" controls playsinline src="/media/{{ video_rel }}"></video>
@@ -98,102 +82,102 @@
       <div class="safe-zone" id="safe-overlay"></div>
       <div class="safe-label" id="safe-label">safe zone</div>
     </div>
-    <div class="toggle-row mt-16" style="justify-content:center">
+    <div class="toggle-row mt-8" style="justify-content:center">
       <button type="button" class="aspect-btn active" data-ratio="9:16">9:16</button>
       <button type="button" class="aspect-btn" data-ratio="4:5">4:5</button>
       <button type="button" class="aspect-btn" data-ratio="16:9">16:9</button>
       <button type="button" class="aspect-btn" id="toggle-safe-zone" aria-pressed="true">ซ่อนกรอบ</button>
     </div>
-    <div class="row mt-12" style="justify-content:center">
-      {% if videos["9:16"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['9:16'] }}" download>โหลด 9:16</a>{% endif %}
-      {% if videos["4:5"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['4:5'] }}" download>โหลด 4:5</a>{% endif %}
-      {% if videos["16:9"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['16:9'] }}" download>โหลด 16:9</a>{% endif %}
-      <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ episode.id }}/subtitles.srt" download>โหลดซับ .srt</a>
+    <div class="row mt-8" style="justify-content:center">
+      {% if videos["9:16"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['9:16'] }}" download>9:16</a>{% endif %}
+      {% if videos["4:5"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['4:5'] }}" download>4:5</a>{% endif %}
+      {% if videos["16:9"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['16:9'] }}" download>16:9</a>{% endif %}
+      <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ episode.id }}/subtitles.srt" download>.srt</a>
     </div>
   </section>
 
-  <section>
+  <section style="display:grid;gap:10px">
+    <details class="compact-panel">
+      <summary>แก้ไขชื่อตอน &amp; ปมท้ายตอน</summary>
+      <div class="panel-body">
+        <form method="post" action="/studio/episodes/{{ episode.id }}/meta">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="field"><label for="ep-title">ชื่อตอน</label><input id="ep-title" name="title" value="{{ episode.title }}" required></div>
+          <div class="field"><label for="ep-hook">ปมท้ายตอน</label><textarea id="ep-hook" name="cliffhanger_hook" style="min-height:54px">{{ episode.cliffhanger_hook or '' }}</textarea></div>
+          <button class="btn-ios-primary btn-small" type="submit">บันทึกข้อมูลตอน</button>
+        </form>
+      </div>
+    </details>
+
     {% for scene in scenes %}
-    <article class="ios-card" id="scene-{{ scene.id }}" style="margin-bottom:14px">
-      <div class="row" style="justify-content:space-between">
-        <strong>ฉาก {{ scene.scene_order }}</strong>
+    <article class="ios-card" id="scene-{{ scene.id }}" style="padding:14px 16px">
+      <div class="row" style="justify-content:space-between;margin-bottom:6px">
+        <strong style="font-size:14px">ฉาก {{ scene.scene_order }} <span class="tiny">· {{ scene.duration_sec }}s</span></strong>
         <span class="badge {% if scene.status == 'completed' %}green{% elif scene.status == 'failed' %}red{% else %}gray{% endif %}">{{ status_labels.get(scene.status, scene.status) }}</span>
       </div>
-      <p class="tiny">{{ scene.render_note or scene.recommendation_reason }}</p>
+      {% if scene.render_note %}<p class="tiny" style="margin:0 0 8px">{{ scene.render_note }}</p>{% endif %}
       <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <div class="field"><label for="dlg-{{ scene.id }}">บทพูด</label><textarea id="dlg-{{ scene.id }}" name="dialogue_text">{{ scene.dialogue_text or '' }}</textarea></div>
-        <div class="field"><label for="vp-{{ scene.id }}">พรอมป์ภาพ</label><textarea id="vp-{{ scene.id }}" name="visual_prompt">{{ scene.visual_prompt }}</textarea></div>
+        <input type="hidden" name="video_provider" value="{{ scene.video_provider if openrouter_enabled else 'colab_wan21' }}">
+        <div class="field"><label for="dlg-{{ scene.id }}">บทพูด</label><textarea id="dlg-{{ scene.id }}" name="dialogue_text" style="min-height:52px">{{ scene.dialogue_text or '' }}</textarea></div>
+        <div class="field"><label for="vp-{{ scene.id }}">พรอมป์ภาพ</label><textarea id="vp-{{ scene.id }}" name="visual_prompt" style="min-height:58px">{{ scene.visual_prompt }}</textarea></div>
         <div class="grid-2">
           <div class="field"><label for="cam-{{ scene.id }}">มุมกล้อง</label><input id="cam-{{ scene.id }}" name="camera_movement" value="{{ scene.camera_movement or '' }}"></div>
-          <div class="field"><label for="dur-{{ scene.id }}">ความยาว (2–20 วิ · Multi-Shot)</label><input id="dur-{{ scene.id }}" name="duration_sec" type="number" min="2" max="20" value="{{ scene.duration_sec }}"></div>
+          <div class="field"><label for="dur-{{ scene.id }}">ความยาว (2–20s)</label><input id="dur-{{ scene.id }}" name="duration_sec" type="number" min="2" max="20" value="{{ scene.duration_sec }}"></div>
         </div>
-        {% if openrouter_enabled %}
-        <div class="field"><label for="prov-{{ scene.id }}">โมเดล</label>
-          <select id="prov-{{ scene.id }}" name="video_provider">
-            {% for spec in providers %}
-              <option value="{{ spec.code }}" {% if spec.code == scene.video_provider %}selected{% endif %}>{{ spec.display_name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        {% else %}
-          <input type="hidden" name="video_provider" value="colab_wan21">
-        {% endif %}
-        <div class="row">
-          <button class="btn-ios-quiet btn-small" type="submit">บันทึกฉาก</button>
+        <div class="row" style="justify-content:space-between">
+          <button class="btn-ios-primary btn-small" type="submit">บันทึกฉาก</button>
+          <div class="row">
+            <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/rerender">ทำใหม่ฉากนี้</button>
+            <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/delete" onclick="return confirm('ลบฉาก {{ scene.scene_order }} หรือไม่')">ลบ</button>
+          </div>
         </div>
       </form>
-      <div class="row mt-12">
-        <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/rerender">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="btn-ios-quiet btn-small" type="submit">ทำใหม่เฉพาะฉากนี้</button>
-        </form>
-        <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/delete" onsubmit="return confirm('ลบฉาก {{ scene.scene_order }} หรือไม่')">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="btn-ios-danger btn-small" type="submit">ลบฉาก</button>
-        </form>
-      </div>
     </article>
     {% endfor %}
 
-    <article class="ios-card" style="margin-bottom:14px">
-      <h2 style="margin-top:0">แคปชัน &amp; คอมเมนต์ปักหมุด</h2>
-      <div class="field">
-        <label for="cap-copy">แคปชันพร้อมแฮชแท็ก</label>
-        <textarea id="cap-copy" readonly style="min-height:74px">{{ caption_preview }}</textarea>
-        <button type="button" class="btn-ios-quiet btn-small mt-8" data-copy-target="cap-copy">คัดลอกแคปชัน</button>
+    <details class="compact-panel">
+      <summary>แคปชัน, แฮชแท็ก &amp; คอมเมนต์ปักหมุด</summary>
+      <div class="panel-body">
+        <div class="field">
+          <label for="cap-copy">แคปชัน</label>
+          <textarea id="cap-copy" readonly style="min-height:60px">{{ caption_preview }}</textarea>
+          <button type="button" class="btn-ios-quiet btn-small mt-8" data-copy-target="cap-copy">คัดลอกแคปชัน</button>
+        </div>
+        <div class="field" style="margin-bottom:0">
+          <label for="pin-copy">คอมเมนต์ปักหมุด</label>
+          <input id="pin-copy" readonly value="{{ pinned_preview }}">
+          <button type="button" class="btn-ios-quiet btn-small mt-8" data-copy-target="pin-copy">คัดลอกคอมเมนต์</button>
+        </div>
       </div>
-      <div class="field" style="margin-bottom:0">
-        <label for="pin-copy">คอมเมนต์ปักหมุด</label>
-        <input id="pin-copy" readonly value="{{ pinned_preview }}">
-        <button type="button" class="btn-ios-quiet btn-small mt-8" data-copy-target="pin-copy">คัดลอกคอมเมนต์</button>
-      </div>
-    </article>
+    </details>
 
-    <article class="ios-card">
-      <h2 style="margin-top:0">ตั้งเวลาโพสต์</h2>
-      <form method="post" action="/studio/episodes/{{ episode.id }}/schedule">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <div class="field"><label for="sch-platform">แพลตฟอร์ม</label>
-          <select id="sch-platform" name="platform">
-            {% for key, label in platforms.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-          </select>
-        </div>
-        <div class="field"><label for="sch-at">เวลาประเทศไทย</label><input id="sch-at" type="datetime-local" name="scheduled_at" required></div>
-        <button class="btn-ios-primary btn-small" type="submit">ใส่คิวโพสต์</button>
-      </form>
-      {% for item in episode.schedules %}
-        <div style="border-top:1px solid var(--ios-line);padding-top:10px;margin-top:10px">
-          <div class="row" style="justify-content:space-between">
-            <strong class="tiny">{{ platforms.get(item.platform, item.platform) }} · {{ item.scheduled_at|bangkok }} น.</strong>
-            <span class="badge {% if item.publish_status == 'published' %}green{% elif item.publish_status == 'failed' %}red{% else %}gray{% endif %}">{{ status_labels.get(item.publish_status, item.publish_status) }}</span>
+    <details class="compact-panel">
+      <summary>ตั้งเวลาโพสต์{% if episode.schedules %} ({{ episode.schedules|length }}){% endif %}</summary>
+      <div class="panel-body">
+        <form method="post" action="/studio/episodes/{{ episode.id }}/schedule">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="grid-2">
+            <div class="field"><label for="sch-platform">แพลตฟอร์ม</label>
+              <select id="sch-platform" name="platform">
+                {% for key, label in platforms.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="field"><label for="sch-at">เวลาประเทศไทย</label><input id="sch-at" type="datetime-local" name="scheduled_at" required></div>
           </div>
-          {% if item.last_error %}<p class="tiny" style="color:var(--ios-red);margin:4px 0">{{ item.last_error }}</p>{% endif %}
-          {% if item.platform_post_url %}<p class="tiny" style="margin:4px 0"><a href="{{ item.platform_post_url }}" target="_blank" rel="noopener">เปิดลิงก์โพสต์</a></p>{% endif %}
-          <p class="tiny" style="margin:4px 0 0">{{ item.caption }}</p>
-        </div>
-      {% endfor %}
-    </article>
+          <button class="btn-ios-primary btn-small" type="submit">ใส่คิวโพสต์</button>
+        </form>
+        {% for item in episode.schedules %}
+          <div style="border-top:1px solid var(--ios-line);padding-top:8px;margin-top:8px">
+            <div class="row" style="justify-content:space-between">
+              <span class="tiny"><strong>{{ platforms.get(item.platform, item.platform) }}</strong> · {{ item.scheduled_at|bangkok }} น.</span>
+              <span class="badge {% if item.publish_status == 'published' %}green{% elif item.publish_status == 'failed' %}red{% else %}gray{% endif %}">{{ status_labels.get(item.publish_status, item.publish_status) }}</span>
+            </div>
+            {% if item.last_error %}<p class="tiny" style="color:var(--ios-red);margin:2px 0">{{ item.last_error }}</p>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    </details>
   </section>
 </div>
 {% endblock %}
