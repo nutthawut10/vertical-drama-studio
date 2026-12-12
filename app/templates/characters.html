@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}จัดการตัวละคร — {{ series.title }}{% endblock %}
+{% block content %}
+<p class="tiny" style="margin:0 0 4px"><a href="/studio/series/{{ series.id }}">← {{ series.title }}</a></p>
+<div class="studio-header">
+  <div>
+    <h1 style="margin:0">จัดการตัวละคร ({{ series.characters|length }})</h1>
+    <p class="muted" style="margin:4px 0 0">แก้ไขหน้าตา เสียงพากย์ (ไทย / English) หรือสั่ง <strong>LLM บน ai.nutthawut.dev</strong> ออกแบบตัวละครใหม่ให้สมจริง</p>
+  </div>
+  <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}">กลับหน้าซีรีส์</a>
+</div>
+
+<section class="ios-card mt-16">
+  <h2 style="margin:0 0 8px">✨ ให้ AI ออกแบบตัวละครใหม่</h2>
+  <form method="post" action="/studio/series/{{ series.id }}/characters/ai-generate" class="row" style="align-items:flex-end">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div style="flex:1;min-width:240px">
+      <label for="ai-char-prompt">บรีฟตัวละครที่ต้องการ</label>
+      <input id="ai-char-prompt" name="prompt" placeholder="เช่น น้องสาวต่างแม่วัย 24 ดูใสซื่อแต่จริงๆ วางแผนอยู่เบื้องหลัง เสียงหวาน">
+    </div>
+    <button class="btn-ios-primary" type="submit">สร้างด้วย LLM</button>
+  </form>
+</section>
+
+<div class="grid-2 mt-16 align-start">
+  {% for character in series.characters %}
+  <article class="ios-card">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <strong style="font-size:16px">{{ character.name }}</strong>
+      <span class="badge gray">{{ role_labels.get(character.role_type, character.role_type) }}</span>
+    </div>
+    <div class="char-row" style="border:0;padding-top:0">
+      {% if sheets.get(character.id) %}
+        <img class="char-thumb" src="/media/{{ sheets[character.id] }}?v={{ range(1,99999)|random }}" alt="{{ character.name }}" style="width:84px;height:112px">
+      {% endif %}
+      <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/update" style="flex:1;min-width:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="grid-2">
+          <div class="field"><label for="ch-name-{{ character.id }}">ชื่อ</label><input id="ch-name-{{ character.id }}" name="name" value="{{ character.name }}" required></div>
+          <div class="field"><label for="ch-role-{{ character.id }}">บทบาท</label>
+            <select id="ch-role-{{ character.id }}" name="role_type">
+              <option value="protagonist" {% if character.role_type == 'protagonist' %}selected{% endif %}>ตัวละครหลัก</option>
+              <option value="antagonist" {% if character.role_type == 'antagonist' %}selected{% endif %}>ตัวร้าย</option>
+              <option value="supporting" {% if character.role_type == 'supporting' %}selected{% endif %}>ตัวละครสมทบ</option>
+            </select>
+          </div>
+        </div>
+        <div class="field"><label for="ch-voice-{{ character.id }}">เสียงพากย์ (ไทย / English)</label>
+          <select id="ch-voice-{{ character.id }}" name="voice_id">
+            {% for vid, vlabel, _vlang in voice_options %}
+              <option value="{{ vid }}" {% if character.voice_id == vid %}selected{% endif %}>{{ vlabel }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field"><label for="ch-app-{{ character.id }}">ลักษณะใบหน้า &amp; ชุด (Character Lock Prompt)</label>
+          <textarea id="ch-app-{{ character.id }}" name="appearance" style="min-height:84px" required>{{ character.appearance_prompt }}</textarea>
+        </div>
+        <div class="row" style="justify-content:space-between">
+          <button class="btn-ios-primary btn-small" type="submit">บันทึก</button>
+          <div class="row">
+            <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/series/{{ series.id }}/characters/{{ character.id }}/ai-enhance">✨ ปรับเป็นคนจริง</button>
+            <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/series/{{ series.id }}/characters/{{ character.id }}/delete" onclick="return confirm('ลบตัวละคร {{ character.name }} หรือไม่')">ลบ</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+
+<details class="compact-panel mt-16">
+  <summary>+ เพิ่มตัวละครด้วยตัวเอง</summary>
+  <div class="panel-body">
+    <form method="post" action="/studio/series/{{ series.id }}/characters">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="grid-3">
+        <div class="field"><label for="add-name">ชื่อตัวละคร</label><input id="add-name" name="name" required></div>
+        <div class="field"><label for="add-role">บทบาท</label>
+          <select id="add-role" name="role_type">
+            <option value="supporting">ตัวละครสมทบ</option>
+            <option value="protagonist">ตัวละครหลัก</option>
+            <option value="antagonist">ตัวร้าย</option>
+          </select>
+        </div>
+        <div class="field"><label for="add-voice">เสียงพากย์</label>
+          <select id="add-voice" name="voice_id">
+            {% for vid, vlabel, _vlang in voice_options %}
+              <option value="{{ vid }}">{{ vlabel }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="field"><label for="add-app">ลักษณะใบหน้าและชุด</label><textarea id="add-app" name="appearance" required></textarea></div>
+      <button class="btn-ios-primary btn-small" type="submit">เพิ่มตัวละคร</button>
+    </form>
+  </div>
+</details>
+{% endblock %}

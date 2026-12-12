@@ -72,6 +72,12 @@ from app.services.nas_storage import (
     test_connection as nas_test_connection,
     upload_file as nas_upload_file,
 )
+from app.services.subtitle_style import (
+    SUBTITLE_PRESETS,
+    load_episode_subtitle_style,
+    save_episode_subtitle_style,
+)
+from app.services.tts_engine import VOICE_OPTIONS
 from app.services.video_providers import VIDEO_PROVIDERS, estimate_scene_cost, provider_choices
 from app.workers.pipeline_tasks import start_worker, stop_worker
 
@@ -1288,6 +1294,213 @@ def _own_series(db: Session, user: User, series_id: int) -> SeriesProject | None
     return series
 
 
+@app.get("/studio/series/{series_id}/characters", response_class=HTMLResponse)
+def characters_page(request: Request, series_id: int):
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        sheets = {c.id: _ensure_character_sheet(c) for c in series.characters}
+        db.commit()
+        return render_page(
+            request,
+            "characters.html",
+            db,
+            series=series,
+            sheets=sheets,
+            role_labels=_ROLE_LABELS,
+            voice_options=VOICE_OPTIONS,
+        )
+    finally:
+        db.close()
+
+
+@app.post("/studio/series/{series_id}/characters/{character_id}/update")
+def update_character(
+    request: Request,
+    series_id: int,
+    character_id: int,
+    name: str = Form(""),
+    role_type: str = Form("supporting"),
+    appearance: str = Form(""),
+    voice_id: str = Form("th-TH-PremwadeeNeural"),
+    csrf: str = Form(""),
+):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        character = db.get(SeriesCharacter, character_id)
+        if series is None or character is None or character.series_id != series.id:
+            return RedirectResponse("/studio", status_code=303)
+        if name.strip():
+            character.name = name.strip()[:100]
+        if role_type in {"protagonist", "antagonist", "supporting"}:
+            character.role_type = role_type
+        if appearance.strip():
+            character.appearance_prompt = appearance.strip()
+        character.voice_id = voice_id.strip() or "th-TH-PremwadeeNeural"
+        # Regenerate reference sheet PNG with updated details
+        sheet_path = settings.storage_path / f"series_{character.series_id}" / "characters" / f"{character.id}.png"
+        sheet_path.unlink(missing_ok=True)
+        character.reference_image_path = None
+        _ensure_character_sheet(character)
+        db.commit()
+        flash(request, f"บันทึกตัวละคร «{character.name}» และอัปเดต Reference Sheet แล้ว", "ok")
+        return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/studio/series/{series_id}/characters/ai-generate")
+def ai_generate_character(
+    request: Request,
+    series_id: int,
+    prompt: str = Form(""),
+    csrf: str = Form(""),
+):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        gw_row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
+        if not gw_row:
+            flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...)", "warn")
+            return RedirectResponse("/settings/vault", status_code=303)
+        secret = decrypt_secret(gw_row.encrypted_key)
+        import re as _re
+
+        sys_p = (
+            "คุณเป็น Casting Director ซีรีส์แนวตั้งไทยระดับภาพยนตร์ ตอบเป็น JSON เท่านั้น: "
+            '{"name": str, "role_type": "protagonist|antagonist|supporting", '
+            '"appearance_prompt": "detailed live-action photorealistic English description (age, face, hair, outfit, lighting vibe)", '
+            '"voice_gender": "female|male"}'
+        )
+        usr_p = f"ซีรีส์: {series.title} ({series.genre})\nไอเดียเรื่อง: {series.idea}\nคำสั่งออกแบบตัวละคร: {prompt.strip() or 'ตัวละครสมทบที่มีปมขัดแย้งน่าสนใจ'}"
+        try:
+            r = httpx.post(
+                f"{settings.ai_gateway_url.rstrip('/')}/v1/chat/completions",
+                headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
+                json={
+                    "model": "gemini-2.5-flash",
+                    "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}],
+                    "temperature": 0.7,
+                },
+                timeout=45,
+            )
+            body = r.json() if r.content else {}
+            content = str(((body.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+            m = _re.search(r"\{.*\}", content, _re.S)
+            data = json.loads(m.group(0)) if m else None
+            if not data or not data.get("name") or not data.get("appearance_prompt"):
+                raise RuntimeError("AI ไม่ส่งข้อมูลตัวละครครบ")
+            role = str(data.get("role_type") or "supporting")
+            if role not in {"protagonist", "antagonist", "supporting"}:
+                role = "supporting"
+            gender = str(data.get("voice_gender") or "female").lower()
+            voice = "th-TH-NiwatNeural" if gender == "male" else "th-TH-PremwadeeNeural"
+            row = SeriesCharacter(
+                series_id=series.id,
+                name=str(data["name"]).strip()[:100],
+                role_type=role,
+                appearance_prompt=str(data["appearance_prompt"]).strip(),
+                voice_id=voice,
+            )
+            db.add(row)
+            db.flush()
+            _ensure_character_sheet(row)
+            db.commit()
+            flash(request, f"AI สร้างตัวละคร «{row.name}» เรียบร้อยแล้ว", "ok")
+        except Exception as exc:
+            flash(request, f"สร้างตัวละครด้วย AI ไม่สำเร็จ: {exc}", "warn")
+        return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/studio/series/{series_id}/characters/{character_id}/ai-enhance")
+def ai_enhance_character(request: Request, series_id: int, character_id: int, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        character = db.get(SeriesCharacter, character_id)
+        if series is None or character is None or character.series_id != series.id:
+            return RedirectResponse("/studio", status_code=303)
+        gw_row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
+        if not gw_row:
+            flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway", "warn")
+            return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+        from app.services.ai_gateway_video import enhance_prompt_via_gateway
+
+        enhanced = enhance_prompt_via_gateway(
+            api_key=decrypt_secret(gw_row.encrypted_key),
+            visual_prompt=character.appearance_prompt,
+            shot_hint="Character portrait sheet, live-action photorealistic human actor, neutral lighting, full identity lock",
+            origin=settings.ai_gateway_url,
+        )
+        character.appearance_prompt = enhanced
+        sheet_path = settings.storage_path / f"series_{character.series_id}" / "characters" / f"{character.id}.png"
+        sheet_path.unlink(missing_ok=True)
+        character.reference_image_path = None
+        _ensure_character_sheet(character)
+        db.commit()
+        flash(request, f"AI ปรับพรอมป์ตัวละคร «{character.name}» เป็นคนจริงระดับ Cinema แล้ว", "ok")
+        return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/studio/episodes/{episode_id}/subtitle-style")
+def save_subtitle_style_route(
+    request: Request,
+    episode_id: int,
+    language: str = Form("th"),
+    preset: str = Form("clean_white"),
+    prompt_font: str = Form(""),
+    font_size: int = Form(52),
+    enabled: str = Form(""),
+    csrf: str = Form(""),
+):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        save_episode_subtitle_style(
+            episode.series_id,
+            episode.id,
+            language=language,
+            preset=preset,
+            prompt_font=prompt_font,
+            font_size=font_size,
+            enabled=enabled == "1",
+        )
+        flash(request, f"บันทึกสไตล์ซับไตเติลและภาษา ({'ไทย' if language != 'en' else 'English'}) แล้ว", "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+    finally:
+        db.close()
+
+
 @app.post("/studio/series/{series_id}/characters")
 def add_character(
     request: Request,
@@ -1421,6 +1634,9 @@ def workspace(request: Request, episode_id: int):
             gateway=_gateway_status(db, user),
             caption_preview=caption_preview,
             pinned_preview=pinned_preview,
+            sub_style=load_episode_subtitle_style(episode.series_id, episode.id),
+            sub_presets=SUBTITLE_PRESETS,
+            voice_options=VOICE_OPTIONS,
         )
     finally:
         db.close()

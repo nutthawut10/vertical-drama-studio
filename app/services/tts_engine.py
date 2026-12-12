@@ -47,22 +47,47 @@ def _clamp_pitch(val: str) -> str:
     return f"{n:+d}Hz"
 
 
+VOICE_OPTIONS = [
+    ("th-TH-PremwadeeNeural", "ไทย หญิง · Premwadee (ค่าเริ่มต้น)", "th"),
+    ("th-TH-NiwatNeural", "ไทย ชาย · Niwat", "th"),
+    ("en-US-JennyNeural", "English Female · Jenny", "en"),
+    ("en-US-AriaNeural", "English Female · Aria (Expressive)", "en"),
+    ("en-US-GuyNeural", "English Male · Guy", "en"),
+    ("en-US-AndrewNeural", "English Male · Andrew (Warm)", "en"),
+]
+
+
+def _lang_for_voice(voice: str) -> str:
+    return "en" if str(voice or "").lower().startswith("en-") else "th"
+
+
 def direct_voice_with_llm(
     text: str,
     ai_gateway_key: str,
     origin: str = "https://ai.nutthawut.dev",
+    language: str = "th",
 ) -> tuple[str, str, str, str]:
-    """ใช้ LLM บน ai.nutthawut.dev ปรับบทพูดให้เป็นธรรมชาติแบบคนจริง พร้อมกำหนดอารมณ์ จังหวะ และโทนเสียง."""
+    """ใช้ LLM บน ai.nutthawut.dev ปรับบทพูดให้เป็นธรรมชาติแบบคนจริง (ไทยค่าเริ่มต้น / อังกฤษ) พร้อมกำหนดอารมณ์."""
     raw = _spoken_text(text)
     if not raw or not ai_gateway_key.strip():
         return raw, "neutral", "+0%", "+0Hz"
-    system_prompt = (
-        "คุณเป็นผู้กำกับเสียงพากย์ซีรีส์ไทย ปรับประโยคให้เป็นภาษาพูดธรรมชาติเหมือนคนจริงพูด "
-        "(ห้ามเปลี่ยนความหมาย ห้ามใส่ชื่อตัวละคร) แทรกจังหวะหยุดหายใจด้วย '...' หรือเว้นวรรคตามอารมณ์ "
-        "ตอบเป็น JSON เท่านั้น: "
-        '{"spoken": str, "emotion": "neutral|romantic|sad|tense|angry|whisper|excited", '
-        '"rate": "-14%", "pitch": "-4Hz"}'
-    )
+    if language == "en":
+        system_prompt = (
+            "You are a film voice director. Translate (if Thai) or polish the dialogue into natural, "
+            "emotional spoken English suitable for a live-action vertical drama (preserve exact meaning, "
+            "no character name prefix). Add brief breath pauses with '...' where dramatic. "
+            "Respond with JSON only: "
+            '{"spoken": str, "emotion": "neutral|romantic|sad|tense|angry|whisper|excited", '
+            '"rate": "-10%", "pitch": "-2Hz"}'
+        )
+    else:
+        system_prompt = (
+            "คุณเป็นผู้กำกับเสียงพากย์ซีรีส์ไทย ปรับประโยคให้เป็นภาษาพูดธรรมชาติเหมือนคนจริงพูด "
+            "(ห้ามเปลี่ยนความหมาย ห้ามใส่ชื่อตัวละคร) แทรกจังหวะหยุดหายใจด้วย '...' หรือเว้นวรรคตามอารมณ์ "
+            "ตอบเป็น JSON เท่านั้น: "
+            '{"spoken": str, "emotion": "neutral|romantic|sad|tense|angry|whisper|excited", '
+            '"rate": "-14%", "pitch": "-4Hz"}'
+        )
     for model_name in ("gemini-2.5-flash", "auto"):
         try:
             r = httpx.post(
@@ -184,7 +209,8 @@ def synthesize(
     if not raw_spoken:
         return "silent"
 
-    spoken, emotion, rate, pitch = direct_voice_with_llm(raw_spoken, ai_gateway_key, ai_gateway_url)
+    lang = _lang_for_voice(voice)
+    spoken, emotion, rate, pitch = direct_voice_with_llm(raw_spoken, ai_gateway_key, ai_gateway_url, language=lang)
 
     if eleven_key.strip() and _elevenlabs(eleven_key.strip(), spoken, voice, destination):
         _master_voice(destination)

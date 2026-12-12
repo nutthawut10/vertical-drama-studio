@@ -103,6 +103,52 @@
 
   <section style="display:grid;gap:10px">
     <details class="compact-panel">
+      <summary>ภาษาพากย์ &amp; สไตล์ซับไตเติล (Prompt Font)</summary>
+      <div class="panel-body">
+        <form method="post" action="/studio/episodes/{{ episode.id }}/subtitle-style">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="grid-2">
+            <div class="field">
+              <label for="sub-lang">ภาษาเสียงพากย์ &amp; ซับ</label>
+              <select id="sub-lang" name="language">
+                <option value="th" {% if sub_style.language != 'en' %}selected{% endif %}>ภาษาไทย (ค่าเริ่มต้น)</option>
+                <option value="en" {% if sub_style.language == 'en' %}selected{% endif %}>English (แปลอัตโนมัติผ่าน LLM)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sub-preset">สไตล์ฟอนต์สำเร็จรูป</label>
+              <select id="sub-preset" name="preset">
+                {% for pk, pv in sub_presets.items() %}
+                  <option value="{{ pk }}" {% if sub_style.preset == pk %}selected{% endif %}>{{ pv.label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="sub-prompt">Prompt Font (พิมพ์สั่งสไตล์ซับได้เอง)</label>
+            <input id="sub-prompt" name="prompt_font" value="{{ sub_style.prompt_font }}" placeholder="เช่น เหลืองทอง ตัวใหญ่ ขอบดำหนา สไตล์ดราม่า TikTok">
+          </div>
+          <div class="grid-2" style="align-items:end">
+            <div class="field">
+              <label for="sub-size">ขนาดตัวอักษร ({{ sub_style.font_size }}px)</label>
+              <input id="sub-size" name="font_size" type="number" min="36" max="76" value="{{ sub_style.font_size }}">
+            </div>
+            <div class="field">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                <input type="checkbox" name="enabled" value="1" {% if sub_style.enabled %}checked{% endif %} style="width:auto">
+                <span>ฝังซับไตเติลลงวิดีโอ</span>
+              </label>
+            </div>
+          </div>
+          <div style="background:#0f172a;border-radius:10px;padding:12px;text-align:center;margin-bottom:10px">
+            <span style="font-size:{{ (sub_style.font_size * 0.34)|round|int }}px;color:{{ sub_style.primary_hex }};font-weight:{% if sub_style.bold %}700{% else %}500{% endif %};{% if sub_style.box %}background:rgba(0,0,0,0.65);padding:3px 10px;border-radius:6px;{% else %}text-shadow:0 2px 4px rgba(0,0,0,0.9);{% endif %}">ตัวอย่างซับไตเติล · Sample Subtitle</span>
+          </div>
+          <button class="btn-ios-primary btn-small" type="submit">บันทึกสไตล์ซับ &amp; ภาษา</button>
+        </form>
+      </div>
+    </details>
+
+    <details class="compact-panel">
       <summary>แก้ไขชื่อตอน &amp; ปมท้ายตอน</summary>
       <div class="panel-body">
         <form method="post" action="/studio/episodes/{{ episode.id }}/meta">

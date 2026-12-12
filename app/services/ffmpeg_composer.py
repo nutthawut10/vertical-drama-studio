@@ -127,7 +127,23 @@ def mix_voice(clip: Path, voice: Path | None, destination: Path) -> None:
     )
 
 
-def _ass_for(lines: list[tuple[float, float, str]], width: int, height: int, bottom_margin: int) -> str:
+def _ass_for(
+    lines: list[tuple[float, float, str]],
+    width: int,
+    height: int,
+    bottom_margin: int,
+    style: dict | None = None,
+) -> str:
+    from app.services.subtitle_style import DEFAULT_STYLE, hex_to_ass
+
+    st = {**DEFAULT_STYLE, **(style or {})}
+    primary = hex_to_ass(st.get("primary_hex", "#FFFFFF"), "00")
+    outline_col = hex_to_ass(st.get("outline_hex", "#000000"), "30")
+    back_col = hex_to_ass("#000000", "70" if st.get("box") else "96")
+    bold_flag = -1 if st.get("bold") else 0
+    border_style = 3 if st.get("box") else 1
+    outline_w = int(st.get("outline") or 3)
+    font_size = int(st.get("font_size") or 52)
     events = []
     for start, end, text in lines:
         safe = text.replace("\n", " ").replace("{", "(").replace("}", ")")
@@ -144,7 +160,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Noto Sans Thai,54,&H00FFFFFF,&H000000FF,&H96000000,&H64000000,0,0,0,0,100,100,0,0,1,3,0,2,90,90,{bottom_margin},1
+Style: Default,Noto Sans Thai,{font_size},{primary},&H000000FF,{outline_col},{back_col},{bold_flag},0,0,0,100,100,0,0,{border_style},{outline_w},0,2,72,72,{bottom_margin},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -169,6 +185,7 @@ def burn_master(
     durations: list[int],
     destination: Path,
     size: tuple[int, int],
+    subtitle_style: dict | None = None,
 ) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     work = destination.parent / f".build-{destination.stem}"
@@ -235,7 +252,7 @@ def burn_master(
     # Safe zone: keep subtitles above the bottom caption bar.
     margin = int(height * 0.22)
     ass = work / "subs.ass"
-    ass.write_text(_ass_for(cues, width, height, margin), encoding="utf-8")
+    ass.write_text(_ass_for(cues, width, height, margin, style=subtitle_style), encoding="utf-8")
     fonts = settings.font_path.parent
     _run(
         [

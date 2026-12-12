@@ -16,6 +16,7 @@ from app.services.ai_gateway_video import try_generate_colab_video
 from app.services.character_sheet import draw_reference_sheet
 from app.services.ffmpeg_composer import burn_master, export_ratios, mix_voice, probe_duration, render_animatic, upscale_and_match
 from app.services.nas_storage import upload_many
+from app.services.subtitle_style import load_episode_subtitle_style
 from app.services.llm_scriptwriter import (
     DraftCharacter,
     write_episode_local,
@@ -264,7 +265,10 @@ def _render_scenes(job_id: int) -> None:
             use_colab = (not local_only) and (mode.startswith("colab-gpu") or (spec is not None and spec.key_provider == "ai_gateway"))
 
             # Audio-First: สังเคราะห์เสียงพากย์ด้วย LLM Voice Director ก่อน แล้ววัดความยาวจริงเพื่อไม่ให้เสียงถูกตัดกลางประโยค
+            sub_style = load_episode_subtitle_style(series.id, episode.id)
             voice_id = voices.get(scene.speaker_character_id) or "th-TH-PremwadeeNeural"
+            if sub_style.get("language") == "en" and not voice_id.lower().startswith("en-"):
+                voice_id = "en-US-GuyNeural" if "Niwat" in voice_id else "en-US-JennyNeural"
             spoken = synthesize(
                 scene.dialogue_text or "",
                 voice_id,
@@ -357,13 +361,16 @@ def _merge(job_id: int) -> None:
         master = folder / "final_9x16.mp4"
         out_4_5 = folder / "final_4x5.mp4"
         out_16_9 = folder / "final_16x9.mp4"
+        sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
         local_preview = all(_local_preview_note(s.render_note or "") for s in scenes)
+        burn_subs = bool(sub_style.get("enabled", True)) and not local_preview
         burn_master(
             clips,
-            [] if local_preview else [s.dialogue_text or "" for s in scenes],
+            [s.dialogue_text or "" for s in scenes] if burn_subs else [],
             [s.duration_sec for s in scenes],
             master,
             (720, 1280),
+            subtitle_style=sub_style,
         )
         export_ratios(master, out_4_5, out_16_9)
         episode.final_video_9_16 = str(master)

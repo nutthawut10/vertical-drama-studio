@@ -34,7 +34,10 @@
 <div class="grid-2 mt-16 align-start">
   <section style="display:grid;gap:12px">
     <article class="ios-card">
-      <h2 style="margin:0 0 6px">ตัวละคร ({{ series.characters|length }})</h2>
+      <div class="row" style="justify-content:space-between;margin-bottom:6px">
+        <h2 style="margin:0">ตัวละคร ({{ series.characters|length }})</h2>
+        <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/characters">จัดการ / ให้ AI สร้าง</a>
+      </div>
       {% for character in series.characters %}
         <div class="char-row">
           {% if sheets.get(character.id) %}
