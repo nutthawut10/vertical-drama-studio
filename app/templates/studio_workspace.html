@@ -26,8 +26,13 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn-ios-quiet btn-small" type="submit">พรีวิวในเครื่อง</button>
     </form>
-    <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" style="margin:0">
+    <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" class="row" style="margin:0;gap:6px">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      <select name="quality" aria-label="คุณภาพการเรนเดอร์" style="width:auto;padding:5px 8px;font-size:12px">
+        <option value="ss_cinema" selected>SS Cinema (40 steps)</option>
+        <option value="production">Production (28 steps)</option>
+        <option value="fast">Fast (20 steps)</option>
+      </select>
       <button class="btn-ios-primary btn-small" type="submit">เรนเดอร์ Colab L4</button>
     </form>
   </div>
@@ -65,7 +70,7 @@
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <div class="field"><label for="new-dlg">บทพูด</label><input id="new-dlg" name="dialogue_text" placeholder="ตัวละคร: ประโยค"></div>
           <div class="field"><label for="new-vp">ภาพ</label><input id="new-vp" name="visual_prompt" placeholder="ฉากสนทนาแสงเย็น"></div>
-          <div class="field"><label for="new-dur">วินาที (2–20)</label><input id="new-dur" name="duration_sec" type="number" min="2" max="20" value="4"></div>
+          <div class="field"><label for="new-dur">วินาที (2–30)</label><input id="new-dur" name="duration_sec" type="number" min="2" max="30" value="5"></div>
           <button class="btn-ios-primary btn-small btn-block" type="submit">เพิ่มฉาก</button>
         </form>
       </div>
@@ -123,7 +128,7 @@
         <div class="field"><label for="vp-{{ scene.id }}">พรอมป์ภาพ</label><textarea id="vp-{{ scene.id }}" name="visual_prompt" style="min-height:58px">{{ scene.visual_prompt }}</textarea></div>
         <div class="grid-2">
           <div class="field"><label for="cam-{{ scene.id }}">มุมกล้อง</label><input id="cam-{{ scene.id }}" name="camera_movement" value="{{ scene.camera_movement or '' }}"></div>
-          <div class="field"><label for="dur-{{ scene.id }}">ความยาว (2–20s)</label><input id="dur-{{ scene.id }}" name="duration_sec" type="number" min="2" max="20" value="{{ scene.duration_sec }}"></div>
+          <div class="field"><label for="dur-{{ scene.id }}">ความยาว (2–30s)</label><input id="dur-{{ scene.id }}" name="duration_sec" type="number" min="2" max="30" value="{{ scene.duration_sec }}"></div>
         </div>
         <div class="row" style="justify-content:space-between">
           <button class="btn-ios-primary btn-small" type="submit">บันทึกฉาก</button>

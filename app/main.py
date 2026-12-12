@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.bootstrap import init_db
@@ -102,6 +103,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     SessionMiddleware,
     secret_key=settings.secret_key,
@@ -1108,7 +1110,9 @@ _STALE_KEY_NOTES = (
 
 def _snap_duration(provider: str, duration_sec: int) -> int:
     spec = VIDEO_PROVIDERS.get(provider, VIDEO_PROVIDERS["colab_wan21"])
-    raw = max(2, min(int(duration_sec or 4), 20))
+    raw = max(2, min(int(duration_sec or 4), 30))
+    if provider == "colab_wan21":
+        return raw
     return min(spec.allowed_durations, key=lambda item: (abs(item - raw), -item))
 
 
@@ -1679,8 +1683,58 @@ def render_episode(request: Request, episode_id: int, csrf: str = Form("")):
         db.close()
 
 
+@app.post("/studio/series/{series_id}/render-all")
+def render_series_all_colab(
+    request: Request,
+    series_id: int,
+    quality: str = Form("ss_cinema"),
+    csrf: str = Form(""),
+):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        has_key = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").first()
+        if not has_key:
+            flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
+            return RedirectResponse("/settings/vault", status_code=303)
+        q = quality if quality in {"ss_cinema", "production", "fast"} else "ss_cinema"
+        queued = 0
+        for ep in sorted(series.episodes, key=lambda e: e.episode_number):
+            busy = (
+                db.query(RenderJob)
+                .filter(RenderJob.episode_id == ep.id, RenderJob.completed_at.is_(None))
+                .first()
+            )
+            if busy:
+                continue
+            db.add(RenderJob(
+                episode_id=ep.id,
+                current_step="queued",
+                progress_percent=0,
+                celery_task_id=f"colab-gpu:{q}",
+            ))
+            ep.status = "queued"
+            queued += 1
+        db.commit()
+        flash(request, f"เข้าคิวเรนเดอร์ทั้งซีรีส์ ({queued} ตอน · โหมด {q}) บน Colab L4 แล้ว ปล่อยทิ้งไว้ได้เลย", "ok")
+        return RedirectResponse("/queue", status_code=303)
+    finally:
+        db.close()
+
+
 @app.post("/studio/episodes/{episode_id}/render-colab")
-def render_episode_colab(request: Request, episode_id: int, csrf: str = Form("")):
+def render_episode_colab(
+    request: Request,
+    episode_id: int,
+    quality: str = Form("ss_cinema"),
+    csrf: str = Form(""),
+):
     db = db_session()
     try:
         check_csrf(request, csrf)
@@ -1696,14 +1750,16 @@ def render_episode_colab(request: Request, episode_id: int, csrf: str = Form("")
             .first()
         )
         if not has_key:
-            flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าคลังคีย์ก่อน", "warn")
+            flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
             return RedirectResponse("/settings/vault", status_code=303)
-        message = _queue_episode(db, user, episode, None, task_mode="colab-gpu")
+        q = quality if quality in {"ss_cinema", "production", "fast"} else "ss_cinema"
+        message = _queue_episode(db, user, episode, None, task_mode=f"colab-gpu:{q}")
         if message:
             flash(request, message, "warn")
         else:
             db.commit()
-            flash(request, "เข้าคิวเรนเดอร์ฟรีผ่าน ai.nutthawut.dev (Colab L4 · Wan2.1) แล้ว อาจใช้เวลา ~2–5 นาทีต่อฉาก", "ok")
+            label = {"ss_cinema": "SS Cinema (40 steps)", "production": "Production (28 steps)", "fast": "Fast (20 steps)"}[q]
+            flash(request, f"เข้าคิวเรนเดอร์ {label} ผ่าน ai.nutthawut.dev (Colab L4) แล้ว", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
     finally:
         db.close()

@@ -15,7 +15,7 @@ GATEWAY_ORIGIN = "https://ai.nutthawut.dev"
 QUALITY_STEPS = {
     "fast": 20,
     "production": 28,
-    "ss_cinema": 36,
+    "ss_cinema": 40,
 }
 
 NEGATIVE_PROMPT_DEFAULT = (
@@ -30,6 +30,7 @@ _SHOT_ANGLES = (
     "over-the-shoulder medium close-up, shallow depth of field",
     "intimate tight close-up focusing on real human facial emotion and eyes",
     "side-profile cinematic angle, subtle handheld breathing motion",
+    "atmospheric slow tracking shot, natural filmic lighting shift",
 )
 
 
@@ -40,9 +41,9 @@ def snap_wan_frames(duration_sec: float, fps: int = 16) -> int:
     return max(17, min(snapped, 81))
 
 
-def split_scene_durations(total_sec: int, max_shot_sec: float = 5.0) -> list[float]:
-    """แบ่งฉากยาว (เช่น 12 วิ) เป็นหลาย shot ย่อยที่แต่ละ shot ไม่เกิน max_shot_sec."""
-    total = max(2.0, min(float(total_sec or 4), 25.0))
+def split_scene_durations(total_sec: float, max_shot_sec: float = 5.0) -> list[float]:
+    """แบ่งฉากยาว (สูงสุด 30 วิ) เป็นหลาย shot ย่อยที่แต่ละ shot ไม่เกิน max_shot_sec."""
+    total = max(2.0, min(float(total_sec or 4), 30.0))
     if total <= max_shot_sec:
         return [total]
     count = int(math.ceil(total / max_shot_sec))
@@ -207,23 +208,24 @@ def try_generate_colab_video(
     *,
     api_key: str,
     prompt: str,
-    duration_sec: int,
+    duration_sec: float,
     destination: Path,
     appearance_notes: str = "",
     aspect_ratio: str = "9:16",
     num_steps: int | None = None,
     quality: str = "ss_cinema",
     origin: str = GATEWAY_ORIGIN,
-    max_wait_sec: int = 900,
-    poll_interval_sec: int = 10,
+    max_wait_sec: int = 1800,
+    poll_interval_sec: int = 12,
+    retries: int = 2,
 ) -> tuple[bool, str]:
-    """สร้างวิดีโอระดับ SS-class ผ่าน ai.nutthawut.dev พร้อม Multi-shot chaining สำหรับฉากยาว (>5 วิ)."""
+    """สร้างวิดีโอระดับ SS-class ผ่าน ai.nutthawut.dev พร้อม Multi-shot chaining และ auto-retry สำหรับงานปล่อยทิ้งไว้."""
     api_key = api_key.strip()
     if not api_key:
         return False, "ยังไม่มีคีย์ AI Gateway (ai.nutthawut.dev) จึงเรนเดอร์พรีวิวในเครื่อง"
 
     origin = origin.rstrip("/")
-    steps = num_steps if num_steps is not None else QUALITY_STEPS.get(quality, 36)
+    steps = num_steps if num_steps is not None else QUALITY_STEPS.get(quality, 40)
     shot_durations = split_scene_durations(duration_sec, max_shot_sec=5.0)
     if len(shot_durations) == 1:
         en_prompt = enhance_prompt_via_gateway(
@@ -232,17 +234,23 @@ def try_generate_colab_video(
             appearance_notes=appearance_notes,
             origin=origin,
         )
-        ok, info, job_id = _generate_single_shot(
-            api_key=api_key,
-            prompt=en_prompt,
-            duration_sec=shot_durations[0],
-            destination=destination,
-            aspect_ratio=aspect_ratio,
-            num_steps=steps,
-            origin=origin,
-            max_wait_sec=max_wait_sec,
-            poll_interval_sec=poll_interval_sec,
-        )
+        ok, info, job_id = False, "", ""
+        for attempt in range(max(1, retries)):
+            ok, info, job_id = _generate_single_shot(
+                api_key=api_key,
+                prompt=en_prompt,
+                duration_sec=shot_durations[0],
+                destination=destination,
+                aspect_ratio=aspect_ratio,
+                num_steps=steps,
+                origin=origin,
+                max_wait_sec=max_wait_sec,
+                poll_interval_sec=poll_interval_sec,
+            )
+            if ok:
+                break
+            if attempt + 1 < retries:
+                time.sleep(8)
         if not ok:
             return False, f"{info} ใช้พรีวิวในเครื่อง"
         return True, f"SS Cinema Wan2.1 ผ่าน {info} ({steps} steps · job {job_id[:8]})"
@@ -264,17 +272,23 @@ def try_generate_colab_video(
             )
             shot_raw = work_dir / f"shot_{idx + 1:02d}_raw.mp4"
             shot_up = work_dir / f"shot_{idx + 1:02d}.mp4"
-            ok, info, job_id = _generate_single_shot(
-                api_key=api_key,
-                prompt=en_prompt,
-                duration_sec=dur,
-                destination=shot_raw,
-                aspect_ratio=aspect_ratio,
-                num_steps=steps,
-                origin=origin,
-                max_wait_sec=max_wait_sec,
-                poll_interval_sec=poll_interval_sec,
-            )
+            ok, info, job_id = False, "", ""
+            for attempt in range(max(1, retries)):
+                ok, info, job_id = _generate_single_shot(
+                    api_key=api_key,
+                    prompt=en_prompt,
+                    duration_sec=dur,
+                    destination=shot_raw,
+                    aspect_ratio=aspect_ratio,
+                    num_steps=steps,
+                    origin=origin,
+                    max_wait_sec=max_wait_sec,
+                    poll_interval_sec=poll_interval_sec,
+                )
+                if ok:
+                    break
+                if attempt + 1 < retries:
+                    time.sleep(8)
             if not ok:
                 return False, f"Shot {idx + 1}/{len(shot_durations)} ไม่สำเร็จ ({info}) ใช้พรีวิวในเครื่อง"
             upscale_and_match(shot_raw, dur, shot_up, 720, 1280)
@@ -283,7 +297,7 @@ def try_generate_colab_video(
         stitch_shots_crossfade(shot_paths, destination, fade_sec=0.35)
         return (
             True,
-            f"Multi-Shot SS Cinema ({len(shot_paths)} shots · {duration_sec}s · {steps} steps · jobs {','.join(job_ids)})",
+            f"Multi-Shot SS Cinema ({len(shot_paths)} shots · {duration_sec:.1f}s · {steps} steps · jobs {','.join(job_ids)})",
         )
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)

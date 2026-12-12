@@ -247,10 +247,16 @@ def burn_master(
             f"ass={ass.as_posix()}:fontsdir={fonts.as_posix()}",
             "-c:v",
             "libx264",
+            "-preset",
+            "medium",
+            "-crf",
+            "20",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
             "copy",
+            "-movflags",
+            "+faststart",
             str(destination),
         ]
     )
@@ -281,10 +287,18 @@ def export_ratios(master_9_16: Path, out_4_5: Path, out_16_9: Path) -> None:
                 vf,
                 "-c:v",
                 "libx264",
+                "-preset",
+                "medium",
+                "-crf",
+                "20",
                 "-pix_fmt",
                 "yuv420p",
                 "-c:a",
                 "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
                 str(dest),
             ]
         )
@@ -328,7 +342,9 @@ def upscale_and_match(
     vf_parts = [
         f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos",
         f"crop={width}:{height}",
-        "unsharp=3:3:0.45:3:3:0.0",
+        "unsharp=3:3:0.5:3:3:0.0",
+        "eq=contrast=1.06:saturation=1.04:gamma=0.98",
+        "colorbalance=rs=0.02:bs=-0.02:rh=0.02:bh=-0.02",
     ]
     if actual > 0.5 and target > actual + 0.15:
         factor = min(1.6, target / actual)
@@ -360,10 +376,18 @@ def upscale_and_match(
             "1:a:0",
             "-c:v",
             "libx264",
+            "-preset",
+            "medium",
+            "-crf",
+            "20",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
             "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
             "-shortest",
             str(tmp),
         ]

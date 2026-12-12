@@ -14,7 +14,7 @@ from app.models import ApiKey, Episode, EpisodeScene, RenderJob, SeriesCharacter
 from app.security import decrypt_secret
 from app.services.ai_gateway_video import try_generate_colab_video
 from app.services.character_sheet import draw_reference_sheet
-from app.services.ffmpeg_composer import burn_master, export_ratios, mix_voice, render_animatic, upscale_and_match
+from app.services.ffmpeg_composer import burn_master, export_ratios, mix_voice, probe_duration, render_animatic, upscale_and_match
 from app.services.nas_storage import upload_many
 from app.services.llm_scriptwriter import (
     DraftCharacter,
@@ -257,50 +257,13 @@ def _render_scenes(job_id: int) -> None:
             audio = folder / f"scene_{scene.scene_order:02d}.mp3"
             mode = job.celery_task_id or ""
             local_only = mode == "local-preview"
+            quality = "ss_cinema"
+            if mode.startswith("colab-gpu:"):
+                quality = mode.split(":", 1)[1] or "ss_cinema"
             spec = VIDEO_PROVIDERS.get(scene.video_provider)
-            use_colab = (not local_only) and (mode == "colab-gpu" or (spec is not None and spec.key_provider == "ai_gateway"))
-            if local_only:
-                ok, note = False, "พรีวิวในเครื่อง ไม่ได้เรียก API"
-            elif use_colab:
-                ok, note = try_generate_colab_video(
-                    api_key=secrets.get("ai_gateway", ""),
-                    prompt=scene.visual_prompt,
-                    duration_sec=scene.duration_sec,
-                    destination=raw,
-                    appearance_notes=appearances.get(scene.speaker_character_id, ""),
-                    aspect_ratio="9:16",
-                )
-                if ok:
-                    try:
-                        upscale_and_match(raw, scene.duration_sec, raw, 720, 1280)
-                    except Exception:
-                        pass
-            else:
-                key = secrets.get(spec.key_provider if spec else "", "")
-                ok, note = try_download_remote(
-                    provider=scene.video_provider,
-                    api_key=key,
-                    prompt=scene.visual_prompt,
-                    duration_sec=scene.duration_sec,
-                    destination=raw,
-                )
-            if not ok:
-                speaker_name = ""
-                if scene.speaker_character_id:
-                    speaker_name = voices_names.get(scene.speaker_character_id, "")
-                render_animatic(
-                    raw,
-                    scene.duration_sec,
-                    scene.scene_order,
-                    episode.title,
-                    speaker_name,
-                    scene.dialogue_text or "",
-                )
-                scene.scene_cost_usd = Decimal("0")
-            elif use_colab:
-                scene.scene_cost_usd = Decimal("0")
-            else:
-                actual += scene.scene_cost_usd or 0
+            use_colab = (not local_only) and (mode.startswith("colab-gpu") or (spec is not None and spec.key_provider == "ai_gateway"))
+
+            # Audio-First: สังเคราะห์เสียงพากย์ด้วย LLM Voice Director ก่อน แล้ววัดความยาวจริงเพื่อไม่ให้เสียงถูกตัดกลางประโยค
             voice_id = voices.get(scene.speaker_character_id) or "th-TH-PremwadeeNeural"
             spoken = synthesize(
                 scene.dialogue_text or "",
@@ -311,6 +274,53 @@ def _render_scenes(job_id: int) -> None:
                 ai_gateway_url=settings.ai_gateway_url,
             )
             voiced_ok = spoken.startswith("edge-tts") or spoken == "elevenlabs"
+            audio_dur = probe_duration(audio) if voiced_ok else 0.0
+            target_dur = max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0)
+            target_dur = min(30.0, target_dur)
+
+            if local_only:
+                ok, note = False, "พรีวิวในเครื่อง ไม่ได้เรียก API"
+            elif use_colab:
+                ok, note = try_generate_colab_video(
+                    api_key=secrets.get("ai_gateway", ""),
+                    prompt=scene.visual_prompt,
+                    duration_sec=target_dur,
+                    destination=raw,
+                    appearance_notes=appearances.get(scene.speaker_character_id, ""),
+                    aspect_ratio="9:16",
+                    quality=quality,
+                )
+                if ok:
+                    try:
+                        upscale_and_match(raw, target_dur, raw, 720, 1280)
+                    except Exception:
+                        pass
+            else:
+                key = secrets.get(spec.key_provider if spec else "", "")
+                ok, note = try_download_remote(
+                    provider=scene.video_provider,
+                    api_key=key,
+                    prompt=scene.visual_prompt,
+                    duration_sec=int(round(target_dur)),
+                    destination=raw,
+                )
+            if not ok:
+                speaker_name = ""
+                if scene.speaker_character_id:
+                    speaker_name = voices_names.get(scene.speaker_character_id, "")
+                render_animatic(
+                    raw,
+                    max(1, int(round(target_dur))),
+                    scene.scene_order,
+                    episode.title,
+                    speaker_name,
+                    scene.dialogue_text or "",
+                )
+                scene.scene_cost_usd = Decimal("0")
+            elif use_colab:
+                scene.scene_cost_usd = Decimal("0")
+            else:
+                actual += scene.scene_cost_usd or 0
             mix_voice(raw, audio if voiced_ok else None, voiced)
             scene.clip_path = str(voiced)
             scene.audio_path = str(audio) if voiced_ok else None
