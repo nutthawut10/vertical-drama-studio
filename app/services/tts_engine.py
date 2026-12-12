@@ -197,6 +197,88 @@ def _master_voice(destination: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def _split_clauses(spoken: str) -> list[tuple[str, int]]:
+    """แยกเป็นวลี พร้อมความยาวช่วงหยุดหลังวลี (ms) ให้จังหวะเหมือนคนพูด."""
+    parts = re.split(r"(\.{3}|…|[?!？！]|[,，;；]|\s{2,}|\n)", spoken)
+    out: list[tuple[str, int]] = []
+    cur = ""
+    for p in parts:
+        if p is None or p == "":
+            continue
+        if re.fullmatch(r"\.{3}|…", p):
+            if cur.strip():
+                out.append((cur.strip(), 520))
+            cur = ""
+        elif re.fullmatch(r"[?!？！]", p):
+            if cur.strip():
+                out.append((cur.strip() + p, 380))
+            cur = ""
+        elif re.fullmatch(r"[,，;；]|\n|\s{2,}", p):
+            if cur.strip():
+                out.append((cur.strip(), 240))
+            cur = ""
+        else:
+            cur += p
+    if cur.strip():
+        out.append((cur.strip(), 0))
+    return out or [(spoken, 0)]
+
+
+def _num(val: str) -> int:
+    m = re.match(r"^([+-]?\d+)", str(val))
+    return int(m.group(1)) if m else 0
+
+
+def _synth_expressive(spoken: str, voice: str, destination: Path, rate: str, pitch: str) -> bool:
+    """สังเคราะห์ทีละวลีด้วย prosody ต่างกันเล็กน้อย + เว้นจังหวะ แล้วต่อเป็นไฟล์เดียว."""
+    ffmpeg = shutil.which("ffmpeg")
+    clauses = _split_clauses(spoken)
+    if not ffmpeg or len(clauses) < 2:
+        return False
+    import random
+
+    rng = random.Random(hash(spoken) & 0xFFFF)
+    base_r, base_p = _num(rate), _num(pitch)
+    tmpdir = destination.parent / f".{destination.stem}_clauses"
+    tmpdir.mkdir(exist_ok=True)
+    try:
+        inputs: list[str] = []
+        n = len(clauses)
+        for idx, (clause, pause) in enumerate(clauses):
+            r = base_r + rng.randint(-3, 3)
+            p = base_p + rng.randint(-1, 1)
+            if clause.endswith("?"):
+                p += 3
+            if idx == n - 1:  # ประโยคท้ายช้าลงและเสียงตกเล็กน้อย
+                r -= 4
+                p -= 2
+            seg = tmpdir / f"c{idx}.mp3"
+            asyncio.run(_edge_save(clause, voice, seg, rate=_clamp_rate(f"{r:+d}%"), pitch=_clamp_pitch(f"{p:+d}Hz")))
+            if not seg.exists() or seg.stat().st_size == 0:
+                return False
+            inputs.append(str(seg))
+            if pause and idx < n - 1:
+                sil = tmpdir / f"s{idx}.mp3"
+                subprocess.run(
+                    [ffmpeg, "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", f"{pause/1000:.2f}",
+                     "-c:a", "libmp3lame", str(sil)],
+                    check=True, capture_output=True,
+                )
+                inputs.append(str(sil))
+        lst = tmpdir / "list.txt"
+        lst.write_text("".join(f"file '{Path(x).as_posix()}'\n" for x in inputs), encoding="utf-8")
+        subprocess.run(
+            [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-ar", "24000", "-ac", "1",
+             "-c:a", "libmp3lame", "-b:a", "160k", str(destination)],
+            check=True, capture_output=True,
+        )
+        return destination.exists() and destination.stat().st_size > 0
+    except Exception:
+        return False
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 def synthesize(
     text: str,
     voice: str,
@@ -222,7 +304,10 @@ def synthesize(
         try:
             if destination.exists():
                 destination.unlink()
-            asyncio.run(_edge_save(spoken, voice, destination, rate=rate, pitch=pitch))
+            if not _synth_expressive(spoken, voice, destination, rate, pitch):
+                if destination.exists():
+                    destination.unlink()
+                asyncio.run(_edge_save(spoken, voice, destination, rate=rate, pitch=pitch))
             if destination.exists() and destination.stat().st_size > 0:
                 _master_voice(destination)
                 return f"edge-tts:{emotion}" if ai_gateway_key.strip() else "edge-tts"
