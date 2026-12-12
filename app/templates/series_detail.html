@@ -41,7 +41,7 @@
       {% for character in series.characters %}
         <div class="char-row">
           {% if sheets.get(character.id) %}
-            <img class="char-thumb" src="/media/{{ sheets[character.id] }}" alt="{{ character.name }}" loading="lazy">
+            <img class="char-thumb" src="/media/{{ sheets[character.id] }}?v={{ range(1,99999)|random }}" alt="{{ character.name }}" loading="lazy">
           {% endif %}
           <div style="flex:1;min-width:0">
             <div class="row" style="justify-content:space-between">
