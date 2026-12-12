@@ -14,6 +14,34 @@ def _font(size: int) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
+def portrait_path_for(series_id: int, character_id: int) -> Path:
+    """Dedicated filename for user-uploaded real portraits (never overwritten by wireframe sheet)."""
+    return settings.storage_path / f"series_{series_id}" / "characters" / f"{character_id}_portrait.png"
+
+
+def is_real_portrait(path: Path | None) -> bool:
+    """Return True if path is a real photo/portrait (safe for I2V), False if missing or wireframe sheet."""
+    if path is None or not path.is_file():
+        return False
+    if path.name.endswith("_portrait.png"):
+        return True
+    if path.with_suffix(path.suffix + ".uploaded").is_file():
+        return True
+    # Backward compatibility for previously uploaded real portraits saved as {id}.png
+    try:
+        with Image.open(path) as im:
+            thumb = im.convert("RGB").resize((64, 64))
+            pixels = list(thumb.getdata())
+            near_white = sum(1 for r, g, b in pixels if r >= 232 and g >= 232 and b >= 232)
+            # Wireframe sheets have >75% near-white/light-gray background and low saturation
+            colorful = sum(1 for r, g, b in pixels if (max(r, g, b) - min(r, g, b)) >= 25)
+            if near_white / len(pixels) > 0.72 and colorful / len(pixels) < 0.08:
+                return False
+            return True
+    except Exception:
+        return False
+
+
 def draw_reference_sheet(name: str, role: str, appearance: str, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     image = Image.new("RGB", (1080, 1440), "#F2F2F7")

@@ -15,7 +15,7 @@ from app.database import SessionLocal
 from app.models import ApiKey, Episode, EpisodeScene, RenderJob, SeriesCharacter
 from app.security import decrypt_secret
 from app.services.ai_gateway_video import try_generate_colab_video
-from app.services.character_sheet import draw_reference_sheet
+from app.services.character_sheet import draw_reference_sheet, is_real_portrait
 from app.services.ffmpeg_composer import burn_master, export_ratios, mix_voice, probe_duration, render_animatic, upscale_and_match
 from app.services.nas_storage import upload_many
 from app.services.subtitle_style import load_episode_subtitle_style
@@ -285,8 +285,24 @@ def _render_scenes(job_id: int) -> None:
         ref_images = {
             c.id: Path(c.reference_image_path)
             for c in series.characters
-            if c.reference_image_path and Path(c.reference_image_path).is_file()
+            if c.reference_image_path and is_real_portrait(Path(c.reference_image_path))
         }
+        chars_by_id = {c.id: c for c in series.characters}
+
+        def _resolve_char_id(sc) -> int | None:
+            if sc.speaker_character_id and sc.speaker_character_id in chars_by_id:
+                return sc.speaker_character_id
+            dlg = (sc.dialogue_text or "").strip()
+            prefix = dlg.split(":", 1)[0].strip() if ":" in dlg else ""
+            if prefix:
+                for c in series.characters:
+                    if c.name and c.name.strip() == prefix:
+                        return c.id
+            hay = f"{dlg} {sc.visual_prompt or ''}"
+            for c in series.characters:
+                if c.name and len(c.name.strip()) >= 2 and c.name.strip() in hay:
+                    return c.id
+            return None
         folder = settings.storage_path / f"series_{series.id}" / "episodes" / str(episode.id)
         total = len(scenes)
         actual = Decimal("0")
@@ -302,10 +318,11 @@ def _render_scenes(job_id: int) -> None:
             run_spec = VIDEO_PROVIDERS.get(scene.video_provider)
             run_colab = (not run_local) and (run_mode.startswith("colab-gpu") or (run_spec is not None and run_spec.key_provider == "ai_gateway"))
             kind = "preview" if run_local else ("colab" if run_colab else "remote")
+            resolved_cid = _resolve_char_id(scene)
             sig = _scene_signature(
                 scene, kind, run_quality,
-                appearances.get(scene.speaker_character_id, ""),
-                ref_images.get(scene.speaker_character_id),
+                appearances.get(resolved_cid, ""),
+                ref_images.get(resolved_cid),
                 str(run_sub.get("language") or "th"),
             )
             # reuse a finished clip when nothing about the scene changed (saves GPU time on re-render)
@@ -337,7 +354,7 @@ def _render_scenes(job_id: int) -> None:
 
             # Audio-First: สังเคราะห์เสียงพากย์ด้วย LLM Voice Director ก่อน แล้ววัดความยาวจริงเพื่อไม่ให้เสียงถูกตัดกลางประโยค
             sub_style = load_episode_subtitle_style(series.id, episode.id)
-            voice_id = voices.get(scene.speaker_character_id) or "th-TH-PremwadeeNeural"
+            voice_id = voices.get(resolved_cid) or "th-TH-PremwadeeNeural"
             if sub_style.get("language") == "en" and voice_id.lower().startswith("th-"):
                 voice_id = "en-US-GuyNeural" if "Niwat" in voice_id else "en-US-JennyNeural"
             spoken = synthesize(
@@ -362,8 +379,8 @@ def _render_scenes(job_id: int) -> None:
                     prompt=scene.visual_prompt,
                     duration_sec=target_dur,
                     destination=raw,
-                    appearance_notes=appearances.get(scene.speaker_character_id, ""),
-                    reference_image_path=ref_images.get(scene.speaker_character_id),
+                    appearance_notes=appearances.get(resolved_cid, ""),
+                    reference_image_path=ref_images.get(resolved_cid),
                     aspect_ratio="9:16",
                     quality=quality,
                     seed_key=f"s{series.id}-e{episode.id}-c{scene.id}",

@@ -62,7 +62,7 @@ from app.services.llm_scriptwriter import (
 )
 from app.services.key_check import check_provider
 from app.services.social_publisher import PLATFORM_LABELS, build_caption, key_name_for, schedule_block_reason
-from app.services.character_sheet import draw_reference_sheet
+from app.services.character_sheet import draw_reference_sheet, is_real_portrait, portrait_path_for
 from app.services.ffmpeg_composer import probe_duration
 from app.services.nas_storage import (
     clear_nas_password,
@@ -1267,6 +1267,22 @@ def _align_episode_costs(db: Session, episode: Episode) -> None:
 _ROLE_LABELS = {"protagonist": "ตัวละครหลัก", "antagonist": "ตัวร้าย", "supporting": "ตัวละครสมทบ"}
 
 
+def _save_uploaded_portrait(raw: bytes, series_id: int, character_id: int) -> Path:
+    """Validate and save a real character portrait using top-weighted cropping to preserve faces."""
+    import io
+    from PIL import Image, ImageOps
+
+    if not raw or len(raw) > 15 * 1024 * 1024:
+        raise ValueError("ไฟล์รูปต้องมีขนาดไม่เกิน 15 MB")
+    with Image.open(io.BytesIO(raw)) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im = ImageOps.fit(im, (720, 960), method=Image.Resampling.LANCZOS, centering=(0.5, 0.2))
+        dest = portrait_path_for(series_id, character_id)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        im.save(dest, "PNG", optimize=True)
+    return dest
+
+
 def _ensure_character_sheet(character: SeriesCharacter) -> str:
     existing = Path(character.reference_image_path) if character.reference_image_path else None
     if existing is not None and existing.is_file():
@@ -1308,6 +1324,16 @@ def characters_page(request: Request, series_id: int):
         if series is None:
             return RedirectResponse("/studio", status_code=303)
         sheets = {c.id: _ensure_character_sheet(c) for c in series.characters}
+        portrait_flags = {
+            c.id: is_real_portrait(Path(c.reference_image_path) if c.reference_image_path else None)
+            for c in series.characters
+        }
+        sheet_versions = {
+            c.id: int(Path(c.reference_image_path).stat().st_mtime)
+            if (c.reference_image_path and Path(c.reference_image_path).is_file())
+            else 0
+            for c in series.characters
+        }
         db.commit()
         return render_page(
             request,
@@ -1315,6 +1341,8 @@ def characters_page(request: Request, series_id: int):
             db,
             series=series,
             sheets=sheets,
+            portrait_flags=portrait_flags,
+            sheet_versions=sheet_versions,
             role_labels=_ROLE_LABELS,
             voice_options=VOICE_OPTIONS,
         )
@@ -1350,13 +1378,15 @@ def update_character(
         if appearance.strip():
             character.appearance_prompt = appearance.strip()
         character.voice_id = voice_id.strip() or "th-TH-PremwadeeNeural"
-        # Regenerate reference sheet PNG with updated details
-        sheet_path = settings.storage_path / f"series_{character.series_id}" / "characters" / f"{character.id}.png"
-        sheet_path.unlink(missing_ok=True)
-        character.reference_image_path = None
-        _ensure_character_sheet(character)
+        # Keep real uploaded portraits intact! Only regenerate wireframe placeholder sheets.
+        existing = Path(character.reference_image_path) if character.reference_image_path else None
+        if not is_real_portrait(existing):
+            sheet_path = settings.storage_path / f"series_{character.series_id}" / "characters" / f"{character.id}.png"
+            sheet_path.unlink(missing_ok=True)
+            character.reference_image_path = None
+            _ensure_character_sheet(character)
         db.commit()
-        flash(request, f"บันทึกตัวละคร «{character.name}» และอัปเดต Reference Sheet แล้ว", "ok")
+        flash(request, f"บันทึกตัวละคร «{character.name}» เรียบร้อยแล้ว", "ok")
         return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
     finally:
         db.close()
@@ -1458,10 +1488,12 @@ def ai_enhance_character(request: Request, series_id: int, character_id: int, cs
             origin=settings.ai_gateway_url,
         )
         character.appearance_prompt = enhanced
-        sheet_path = settings.storage_path / f"series_{character.series_id}" / "characters" / f"{character.id}.png"
-        sheet_path.unlink(missing_ok=True)
-        character.reference_image_path = None
-        _ensure_character_sheet(character)
+        existing = Path(character.reference_image_path) if character.reference_image_path else None
+        if not is_real_portrait(existing):
+            sheet_path = settings.storage_path / f"series_{character.series_id}" / "characters" / f"{character.id}.png"
+            sheet_path.unlink(missing_ok=True)
+            character.reference_image_path = None
+            _ensure_character_sheet(character)
         db.commit()
         flash(request, f"AI ปรับพรอมป์ตัวละคร «{character.name}» เป็นคนจริงระดับ Cinema แล้ว", "ok")
         return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
@@ -1505,13 +1537,14 @@ def save_subtitle_style_route(
 
 
 @app.post("/studio/series/{series_id}/characters")
-def add_character(
+async def add_character(
     request: Request,
     series_id: int,
     name: str = Form(""),
     role_type: str = Form("supporting"),
     appearance: str = Form(""),
     voice_id: str = Form("th-TH-PremwadeeNeural"),
+    avatar: UploadFile | None = File(None),
     csrf: str = Form(""),
 ):
     db = db_session()
@@ -1523,7 +1556,7 @@ def add_character(
         series = _own_series(db, user, series_id)
         if series is None or not name.strip() or not appearance.strip():
             flash(request, "ใส่ชื่อและลักษณะตัวละคร", "warn")
-            return RedirectResponse(f"/studio/series/{series_id}", status_code=303)
+            return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
         if role_type not in {"protagonist", "antagonist", "supporting"}:
             role_type = "supporting"
         character = SeriesCharacter(
@@ -1535,10 +1568,27 @@ def add_character(
         )
         db.add(character)
         db.flush()
-        _ensure_character_sheet(character)
+        uploaded_ok = False
+        if avatar is not None and (avatar.filename or "").strip():
+            try:
+                raw = await avatar.read()
+                if raw:
+                    dest = _save_uploaded_portrait(raw, series.id, character.id)
+                    character.reference_image_path = str(dest)
+                    uploaded_ok = True
+            except Exception as exc:
+                flash(request, f"เพิ่มตัวละครแล้ว แต่ไฟล์รูปไม่ถูกต้อง ({exc})", "warn")
+        if not uploaded_ok:
+            _ensure_character_sheet(character)
         db.commit()
-        flash(request, "เพิ่มตัวละครแล้ว ระบบจะล็อกหน้านี้ในทุกพรอมป์", "ok")
-        return RedirectResponse(f"/studio/series/{series_id}", status_code=303)
+        flash(
+            request,
+            "เพิ่มตัวละครพร้อมรูปหน้าแล้ว — จะใช้สร้างวิดีโอ I2V ทันที"
+            if uploaded_ok
+            else "เพิ่มตัวละครแล้ว สามารถอัปโหลดรูปหน้าเพื่อใช้ I2V ได้ในหน้านี้",
+            "ok",
+        )
+        return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
     finally:
         db.close()
 
@@ -1600,18 +1650,10 @@ async def upload_character_avatar(
             flash(request, "ไฟล์รูปต้องมีขนาดไม่เกิน 15 MB", "warn")
             return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
         try:
-            import io
-            from PIL import Image, ImageOps
-
-            with Image.open(io.BytesIO(raw)) as im:
-                im = ImageOps.exif_transpose(im).convert("RGB")
-                im = ImageOps.fit(im, (720, 960), method=Image.Resampling.LANCZOS)
-                dest = settings.storage_path / f"series_{series.id}" / "characters" / f"{character.id}.png"
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                im.save(dest, "PNG", optimize=True)
+            dest = _save_uploaded_portrait(raw, series.id, character.id)
             character.reference_image_path = str(dest)
             db.commit()
-            flash(request, f"อัปโหลดรูปหน้า «{character.name}» เรียบร้อยแล้ว — จะถูกส่งใช้สร้างวิดีโอ I2V ทุกฉากของตัวละครนี้", "ok")
+            flash(request, f"อัปโหลดรูปหน้า «{character.name}» เรียบร้อยแล้ว — จะถูกส่งใช้สร้างวิดีโอ I2V ทุกฉากของตัวละครนี้ (เรนเดอร์ใหม่เพื่ออัปเดตคลิปเก่า)", "ok")
         except Exception as exc:
             flash(request, f"ไฟล์รูปไม่ถูกต้อง ({exc.__class__.__name__})", "danger")
         return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
@@ -1631,10 +1673,15 @@ def delete_character(request: Request, series_id: int, character_id: int, csrf: 
         character = db.get(SeriesCharacter, character_id)
         if series is None or character is None or character.series_id != series.id:
             return RedirectResponse("/studio", status_code=303)
+        for orphan in (
+            settings.storage_path / f"series_{series.id}" / "characters" / f"{character.id}.png",
+            portrait_path_for(series.id, character.id),
+        ):
+            orphan.unlink(missing_ok=True)
         db.delete(character)
         db.commit()
         flash(request, "ลบตัวละครแล้ว", "ok")
-        return RedirectResponse(f"/studio/series/{series_id}", status_code=303)
+        return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
     finally:
         db.close()
 
@@ -1951,6 +1998,7 @@ def update_scene(
     video_provider: str = Form("kling_omni"),
     camera_movement: str = Form(""),
     duration_sec: int = Form(6),
+    speaker_character_id: str = Form(""),
     csrf: str = Form(""),
 ):
     db = db_session()
@@ -1970,13 +2018,22 @@ def update_scene(
             scene.visual_prompt,
             scene.video_provider,
             scene.duration_sec,
+            scene.speaker_character_id,
         )
         scene.dialogue_text = dialogue_text.strip()
         scene.visual_prompt = visual_prompt.strip() or scene.visual_prompt
         scene.video_provider = video_provider
         scene.camera_movement = camera_movement.strip() or scene.camera_movement
         scene.duration_sec = _snap_duration(video_provider, duration_sec)
-        after = (scene.dialogue_text, scene.visual_prompt, scene.video_provider, scene.duration_sec)
+        if speaker_character_id.strip():
+            try:
+                cid = int(speaker_character_id.strip())
+                char = db.get(SeriesCharacter, cid)
+                if char is not None and char.series_id == episode.series_id:
+                    scene.speaker_character_id = char.id
+            except ValueError:
+                pass
+        after = (scene.dialogue_text, scene.visual_prompt, scene.video_provider, scene.duration_sec, scene.speaker_character_id)
         if before != after and scene.status in {"completed", "failed"}:
             scene.status = "pending"  # content changed -> needs a fresh render (old clip is kept until then)
         scene.scene_cost_usd = estimate_scene_cost(scene.video_provider, scene.duration_sec)

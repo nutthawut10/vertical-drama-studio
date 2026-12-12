@@ -30,16 +30,23 @@
       <span class="badge gray">{{ role_labels.get(character.role_type, character.role_type) }}</span>
     </div>
     <div class="char-row" style="border:0;padding-top:0">
-      {% if sheets.get(character.id) %}
-        <div style="width:92px;flex-shrink:0">
-          <img class="char-thumb" src="/media/{{ sheets[character.id] }}?v={{ range(1,99999)|random }}" alt="{{ character.name }}" style="width:92px;height:122px">
-          <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/upload-avatar" enctype="multipart/form-data" class="mt-8" style="display:grid;gap:4px">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <label for="av-{{ character.id }}" class="btn-ios-quiet btn-small" style="cursor:pointer;text-align:center;padding:4px 6px;font-size:11px;margin:0">อัปโหลดรูป</label>
-            <input id="av-{{ character.id }}" type="file" name="avatar" accept="image/*" style="display:none" onchange="this.form.submit()">
-          </form>
-        </div>
-      {% endif %}
+      <div style="width:96px;flex-shrink:0;text-align:center">
+        {% if sheets.get(character.id) %}
+          <img class="char-thumb" src="/media/{{ sheets[character.id] }}?v={{ sheet_versions.get(character.id, 0) }}" alt="{{ character.name }}" style="width:96px;height:128px;object-fit:cover">
+        {% else %}
+          <div class="char-thumb" style="width:96px;height:128px;display:flex;align-items:center;justify-content:center;background:#F2F2F7;color:#8E8E93;font-size:11px;border-radius:10px">ยังไม่มีรูป</div>
+        {% endif %}
+        {% if portrait_flags and portrait_flags.get(character.id) %}
+          <span class="badge" style="margin-top:4px;font-size:10px;background:#E8F8EE;color:#147A3E;display:inline-block">✓ I2V พร้อมใช้</span>
+        {% else %}
+          <span class="badge gray" style="margin-top:4px;font-size:10px;display:inline-block">ภาพร่าง (T2V)</span>
+        {% endif %}
+        <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/upload-avatar" enctype="multipart/form-data" class="mt-8" style="display:grid;gap:4px">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label for="av-{{ character.id }}" class="btn-ios-quiet btn-small" style="cursor:pointer;text-align:center;padding:4px 6px;font-size:11px;margin:0">อัปโหลดรูป</label>
+          <input id="av-{{ character.id }}" type="file" name="avatar" accept="image/*" style="display:none" onchange="this.form.submit()">
+        </form>
+      </div>
       <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/update" style="flex:1;min-width:0">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <div class="grid-2">
@@ -78,7 +85,7 @@
 <details class="compact-panel mt-16">
   <summary>+ เพิ่มตัวละครด้วยตัวเอง</summary>
   <div class="panel-body">
-    <form method="post" action="/studio/series/{{ series.id }}/characters">
+    <form method="post" action="/studio/series/{{ series.id }}/characters" enctype="multipart/form-data">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="grid-3">
         <div class="field"><label for="add-name">ชื่อตัวละคร</label><input id="add-name" name="name" required></div>
@@ -97,6 +104,7 @@
           </select>
         </div>
       </div>
+      <div class="field"><label for="add-avatar">รูปหน้าตัวละครจริง (ไม่บังคับ · ใช้ทำวิดีโอ I2V ล็อกหน้า)</label><input id="add-avatar" type="file" name="avatar" accept="image/*"></div>
       <div class="field"><label for="add-app">ลักษณะใบหน้าและชุด</label><textarea id="add-app" name="appearance" required></textarea></div>
       <button class="btn-ios-primary btn-small" type="submit">เพิ่มตัวละคร</button>
     </form>
