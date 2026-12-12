@@ -40,28 +40,29 @@ def enhance_prompt_via_gateway(
         "if provided. Include camera framing, lighting, emotion, and natural motion. "
         "Do NOT include subtitles, captions, text on screen, or explanations. Output the prompt only."
     )
-    try:
-        resp = httpx.post(
-            f"{origin.rstrip('/')}/v1/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={
-                "model": "auto",
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": base[:2000]},
-                ],
-                "temperature": 0.5,
-                "max_tokens": 220,
-            },
-            timeout=45,
-        )
-        if resp.status_code == 200:
-            data = resp.json() if resp.content else {}
-            content = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-            if content:
-                return content[:1500]
-    except httpx.HTTPError:
-        pass
+    for model_name in ("gemini-2.5-flash", "auto"):
+        try:
+            resp = httpx.post(
+                f"{origin.rstrip('/')}/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={
+                    "model": model_name,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": base[:2000]},
+                    ],
+                    "temperature": 0.5,
+                    "max_tokens": 1200,
+                },
+                timeout=45,
+            )
+            if resp.status_code == 200:
+                data = resp.json() if resp.content else {}
+                content = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                if content:
+                    return content[:1500]
+        except httpx.HTTPError:
+            continue
     return base[:1500]
 
 

@@ -299,31 +299,35 @@ def write_episode_with_ai_gateway(
     if not api_key.strip():
         return None
     prompt = _script_prompt(idea, genre, episode_number, episode_count, characters, visual_style)
-    try:
-        response = httpx.post(
-            f"{origin.rstrip('/')}/v1/chat/completions",
-            headers={"Authorization": f"Bearer {api_key.strip()}", "Content-Type": "application/json"},
-            json={
-                "model": "auto",
-                "messages": [
-                    {"role": "system", "content": "คุณเป็นนักเขียนบทซีรีส์แนวตั้ง ตอบกลับเป็น JSON เท่านั้น"},
-                    {"role": "user", "content": prompt},
-                ],
-                "temperature": 0.7,
-            },
-            timeout=90,
+    for model_name in ("gemini-2.5-flash", "auto"):
+        try:
+            response = httpx.post(
+                f"{origin.rstrip('/')}/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_key.strip()}", "Content-Type": "application/json"},
+                json={
+                    "model": model_name,
+                    "messages": [
+                        {"role": "system", "content": "คุณเป็นนักเขียนบทซีรีส์แนวตั้ง ตอบกลับเป็น JSON เท่านั้น"},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": 0.7,
+                },
+                timeout=90,
+            )
+            response.raise_for_status()
+            body = response.json()
+            text = str(body["choices"][0]["message"]["content"])
+        except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
+            continue
+        draft = _draft_from_text(
+            text,
+            episode_number=episode_number,
+            characters=characters,
+            visual_style=visual_style,
         )
-        response.raise_for_status()
-        body = response.json()
-        text = str(body["choices"][0]["message"]["content"])
-    except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
-        return None
-    return _draft_from_text(
-        text,
-        episode_number=episode_number,
-        characters=characters,
-        visual_style=visual_style,
-    )
+        if draft is not None:
+            return draft
+    return None
 
 
 def write_episode_with_openrouter(
@@ -406,8 +410,6 @@ def _draft_from_text(
     total = len(raw_scenes) or 1
     for item in raw_scenes:
         order = int(item.get("scene_order") or len(scenes) + 1)
-        duration = int(item.get("duration_sec") or 4)
-        duration = min(5, max(2, duration)) if provider == "colab_wan21" else min(8, max(4, duration))
         speaker = str(item.get("speaker_name") or (names[0] if names else ""))
         dialogue = str(item.get("dialogue_text") or "")
         provider, reason, _rate = recommend_scene_provider(
@@ -416,6 +418,8 @@ def _draft_from_text(
             bool(dialogue.strip()),
             is_climax=order == total - 1,
         )
+        duration = int(item.get("duration_sec") or 4)
+        duration = min(5, max(2, duration)) if provider == "colab_wan21" else min(8, max(4, duration))
         visual = str(item.get("visual_prompt") or "vertical drama scene")
         lock = appearances.get(speaker, "")
         scenes.append(
