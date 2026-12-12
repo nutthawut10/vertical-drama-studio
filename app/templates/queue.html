@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}คิวงาน — Vertical Drama Studio{% endblock %}
+{% block content %}
+<h1>คิวงาน</h1>
+<p class="muted">งานหนักเดินอยู่เบื้องหลัง รีเฟรชหน้านี้หรือเปิดตอนนั้นไว้ แถบจะขยับเอง</p>
+<article class="ios-card mt-16">
+  <table>
+    <thead><tr><th>งาน</th><th>ตอน</th><th>ขั้น</th><th>ความคืบหน้า</th><th>ลองใหม่</th></tr></thead>
+    <tbody>
+      {% for job in jobs %}
+      <tr>
+        <td>#{{ job.id }}</td>
+        <td><a href="/studio/episodes/{{ job.episode_id }}">ตอน {{ job.episode.episode_number }}</a></td>
+        <td>{{ job.current_step }}</td>
+        <td>{{ job.progress_percent }}%</td>
+        <td>{{ job.retry_count }}{% if job.error_log %}<br><span class="tiny">{{ job.error_log }}</span>{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">ยังไม่มีงานในคิว</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</article>
+{% endblock %}

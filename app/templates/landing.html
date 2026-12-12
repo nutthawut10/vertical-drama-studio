@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}Vertical Drama Studio — สตูดิโอซีรีย์แนวตั้ง{% endblock %}
+{% block content %}
+<section class="hero">
+  <div>
+    <div class="kicker">ห้องทำซีรีย์สั้น สำหรับคนทำช่องจริง</div>
+    <h1>เขียนเรื่อง ล็อกหน้าตัวละคร แล้วค่อยเรนเดอร์ทีละตอน</h1>
+    <p class="lede">ใส่ไอเดียสั้นๆ ระบบแตกเป็นตอน ฉากละไม่กี่วินาที พร้อมปมท้ายตอนให้คนดูอยากกดต่อ จากนั้นส่งเข้าคิวพากย์ ตัดต่อ และตั้งเวลาโพสต์ได้ในที่เดียว</p>
+    <div class="row mt-16">
+      <a class="btn-ios-primary" href="/register">เปิดสตูดิโอ</a>
+      <a class="btn-ios-quiet" href="/login">มีบัญชีอยู่แล้ว</a>
+    </div>
+    <p class="tiny mt-16">วิดีโอเลือกได้ห้าโมเดล เรียงจากถูกไปแพง โหมดประหยัดจะกัน Veo ตัวท็อปไว้ที่ฉากเปิด แล้วใช้ Kling กับฉากสนทนา</p>
+  </div>
+  <div class="phone" aria-hidden="true">
+    <div class="phone-still" style="background:linear-gradient(#1d2a36,#111);height:100%">
+      <p>ถ้าตอนนี้ยังไม่พูด<br>เรื่องนี้จะไม่เหลือทางกลับ</p>
+    </div>
+    <div class="safe-zone"></div>
+    <div class="safe-label">safe zone</div>
+    <div class="side-icons"><span>♥<br>1.2k</span><span>💬<br>86</span><span>+<br>ติดตาม</span></div>
+  </div>
+</section>
+
+<section class="mt-28">
+  <div class="grid-3">
+    <article class="ios-card">
+      <h2>บทที่มีปมท้ายตอน</h2>
+      <p class="muted">ไอเดียหนึ่งบรรทัดกลายเป็นซีซัน ทุกตอนจบด้วยประโยคที่ยังไม่คลี่ เพื่อให้คนกดติดตาม</p>
+    </article>
+    <article class="ios-card">
+      <h2>หน้าตัวละครไม่ลอย</h2>
+      <p class="muted">เก็บใบหน้าอ้างอิงของแต่ละคน แล้วแนบเข้าทุกพรอมป์ก่อนส่งให้โมเดลวิดีโอ</p>
+    </article>
+    <article class="ios-card">
+      <h2>คิวที่ไม่ล็อกหน้าเว็บ</h2>
+      <p class="muted">เรนเดอร์เดินข้างหลัง มีแถบความคืบหน้าทีละขั้น ปิดเบราว์เซอร์แล้วกลับมาดูต่อได้</p>
+    </article>
+  </div>
+</section>
+
+<section id="pricing" class="mt-28">
+  <h2>แพ็กเกจ</h2>
+  <div class="grid-3">
+    <article class="ios-card">
+      <div class="tiny">Free</div>
+      <div class="price">เริ่มใช้</div>
+      <ul class="feature-list">
+        <li>1 เรื่องในสตูดิโอ</li>
+        <li>คิวเรนเดอร์ทีละ 1 งาน</li>
+        <li>พรีวิวในเครื่องเมื่อยังไม่มีคีย์ API</li>
+      </ul>
+    </article>
+    <article class="ios-card">
+      <div class="tiny">Creator</div>
+      <div class="price">ทำช่องรายสัปดาห์</div>
+      <ul class="feature-list">
+        <li>10 เรื่อง</li>
+        <li>คิวพร้อมกัน 3 งาน</li>
+        <li>คลังคีย์ส่วนตัวแบบเข้ารหัส</li>
+      </ul>
+    </article>
+    <article class="ios-card">
+      <div class="tiny">Studio</div>
+      <div class="price">ห้องส่ง</div>
+      <ul class="feature-list">
+        <li>50 เรื่อง</li>
+        <li>คิวพร้อมกัน 8 งาน</li>
+        <li>หน้าผู้ดูแล โควตา และสุขภาพคิว</li>
+      </ul>
+    </article>
+  </div>
+</section>
+
+<section class="mt-28 grid-2">
+  <article class="ios-card">
+    <h2>ประมาณค่าเรนเดอร์หนึ่งตอน</h2>
+    <p class="muted">ตัวเลขนี้คือราคา API โดยประมาณ ถ้ายังไม่ใส่คีย์ ระบบจะทำพรีวิวในเครื่องและไม่คิดเงินก้อนนี้</p>
+    <div class="field"><label>ความยาวตอน (วินาที)</label><input id="calc-seconds" type="number" value="48" min="20" max="120"></div>
+    <p>โหมดประหยัด <span class="calc-out" id="calc-auto">—</span></p>
+    <p class="tiny">Veo Standard ทั้งตอน <span id="calc-hero"></span> · Veo Lite ทั้งตอน <span id="calc-lite"></span></p>
+  </article>
+  <article class="ios-card">
+    <h2>ลำดับราคาต่อวินาที</h2>
+    <table>
+      <thead><tr><th>โมเดล</th><th>ประมาณ</th><th>ใช้เมื่อ</th></tr></thead>
+      <tbody>
+        {% for spec in providers %}
+        <tr>
+          <td>{{ spec.display_name }}</td>
+          <td>${{ "%.2f"|format(spec.cost_per_sec_usd) }}</td>
+          <td>{{ spec.best_for }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </article>
+</section>
+<p class="footer-note">ออกแบบให้ใช้บนจอสว่างแบบแอปในเครื่อง ซับไตเติลถูกดันขึ้นจากแถบแคปชันของ TikTok และ Reels</p>
+{% endblock %}
+{% block scripts %}
+<script>
+const seconds = document.getElementById('calc-seconds');
+function paint() {
+  const s = Number(seconds.value || 48);
+  const hook = Math.min(5, s);
+  const rest = Math.max(0, s - hook - 6);
+  const cliff = Math.min(6, Math.max(0, s - hook - rest));
+  const auto = hook * 0.45 + rest * 0.11 + cliff * 0.12;
+  document.getElementById('calc-auto').textContent = '$' + auto.toFixed(2);
+  document.getElementById('calc-hero').textContent = '$' + (s * 0.45).toFixed(2);
+  document.getElementById('calc-lite').textContent = '$' + (s * 0.06).toFixed(2);
+}
+seconds.addEventListener('input', paint);
+paint();
+</script>
+{% endblock %}

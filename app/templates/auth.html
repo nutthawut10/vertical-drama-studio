@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == 'register' %}สมัคร{% elif mode == 'forgot' %}ลืมรหัส{% elif mode == 'reset' %}ตั้งรหัสใหม่{% else %}เข้าสู่ระบบ{% endif %} — Vertical Drama Studio{% endblock %}
+{% block content %}
+<div class="grid-2">
+  <article class="ios-card">
+    {% if mode == 'register' %}
+      <h1>เปิดบัญชี</h1>
+      <form method="post" action="/register">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field"><label>ชื่อ</label><input name="full_name" required maxlength="150"></div>
+        <div class="field"><label>อีเมล</label><input name="email" type="email" required></div>
+        <div class="field"><label>รหัสผ่าน</label><input name="password" type="password" minlength="8" required></div>
+        <button class="btn-ios-primary" type="submit">สมัครและเข้าสตูดิโอ</button>
+      </form>
+      <p class="tiny mt-16"><a href="/login">มีบัญชีแล้ว</a></p>
+    {% elif mode == 'forgot' %}
+      <h1>ลืมรหัสผ่าน</h1>
+      <p class="muted">ระบบจะสร้างลิงก์ตั้งรหัสใหม่ให้บนหน้านี้ เพราะเซิร์ฟเวอร์ไม่ได้ต่อกล่องจดหมาย</p>
+      <form method="post" action="/forgot">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field"><label>อีเมล</label><input name="email" type="email" required></div>
+        <button class="btn-ios-primary" type="submit">ขอลิงก์</button>
+      </form>
+    {% elif mode == 'reset' %}
+      <h1>ตั้งรหัสใหม่</h1>
+      <form method="post" action="/reset/{{ token }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field"><label>รหัสผ่านใหม่</label><input name="password" type="password" minlength="8" required></div>
+        <button class="btn-ios-primary" type="submit">บันทึก</button>
+      </form>
+    {% else %}
+      <h1>เข้าสู่ระบบ</h1>
+      <form method="post" action="/login">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field"><label>อีเมล</label><input name="email" type="email" required></div>
+        <div class="field"><label>รหัสผ่าน</label><input name="password" type="password" required></div>
+        <button class="btn-ios-primary" type="submit">เข้าสู่สตูดิโอ</button>
+      </form>
+      <p class="tiny mt-16"><a href="/forgot">ลืมรหัสผ่าน</a> · <a href="/register">สมัครใหม่</a></p>
+      {% if google_ready %}
+        <p class="mt-16"><a class="btn-ios-quiet" href="/auth/google">เข้าด้วย Google</a></p>
+      {% endif %}
+    {% endif %}
+  </article>
+  <article class="ios-card">
+    <h2>สิ่งที่อยู่ในห้องนี้</h2>
+    <ul class="feature-list">
+      <li>คลังตัวละครที่ส่งลักษณะหน้าไปกับทุกฉาก</li>
+      <li>เลือกโมเดลวิดีโอรายฉาก หรือให้ระบบจัดให้ตามงบ</li>
+      <li>แถบงานเขียนบท วิดีโอ เสียง และไฟล์จบ</li>
+      <li>ตารางโพสต์ TikTok, Shorts และ Reels</li>
+    </ul>
+  </article>
+</div>
+{% endblock %}

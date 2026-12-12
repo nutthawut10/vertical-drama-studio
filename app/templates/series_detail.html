@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ series.title }} — Vertical Drama Studio{% endblock %}
+{% block content %}
+<p class="tiny"><a href="/studio">ซีรีย์ทั้งหมด</a></p>
+<h1>{{ series.title }}</h1>
+<p class="muted">{{ series.synopsis }}</p>
+<div class="grid-2 mt-16">
+  <article class="ios-card">
+    <h2>ตัวละครที่ล็อกหน้าไว้</h2>
+    {% for character in series.characters %}
+      <p><strong>{{ character.name }}</strong> <span class="badge gray">{{ character.role_type }}</span><br>
+      <span class="tiny">{{ character.appearance_prompt }}</span></p>
+    {% endfor %}
+    <form method="post" action="/studio/series/{{ series.id }}/characters" class="mt-16">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label>ชื่อ</label><input name="name" required></div>
+      <div class="field"><label>บทบาท</label>
+        <select name="role_type">
+          <option value="supporting">สมทบ</option>
+          <option value="protagonist">หลัก</option>
+          <option value="antagonist">ตัวร้าย</option>
+        </select>
+      </div>
+      <div class="field"><label>ลักษณะใบหน้าและชุด ที่ต้องคงทุกตอน</label><textarea name="appearance" required></textarea></div>
+      <div class="field"><label>เสียง</label>
+        <select name="voice_id">
+          <option value="th-TH-PremwadeeNeural">ไทย หญิง · Premwadee</option>
+          <option value="th-TH-NiwatNeural">ไทย ชาย · Niwat</option>
+          <option value="en-US-JennyNeural">English · Jenny</option>
+        </select>
+      </div>
+      <button class="btn-ios-quiet" type="submit">เพิ่มตัวละคร</button>
+    </form>
+  </article>
+  <article class="ios-card">
+    <h2>ตอน</h2>
+    {% for episode in episodes %}
+      <p>
+        <a href="/studio/episodes/{{ episode.id }}"><strong>ตอน {{ episode.episode_number }}</strong> {{ episode.title }}</a>
+        <span class="badge gray">{{ episode.status }}</span>
+        <span class="tiny">ประมาณ ${{ "%.2f"|format(episode.estimated_cost_usd or 0) }}</span>
+      </p>
+    {% endfor %}
+  </article>
+</div>
+{% endblock %}

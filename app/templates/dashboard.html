@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}แดชบอร์ด — Vertical Drama Studio{% endblock %}
+{% block content %}
+<h1>สวัสดี {{ user.full_name }}</h1>
+<p class="muted">แพ็กเกจ {{ user.plan_tier }} · งบ API เดือนนี้ ${{ "%.2f"|format(user.monthly_budget_usd) }}</p>
+<div class="grid-3 mt-16">
+  <article class="ios-card">
+    <div class="tiny">ใช้ไปจริงเดือนนี้</div>
+    <div class="price" id="spent-label"></div>
+    <div class="progress"><span id="budget-bar"></span></div>
+    <p class="tiny">พรีวิวในเครื่องไม่นับเป็นค่า API</p>
+  </article>
+  <article class="ios-card">
+    <div class="tiny">ดูจบโดยเฉลี่ย</div>
+    <div class="price" id="completion-label"></div>
+    <p class="tiny">จากโพสต์ที่ดึงสถิติกลับมาได้</p>
+  </article>
+  <article class="ios-card">
+    <div class="tiny">ผู้ติดตามจากตอนที่โพสต์</div>
+    <div class="price" id="subs-label"></div>
+    <p class="tiny">ยอดวิวรวม <span id="views-label"></span></p>
+  </article>
+</div>
+<div class="grid-2 mt-16">
+  <article class="ios-card"><canvas id="costChart" height="180"></canvas></article>
+  <article class="ios-card"><canvas id="providerChart" height="180"></canvas></article>
+</div>
+<section class="mt-28">
+  <div class="row" style="justify-content:space-between">
+    <h2>เรื่องในห้อง</h2>
+    <a class="btn-ios-primary" href="/studio">ทำเรื่องใหม่</a>
+  </div>
+  <div class="grid-2 mt-16">
+    {% for series in series_list %}
+      <a class="ios-card" href="/studio/series/{{ series.id }}" style="color:inherit">
+        <div class="badge">{{ genres.get(series.genre, series.genre) }}</div>
+        <h3>{{ series.title }}</h3>
+        <p class="muted">{{ series.synopsis }}</p>
+        <p class="tiny">{{ series.episodes|length }} ตอน</p>
+      </a>
+    {% else %}
+      <article class="ios-card">ยังไม่มีเรื่อง เริ่มจากไอเดียหนึ่งประโยคได้ที่หน้าซีรีย์</article>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script type="application/json" id="chart-data">{{ chart_json|safe }}</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
+<script src="/static/js/analytics.js"></script>
+{% endblock %}

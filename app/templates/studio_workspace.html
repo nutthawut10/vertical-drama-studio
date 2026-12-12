@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}{{ episode.title }} — ห้องตัดต่อ{% endblock %}
+{% block content %}
+<p class="tiny"><a href="/studio/series/{{ episode.series.id }}">{{ episode.series.title }}</a></p>
+<div class="row" style="justify-content:space-between">
+  <h1>{{ episode.title }}</h1>
+  <div class="row">
+    <form method="post" action="/studio/episodes/{{ episode.id }}/rewrite">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn-ios-quiet" type="submit">เขียนบทใหม่</button>
+    </form>
+    <form method="post" action="/studio/episodes/{{ episode.id }}/render">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn-ios-primary" type="submit">เรนเดอร์ตอนนี้</button>
+    </form>
+  </div>
+</div>
+<p class="muted">{{ episode.cliffhanger_hook }}</p>
+<section class="ios-card mt-16" id="progress-card" data-episode="{{ episode.id }}">
+  <strong>ความคืบหน้า <span id="progress-total">{{ progress.progress }}</span>%</strong>
+  <p class="tiny" id="progress-error">{{ progress.error }}</p>
+  {% for step in progress.steps %}
+    <div style="margin-top:8px">
+      <span class="tiny">{{ step.label }}</span>
+      <div class="progress"><span data-step="{{ step.key }}" style="width:{{ step.percent }}%"></span></div>
+    </div>
+  {% endfor %}
+</section>
+<div class="studio mt-16">
+  <aside class="ios-card">
+    <h2>ฉาก</h2>
+    {% for scene in scenes %}
+      <a class="scene-link" href="#scene-{{ scene.id }}">
+        <strong>ฉาก {{ scene.scene_order }} · {{ scene.duration_sec }} วิ</strong>
+        <span class="badge">{{ scene.video_provider }}</span>
+        <span class="tiny">{{ scene.recommendation_reason }}</span>
+      </a>
+    {% endfor %}
+    <p class="tiny">ประมาณทั้งตอน ${{ "%.2f"|format(episode.estimated_cost_usd or 0) }} · จริง ${{ "%.2f"|format(episode.actual_cost_usd or 0) }}</p>
+  </aside>
+  <section>
+    <div class="phone" id="preview-frame">
+      {% if video_rel %}
+        <video id="preview-video" controls playsinline src="/media/{{ video_rel }}"></video>
+      {% else %}
+        <div class="phone-still" id="preview-still"><p>{{ scenes[0].dialogue_text if scenes else 'ยังไม่มีภาพ' }}</p></div>
+      {% endif %}
+      <div class="safe-zone" id="safe-overlay"></div>
+      <div class="safe-label">safe zone</div>
+    </div>
+    <div class="toggle-row mt-16" style="justify-content:center">
+      <button type="button" class="aspect-btn active" data-ratio="9:16">9:16</button>
+      <button type="button" class="aspect-btn" data-ratio="4:5">4:5</button>
+      <button type="button" class="aspect-btn" data-ratio="16:9">16:9</button>
+    </div>
+  </section>
+  <section>
+    {% for scene in scenes %}
+    <article class="ios-card" id="scene-{{ scene.id }}" style="margin-bottom:12px">
+      <div class="row" style="justify-content:space-between">
+        <strong>ฉาก {{ scene.scene_order }}</strong>
+        <span class="badge {% if scene.status == 'completed' %}green{% elif scene.status == 'failed' %}orange{% else %}gray{% endif %}">{{ scene.status }}</span>
+      </div>
+      <p class="tiny">{{ scene.render_note or scene.recommendation_reason }}</p>
+      <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field"><label>บทพูด</label><textarea name="dialogue_text">{{ scene.dialogue_text or '' }}</textarea></div>
+        <div class="field"><label>พรอมป์ภาพ</label><textarea name="visual_prompt">{{ scene.visual_prompt }}</textarea></div>
+        <div class="field"><label>มุมกล้อง</label><input name="camera_movement" value="{{ scene.camera_movement or '' }}"></div>
+        <div class="field"><label>ความยาววินาที</label><input name="duration_sec" type="number" min="4" max="8" value="{{ scene.duration_sec }}"></div>
+        <div class="field"><label>โมเดล</label>
+          <select name="video_provider">
+            {% for spec in providers %}
+              <option value="{{ spec.code }}" {% if spec.code == scene.video_provider %}selected{% endif %}>{{ spec.display_name }} · ${{ "%.2f"|format(spec.cost_per_sec_usd) }}/วิ</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button class="btn-ios-quiet btn-small" type="submit">บันทึกฉาก</button>
+      </form>
+      <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/rerender" class="mt-16">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn-ios-quiet btn-small" type="submit">ทำใหม่เฉพาะฉากนี้</button>
+      </form>
+    </article>
+    {% endfor %}
+    <article class="ios-card">
+      <h2>ตั้งเวลาโพสต์</h2>
+      <form method="post" action="/studio/episodes/{{ episode.id }}/schedule">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field"><label>แพลตฟอร์ม</label>
+          <select name="platform">
+            {% for key, label in platforms.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label>เวลา</label><input type="datetime-local" name="scheduled_at" required></div>
+        <button class="btn-ios-primary btn-small" type="submit">ใส่คิวโพสต์</button>
+      </form>
+      {% for item in episode.schedules %}
+        <p class="tiny">{{ item.platform }} · {{ item.scheduled_at }} · {{ item.publish_status }}<br>{{ item.caption }}</p>
+      {% endfor %}
+    </article>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/js/studio.js"></script>
+{% endblock %}

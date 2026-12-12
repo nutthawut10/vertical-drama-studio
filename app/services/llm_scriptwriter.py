@@ -1,0 +1,316 @@
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+
+import httpx
+
+from app.services.video_providers import estimate_scene_cost, recommend_scene_provider
+
+GENRE_LABELS = {
+    "romance": "โรแมนติก",
+    "revenge": "แก้แค้น",
+    "thriller": "ระทึกขวัญ",
+    "fantasy": "แฟนตาซี",
+}
+
+_BEATS = {
+    "romance": [
+        ("ใกล้แต่ไม่กล้าพูด", "slow push-in", "{a} ยืนอยู่ห่าง {b} แค่คืบเดียว แต่ยังไม่สบตา"),
+        ("ความทรงจำที่หล่น", "handheld close-up", "{a} หยิบของเก่าที่ทั้งคู่เคยใช้ร่วมกัน"),
+        ("ประโยคที่ค้าง", "over-shoulder", "{a} เริ่มพูดแล้วหยุดกลางประโยค"),
+        ("สายฝนบางๆ", "static wide", "ฝนปรอยบนทางเท้า แสงร้านสะดวกซื้อสะท้อนพื้นเปียก"),
+        ("คำที่หลุดออกมา", "eye-level two shot", "{b} หันมาเมื่อ {a} เรียกชื่อ"),
+        ("จังหวะที่โลกเงียบ", "tight close-up", "เสียงเมืองจางลง เหลือแค่ลมหายใจ"),
+        ("มือที่ยังไม่แตะ", "insert hands", "นิ้วของทั้งคู่เกือบแตะกันบนราวสะพาน"),
+        ("ปมที่ยังไม่คลี่", "slow zoom out", "{b} เดินจากไป แต่หันกลับมาครึ่งหนึ่ง"),
+    ],
+    "revenge": [
+        ("รอยที่ยังไม่จาง", "cold wide", "{a} มองอาคารเก่าที่เคยทำให้ครอบครัวล้ม"),
+        ("ชื่อในรายการ", "top-down desk", "รายชื่อบนกระดาษถูกขีดฆ่าทีละบรรทัด"),
+        ("คนที่จำได้", "rack focus", "{b} เดินผ่านแล้วชะงักเมื่อเห็น {a}"),
+        ("ข้อเสนอที่ไม่มีทางปฏิเสธ", "low angle", "{a} วางซองเอกสารตรงหน้า {b}"),
+        ("เสียงหัวเราะเก่า", "flash insert", "ภาพงานเลี้ยงในอดีตตัดกับห้องที่มืดลง"),
+        ("ทางเลือกสุดท้าย", "profile duel", "{b} ถามว่าต้องการอะไรกันแน่"),
+        ("ราคาของความจริง", "handheld push", "{a} เปิดหลักฐานชิ้นที่ยังไม่เคยให้ใครเห็น"),
+        ("ประตูที่ยังไม่ปิด", "hold on doorway", "{b} ยืนค้างที่ประตู ยังไม่เดินออก"),
+    ],
+    "thriller": [
+        ("เสียงในทางเดิน", "tracking", "{a} ได้ยินฝีเท้าตามหลังในอาคารที่ควรจะว่าง"),
+        ("ประตูที่แง้ม", "slow push", "ประตูห้องทำงานแง้มทั้งที่ {a} จำได้ว่าปิดไว้"),
+        ("ข้อความไม่มีผู้ส่ง", "phone close-up", "หน้าจอสว่างขึ้นด้วยประโยคที่รู้ความลับของ {a}"),
+        ("คนที่ไว้ใจ", "two shot uneasy", "{b} ยืนยันว่าไม่มีอะไรผิด แต่ไม่สบตา"),
+        ("กล้องที่ขยับเอง", "security cam", "ภาพวงจรปิดกระตุกไปที่ทางออกฉุกเฉิน"),
+        ("เวลาที่หายไป", "clock insert", "นาฬิกาเดินช้ากว่าที่ {a} จำได้สิบสองนาที"),
+        ("คำตอบที่ไม่ครบ", "interrogation angle", "{b} ตอบได้ทุกคำถาม ยกเว้นคำถามสุดท้าย"),
+        ("เงาที่ยังอยู่ในห้อง", "snap zoom", "ไฟดับครึ่งวินาที พอติดอีกครั้งมีคนเพิ่มขึ้นหนึ่งคน"),
+    ],
+    "fantasy": [
+        ("ประตูที่ไม่มีในแผนที่", "rising crane", "{a} พบซอยที่ไม่มีอยู่บนแผนที่เมือง"),
+        ("ชื่อที่ถูกเรียก", "floating embers", "เสียงเรียกชื่อ {a} ทั้งที่ไม่มีใครอยู่ในซอย"),
+        ("ของขวัญที่จำไม่ได้", "macro object", "{b} ยื่นวัตถุเก่าให้ {a} แล้วบอกว่าเคยเป็นของ {a}"),
+        ("กฎของที่นี่", "circular move", "แสงไฟถนนโค้งเข้าหาศูนย์กลางที่ไม่มีอยู่จริง"),
+        ("ราคาของการข้าม", "low mythic", "{b} บอกว่าถ้าก้าวต่อไป จะจำโลกเดิมไม่ครบ"),
+        ("เงาสองชั้น", "split light", "เงาของ {a} ขยับช้ากว่าตัวหนึ่งจังหวะ"),
+        ("สัญญาที่ไม่ยอมเซ็น", "altar close", "{a} อ่านข้อความบนวัตถุแล้วหยุดมือ"),
+        ("ทางกลับที่เล็กลง", "pull back", "ปากซอยด้านหลังแคบลงทุกครั้งที่ {a} เหลือบมอง"),
+    ],
+}
+
+
+@dataclass
+class DraftCharacter:
+    name: str
+    role_type: str
+    appearance_prompt: str
+    voice_id: str
+
+
+@dataclass
+class DraftScene:
+    scene_order: int
+    duration_sec: int
+    camera_movement: str
+    dialogue_text: str
+    speaker_name: str
+    visual_prompt: str
+    video_provider: str
+    recommendation_reason: str
+    scene_cost_usd: str
+    is_climax: bool
+
+
+@dataclass
+class DraftEpisode:
+    episode_number: int
+    title: str
+    cliffhanger_hook: str
+    scenes: list[DraftScene]
+
+
+def default_characters(genre: str) -> list[DraftCharacter]:
+    pairs = {
+        "romance": (
+            DraftCharacter("มีน", "protagonist", "หญิงไทยอายุ 27 ผมยาวสีน้ำตาลเข้ม ตาเรียว เสื้อเชิ้ตครีม กางเกงทรงตรง ใบหน้าเดียวกันทุกตอน", "th-TH-PremwadeeNeural"),
+            DraftCharacter("ธาม", "protagonist", "ชายไทยอายุ 29 ผมสั้นสีดำ ขากรรไกรชัด เสื้อยืดเทาเข้ม นาฬิกาข้อมือเรียบ ใบหน้าเดียวกันทุกตอน", "th-TH-NiwatNeural"),
+        ),
+        "revenge": (
+            DraftCharacter("ลิน", "protagonist", "หญิงไทยอายุ 31 ผมรวบต่ำ เสื้อสูทดำด้าน ต่างหูเม็ดเล็ก สายตานิ่ง ใบหน้าเดียวกันทุกตอน", "th-TH-PremwadeeNeural"),
+            DraftCharacter("ภาส", "antagonist", "ชายไทยอายุ 40 ผมเสยหลัง เสื้อเชิ้ตสีกรมท่า ไม่ยิ้มง่าย ใบหน้าเดียวกันทุกตอน", "th-TH-NiwatNeural"),
+        ),
+        "thriller": (
+            DraftCharacter("ขวัญ", "protagonist", "หญิงไทยอายุ 26 ผมประบ่า เสื้อฮู้ดสีเทาเข้ม ใบหน้าซีดเล็กน้อยแต่คม ใบหน้าเดียวกันทุกตอน", "th-TH-PremwadeeNeural"),
+            DraftCharacter("มนัส", "supporting", "ชายไทยอายุ 34 แว่นบาง เสื้อเชิ้ตสีฟ้าซีด กิริยาสุภาพเกินเหตุ ใบหน้าเดียวกันทุกตอน", "th-TH-NiwatNeural"),
+        ),
+        "fantasy": (
+            DraftCharacter("ดาว", "protagonist", "หญิงไทยอายุ 24 ผมดำยาว เสื้อคลุมผ้าฝ้ายสีทราย ต่างหูวงเงินบาง ใบหน้าเดียวกันทุกตอน", "th-TH-PremwadeeNeural"),
+            DraftCharacter("ริน", "supporting", "ชายไทยอายุ 30 ผมยาวประบ่ามัดหลวม เสื้อสีหมึก ดวงตาเข้ม ใบหน้าเดียวกันทุกตอน", "th-TH-NiwatNeural"),
+        ),
+    }
+    return list(pairs.get(genre, pairs["romance"]))
+
+
+def _fill(text: str, names: list[str]) -> str:
+    a = names[0] if names else "มีน"
+    b = names[1] if len(names) > 1 else "เขา"
+    return text.format(a=a, b=b)
+
+
+def _scene_from_beat(
+    order: int,
+    total: int,
+    camera: str,
+    visual: str,
+    dialogue: str,
+    speaker: str,
+    style: str,
+    names: list[str],
+    appearances: dict[str, str],
+) -> DraftScene:
+    is_last = order == total
+    is_climax = order == max(2, total - 1)
+    provider, reason, rate = recommend_scene_provider(order, total, bool(dialogue), is_climax=is_climax and not is_last)
+    duration = 5 if order == 1 else (7 if is_last else 6)
+    lock = appearances.get(speaker) or appearances.get(names[0] if names else "", "")
+    prompt = (
+        f"{visual}. {style}. Vertical 9:16, cinematic lighting, same character identity throughout the series. "
+        f"Character lock: {lock}"
+    )
+    cost = estimate_scene_cost(provider, duration)
+    return DraftScene(
+        scene_order=order,
+        duration_sec=duration,
+        camera_movement=camera,
+        dialogue_text=dialogue,
+        speaker_name=speaker,
+        visual_prompt=prompt,
+        video_provider=provider,
+        recommendation_reason=reason,
+        scene_cost_usd=str(cost),
+        is_climax=is_last,
+    )
+
+
+def write_episode_local(
+    *,
+    idea: str,
+    genre: str,
+    episode_number: int,
+    episode_count: int,
+    characters: list[DraftCharacter],
+    visual_style: str,
+) -> DraftEpisode:
+    names = [c.name for c in characters] or ["มีน", "ธาม"]
+    appearances = {c.name: c.appearance_prompt for c in characters}
+    beats = _BEATS.get(genre, _BEATS["romance"])
+    # เลื่อนจังหวะตามเลขตอน เพื่อไม่ให้ทุกตอนซ้ำโครงเดียวกัน
+    shift = (episode_number - 1) % len(beats)
+    ordered = beats[shift:] + beats[:shift]
+    scenes: list[DraftScene] = []
+    total = 8
+    for index, (title, camera, visual) in enumerate(ordered[:total], start=1):
+        speaker = names[0] if index % 2 == 1 else names[min(1, len(names) - 1)]
+        if index == 1:
+            line = f"{speaker}: ถ้าตอนนี้ยังไม่พูด เรื่องนี้จะไม่เหลือทางกลับ"
+        elif index == total:
+            line = f"{speaker}: ยังไม่จบแค่นี้ เดี๋ยวเธอจะรู้ว่าใครเป็นคนเริ่มก่อน"
+        else:
+            line = f"{speaker}: {title} — และมันเกี่ยวกับเราทั้งคู่"
+        visual_text = _fill(visual, names)
+        if index == 1:
+            visual_text = f"Hook เปิดเรื่อง: {visual_text}. {_fill(idea, names)}"
+        scenes.append(
+            _scene_from_beat(index, total, camera, visual_text, line, speaker, visual_style, names, appearances)
+        )
+    hook = scenes[-1].dialogue_text
+    title = f"ตอนที่ {episode_number}: {ordered[0][0]}"
+    if episode_number == episode_count:
+        title = f"ตอนที่ {episode_number}: ปมสุดท้าย"
+    return DraftEpisode(episode_number=episode_number, title=title, cliffhanger_hook=hook, scenes=scenes)
+
+
+def synopsis_for(idea: str, genre: str, characters: list[DraftCharacter]) -> str:
+    label = GENRE_LABELS.get(genre, genre)
+    names = " กับ ".join(c.name for c in characters[:2]) or "สองตัวละคร"
+    idea_clean = re.sub(r"\s+", " ", idea).strip()
+    return (
+        f"ซีรีย์แนวตั้งแนว{label} ว่าด้วย {idea_clean} "
+        f"ติดตาม {names} ทีละตอน จบทุกตอนด้วยปมที่ชวนให้กดดูต่อ"
+    )
+
+
+def write_season_local(
+    *,
+    idea: str,
+    genre: str,
+    episode_count: int,
+    characters: list[DraftCharacter],
+    visual_style: str,
+) -> tuple[str, list[DraftEpisode]]:
+    count = max(1, min(int(episode_count), 50))
+    episodes = [
+        write_episode_local(
+            idea=idea,
+            genre=genre,
+            episode_number=n,
+            episode_count=count,
+            characters=characters,
+            visual_style=visual_style,
+        )
+        for n in range(1, count + 1)
+    ]
+    return synopsis_for(idea, genre, characters), episodes
+
+
+def _extract_json(text: str) -> dict | None:
+    match = re.search(r"\{.*\}", text, re.S)
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_episode_with_gemini(
+    *,
+    api_key: str,
+    idea: str,
+    genre: str,
+    episode_number: int,
+    episode_count: int,
+    characters: list[DraftCharacter],
+    visual_style: str,
+) -> DraftEpisode | None:
+    roster = [
+        {"name": c.name, "role": c.role_type, "look": c.appearance_prompt}
+        for c in characters
+    ]
+    prompt = (
+        "คุณเป็นนักเขียนบทซีรีย์แนวตั้งภาษาไทย ตอบเป็น JSON เท่านั้น ไม่มี markdown. "
+        "สร้าง 1 ตอน ความยาว 8 ฉาก ฉากละ 5-8 วินาที ฉากสุดท้ายต้องเป็น cliffhanger 5 วินาที. "
+        "schema: {\"title\": str, \"cliffhanger_hook\": str, \"scenes\": [{\"scene_order\": int, "
+        "\"duration_sec\": int, \"camera_movement\": str, \"dialogue_text\": str, "
+        "\"speaker_name\": str, \"visual_prompt\": str}]}\n"
+        f"แนว: {GENRE_LABELS.get(genre, genre)}\nไอเดีย: {idea}\n"
+        f"ตอนที่ {episode_number} จาก {episode_count}\nตัวละคร: {json.dumps(roster, ensure_ascii=False)}\n"
+        f"สไตล์ภาพ: {visual_style}"
+    )
+    try:
+        response = httpx.post(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+            params={"key": api_key},
+            json={"contents": [{"parts": [{"text": prompt}]}]},
+            timeout=45,
+        )
+        response.raise_for_status()
+        body = response.json()
+        text = body["candidates"][0]["content"]["parts"][0]["text"]
+    except (httpx.HTTPError, KeyError, IndexError, ValueError):
+        return None
+    data = _extract_json(text)
+    if not data or not isinstance(data.get("scenes"), list):
+        return None
+    names = [c.name for c in characters]
+    appearances = {c.name: c.appearance_prompt for c in characters}
+    scenes: list[DraftScene] = []
+    raw_scenes = data["scenes"][:8]
+    total = len(raw_scenes) or 1
+    for item in raw_scenes:
+        order = int(item.get("scene_order") or len(scenes) + 1)
+        duration = int(item.get("duration_sec") or 6)
+        duration = min(8, max(5, duration))
+        speaker = str(item.get("speaker_name") or (names[0] if names else ""))
+        dialogue = str(item.get("dialogue_text") or "")
+        provider, reason, _rate = recommend_scene_provider(
+            order,
+            total,
+            bool(dialogue.strip()),
+            is_climax=order == total - 1,
+        )
+        visual = str(item.get("visual_prompt") or "vertical drama scene")
+        lock = appearances.get(speaker, "")
+        scenes.append(
+            DraftScene(
+                scene_order=order,
+                duration_sec=duration,
+                camera_movement=str(item.get("camera_movement") or "static"),
+                dialogue_text=dialogue,
+                speaker_name=speaker,
+                visual_prompt=f"{visual}. Character lock: {lock}. {visual_style}",
+                video_provider=provider,
+                recommendation_reason=reason,
+                scene_cost_usd=str(estimate_scene_cost(provider, duration)),
+                is_climax=order == total,
+            )
+        )
+    if not scenes:
+        return None
+    return DraftEpisode(
+        episode_number=episode_number,
+        title=str(data.get("title") or f"ตอนที่ {episode_number}"),
+        cliffhanger_hook=str(data.get("cliffhanger_hook") or scenes[-1].dialogue_text),
+        scenes=scenes,
+    )
