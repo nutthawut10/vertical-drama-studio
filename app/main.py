@@ -63,6 +63,7 @@ from app.services.llm_scriptwriter import (
 from app.services.key_check import check_provider
 from app.services.social_publisher import PLATFORM_LABELS, build_caption, key_name_for, schedule_block_reason
 from app.services.character_sheet import draw_reference_sheet
+from app.services.ffmpeg_composer import probe_duration
 from app.services.nas_storage import (
     clear_nas_password,
     delete_file as nas_delete_file,
@@ -1659,6 +1660,14 @@ def workspace(request: Request, episode_id: int):
             "4:5": _rel(episode.final_video_4_5),
             "16:9": _rel(episode.final_video_16_9),
         }
+        scene_clips = {}
+        for sc in scenes:
+            rel_clip = _rel(sc.clip_path) if sc.clip_path and Path(sc.clip_path).is_file() else ""
+            if rel_clip:
+                scene_clips[sc.id] = f"{rel_clip}?v={int(Path(sc.clip_path).stat().st_mtime)}"
+        video_v = 0
+        if episode.final_video_9_16 and Path(episode.final_video_9_16).is_file():
+            video_v = int(Path(episode.final_video_9_16).stat().st_mtime)
         caption_preview, pinned_preview = build_caption(
             episode.title, episode.cliffhanger_hook or "", "tiktok"
         )
@@ -1673,6 +1682,8 @@ def workspace(request: Request, episode_id: int):
             platforms=PLATFORM_LABELS,
             video_rel=videos["9:16"],
             videos=videos,
+            scene_clips=scene_clips,
+            video_v=video_v,
             gateway=_gateway_status(db, user),
             caption_preview=caption_preview,
             pinned_preview=pinned_preview,
@@ -1911,7 +1922,7 @@ def download_srt(request: Request, episode_id: int):
         idx = 1
         for scene in sorted(episode.scenes, key=lambda s: s.scene_order):
             text = (scene.dialogue_text or "").strip()
-            dur = float(scene.duration_sec or 4)
+            dur = _clip_seconds(scene)
             if text:
                 lines.append(f"{idx}\n{_srt_ts(cursor)} --> {_srt_ts(cursor + dur)}\n{text}\n")
                 idx += 1
@@ -1952,11 +1963,20 @@ def update_scene(
             return RedirectResponse("/studio", status_code=303)
         if video_provider not in VIDEO_PROVIDERS:
             video_provider = "kling_omni"
+        before = (
+            (scene.dialogue_text or "").strip(),
+            scene.visual_prompt,
+            scene.video_provider,
+            scene.duration_sec,
+        )
         scene.dialogue_text = dialogue_text.strip()
         scene.visual_prompt = visual_prompt.strip() or scene.visual_prompt
         scene.video_provider = video_provider
         scene.camera_movement = camera_movement.strip() or scene.camera_movement
         scene.duration_sec = _snap_duration(video_provider, duration_sec)
+        after = (scene.dialogue_text, scene.visual_prompt, scene.video_provider, scene.duration_sec)
+        if before != after and scene.status in {"completed", "failed"}:
+            scene.status = "pending"  # content changed -> needs a fresh render (old clip is kept until then)
         scene.scene_cost_usd = estimate_scene_cost(scene.video_provider, scene.duration_sec)
         scene.recommendation_reason = VIDEO_PROVIDERS[scene.video_provider].best_for
         episode.estimated_cost_usd = sum((s.scene_cost_usd or 0 for s in episode.scenes), Decimal("0"))
@@ -2348,6 +2368,18 @@ def episode_progress(request: Request, episode_id: int):
         return payload
     finally:
         db.close()
+
+
+def _clip_seconds(scene) -> float:
+    """Real length of the rendered scene clip (falls back to the planned duration)."""
+    try:
+        if scene.clip_path and Path(scene.clip_path).is_file():
+            measured = probe_duration(Path(scene.clip_path))
+            if measured > 0.3:
+                return measured
+    except Exception:
+        pass
+    return float(scene.duration_sec or 4)
 
 
 def _rel(path: str | None) -> str:

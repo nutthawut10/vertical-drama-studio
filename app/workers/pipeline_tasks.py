@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import traceback
 from datetime import datetime
@@ -228,6 +230,42 @@ def _ensure_characters(job_id: int) -> None:
         db.close()
 
 
+def _sig_file(folder: Path) -> Path:
+    return folder / ".scene_sig.json"
+
+
+def _load_sigs(folder: Path) -> dict:
+    f = _sig_file(folder)
+    if f.is_file():
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def _save_sigs(folder: Path, sigs: dict) -> None:
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        _sig_file(folder).write_text(json.dumps(sigs, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _scene_signature(scene, kind: str, quality: str, appearance: str, ref_image: Path | None, sub_lang: str) -> str:
+    ref_stamp = ""
+    if ref_image is not None and ref_image.is_file():
+        st = ref_image.stat()
+        ref_stamp = f"{st.st_size}:{int(st.st_mtime)}"
+    raw = "|".join([
+        kind, quality, sub_lang,
+        scene.visual_prompt or "", scene.dialogue_text or "", str(scene.duration_sec or 0),
+        scene.video_provider or "", scene.camera_movement or "", appearance or "", ref_stamp,
+    ])
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
 def _render_scenes(job_id: int) -> None:
     db = SessionLocal()
     try:
@@ -252,9 +290,37 @@ def _render_scenes(job_id: int) -> None:
         folder = settings.storage_path / f"series_{series.id}" / "episodes" / str(episode.id)
         total = len(scenes)
         actual = Decimal("0")
+        sigs = _load_sigs(folder)
+        run_mode = job.celery_task_id or ""
+        run_local = run_mode == "local-preview"
+        run_quality = run_mode.split(":", 1)[1] if run_mode.startswith("colab-gpu:") else "ss_cinema"
+        run_sub = load_episode_subtitle_style(series.id, episode.id)
         for index, scene in enumerate(scenes, start=1):
             if job.target_scene_id and scene.id != job.target_scene_id and scene.clip_path and Path(scene.clip_path).exists():
                 actual += scene.scene_cost_usd or 0
+                continue
+            run_spec = VIDEO_PROVIDERS.get(scene.video_provider)
+            run_colab = (not run_local) and (run_mode.startswith("colab-gpu") or (run_spec is not None and run_spec.key_provider == "ai_gateway"))
+            kind = "preview" if run_local else ("colab" if run_colab else "remote")
+            sig = _scene_signature(
+                scene, kind, run_quality,
+                appearances.get(scene.speaker_character_id, ""),
+                ref_images.get(scene.speaker_character_id),
+                str(run_sub.get("language") or "th"),
+            )
+            # reuse a finished clip when nothing about the scene changed (saves GPU time on re-render)
+            if (
+                not job.target_scene_id
+                and scene.status == "completed"
+                and scene.clip_path
+                and Path(scene.clip_path).exists()
+                and sigs.get(str(scene.id)) == sig
+            ):
+                actual += scene.scene_cost_usd or 0
+                scene.render_note = ("ใช้คลิปเดิม (ไม่มีการแก้ไข) · " + (scene.render_note or ""))[:255]
+                progress = 30 + int(50 * index / total)
+                job.progress_percent = progress
+                db.commit()
                 continue
             scene.status = "generating"
             db.commit()
@@ -340,6 +406,8 @@ def _render_scenes(job_id: int) -> None:
                 voice_label = {"elevenlabs": "พากย์ ElevenLabs", "edge-tts": "พากย์เสียงในเครื่อง", "silent": "ไม่มีเสียงพากย์"}.get(spoken, "")
             scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
             scene.status = "completed"
+            sigs[str(scene.id)] = sig
+            _save_sigs(folder, sigs)
             progress = 30 + int(50 * index / total)
             job.current_step = "tts_audio" if index == total else "video_scenes"
             job.progress_percent = progress
