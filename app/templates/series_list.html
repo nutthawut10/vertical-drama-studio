@@ -26,7 +26,13 @@
       <div class="field"><label for="s-aspect">สัดส่วนหลัก</label>
         <select id="s-aspect" name="aspect"><option>9:16</option><option>4:5</option><option>16:9</option></select>
       </div>
-      <button class="btn-ios-primary btn-block" type="submit">ร่างทั้งซีซัน</button>
+      <div class="field">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--ios-text)">
+          <input type="checkbox" name="use_llm" value="1" checked style="width:auto">
+          <span>ใช้ LLM (<code>ai.nutthawut.dev</code>) ช่วยเขียนเรื่องย่อ ตัวละคร และบททุกตอน</span>
+        </label>
+      </div>
+      <button class="btn-ios-primary btn-block" type="submit">สร้างซีรีส์ &amp; เขียนบททั้งซีซัน</button>
     </form>
   </article>
   <div>

@@ -284,6 +284,67 @@ def _extract_json(text: str) -> dict | None:
 SCRIPT_MODELS = ("anthropic/claude-sonnet-5.5", "google/gemini-4-neon")
 
 
+def draft_series_meta_with_ai_gateway(
+    *,
+    api_key: str,
+    title: str,
+    idea: str,
+    genre: str,
+    origin: str = "https://ai.nutthawut.dev",
+) -> tuple[str, list[DraftCharacter]] | None:
+    """ใช้ LLM บน ai.nutthawut.dev ร่างเรื่องย่อและตัวละครหลักที่สมจริงพร้อมพรอมป์ล็อกหน้า."""
+    if not api_key.strip():
+        return None
+    prompt = (
+        "คุณเป็นหัวหน้านักเขียนบทซีรีส์แนวตั้งไทยระดับภาพยนตร์ ตอบกลับเป็น JSON เท่านั้น ไม่มี markdown.\n"
+        'schema: {"synopsis": str, "characters": [{"name": str, "role_type": "protagonist|antagonist|supporting", '
+        '"appearance_prompt": str, "voice_gender": "female|male"}]}\n'
+        "สร้างเรื่องย่อภาษาไทย 2-3 ประโยคที่ดึงดูดและมีปมขัดแย้งชัด และสร้างตัวละครหลัก 3 ตัว "
+        "(appearance_prompt เป็นภาษาอังกฤษแบบคนจริง live-action ละเอียดเรื่องอายุ ใบหน้า ทรงผม ชุด เพื่อใช้ล็อกหน้าทุกตอน)\n"
+        f"ชื่อเรื่อง: {title}\nแนว: {GENRE_LABELS.get(genre, genre)}\nไอเดีย: {idea}"
+    )
+    for model_name in ("gemini-2.5-flash", "auto"):
+        try:
+            resp = httpx.post(
+                f"{origin.rstrip('/')}/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_key.strip()}", "Content-Type": "application/json"},
+                json={
+                    "model": model_name,
+                    "messages": [
+                        {"role": "system", "content": "ตอบกลับเป็น JSON เท่านั้น"},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": 0.7,
+                },
+                timeout=45,
+            )
+            if resp.status_code != 200:
+                continue
+            body = resp.json() if resp.content else {}
+            text = str(((body.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+            data = _extract_json(text)
+            if not data:
+                continue
+            synopsis = str(data.get("synopsis") or "").strip()
+            chars: list[DraftCharacter] = []
+            for item in (data.get("characters") or [])[:4]:
+                name = str(item.get("name") or "").strip()
+                app_p = str(item.get("appearance_prompt") or "").strip()
+                if not name or not app_p:
+                    continue
+                role = str(item.get("role_type") or "supporting")
+                if role not in {"protagonist", "antagonist", "supporting"}:
+                    role = "supporting"
+                gender = str(item.get("voice_gender") or "female").lower()
+                voice = "th-TH-NiwatNeural" if gender == "male" else "th-TH-PremwadeeNeural"
+                chars.append(DraftCharacter(name[:100], role, app_p, voice))
+            if synopsis and chars:
+                return synopsis, chars
+        except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
+            continue
+    return None
+
+
 def write_episode_with_ai_gateway(
     *,
     api_key: str,
@@ -293,12 +354,21 @@ def write_episode_with_ai_gateway(
     episode_count: int,
     characters: list[DraftCharacter],
     visual_style: str,
+    previous_hook: str = "",
     origin: str = "https://ai.nutthawut.dev",
 ) -> DraftEpisode | None:
     """เขียนบท 1 ตอนผ่าน LLM ของ ai.nutthawut.dev (/v1/chat/completions)."""
     if not api_key.strip():
         return None
-    prompt = _script_prompt(idea, genre, episode_number, episode_count, characters, visual_style)
+    prompt = _script_prompt(
+        idea,
+        genre,
+        episode_number,
+        episode_count,
+        characters,
+        visual_style,
+        previous_hook=previous_hook,
+    )
     for model_name in ("gemini-2.5-flash", "auto"):
         try:
             response = httpx.post(
@@ -361,19 +431,22 @@ def _script_prompt(
     episode_count: int,
     characters: list[DraftCharacter],
     visual_style: str,
+    previous_hook: str = "",
 ) -> str:
     roster = [
         {"name": c.name, "role": c.role_type, "look": c.appearance_prompt}
         for c in characters
     ]
+    cont = f"\nปมจบตอนก่อนหน้า (ให้เล่าต่อเนื่องจากจุดนี้): {previous_hook}" if previous_hook.strip() else ""
     return (
-        "คุณเป็นนักเขียนบทซีรีย์แนวตั้งภาษาไทย ตอบเป็น JSON เท่านั้น ไม่มี markdown. "
-        "สร้าง 1 ตอน ความยาว 8 ฉาก ฉากละ 5-8 วินาที ฉากสุดท้ายต้องเป็น cliffhanger 5 วินาที. "
+        "คุณเป็นนักเขียนบทซีรีส์แนวตั้งภาษาไทยระดับภาพยนตร์ ตอบเป็น JSON เท่านั้น ไม่มี markdown. "
+        "สร้าง 1 ตอน ความยาว 6-8 ฉาก ฉากละ 4-6 วินาที ฉากแรกเป็น Hook แรงๆ ฉากสุดท้ายต้องเป็น cliffhanger ชวนกดดูตอนต่อไป. "
         "schema: {\"title\": str, \"cliffhanger_hook\": str, \"scenes\": [{\"scene_order\": int, "
         "\"duration_sec\": int, \"camera_movement\": str, \"dialogue_text\": str, "
         "\"speaker_name\": str, \"visual_prompt\": str}]}\n"
+        "(visual_prompt ให้เขียนเป็นภาษาอังกฤษสไตล์ live-action cinema คนจริง สมจริง)\n"
         f"แนว: {GENRE_LABELS.get(genre, genre)}\nไอเดีย: {idea}\n"
-        f"ตอนที่ {episode_number} จาก {episode_count}\nตัวละคร: {json.dumps(roster, ensure_ascii=False)}\n"
+        f"ตอนที่ {episode_number} จาก {episode_count}{cont}\nตัวละคร: {json.dumps(roster, ensure_ascii=False)}\n"
         f"สไตล์ภาพ: {visual_style}"
     )
 

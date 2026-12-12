@@ -53,6 +53,7 @@ from app.security import (
 from app.services.llm_scriptwriter import (
     GENRE_LABELS,
     default_characters,
+    draft_series_meta_with_ai_gateway,
     write_episode_local,
     write_episode_with_ai_gateway,
     write_episode_with_openrouter,
@@ -987,6 +988,63 @@ def studio_home(request: Request):
         db.close()
 
 
+def _rewrite_series_background(series_id: int) -> None:
+    db = SessionLocal()
+    try:
+        series = (
+            db.query(SeriesProject)
+            .options(joinedload(SeriesProject.characters), joinedload(SeriesProject.episodes).joinedload(Episode.scenes))
+            .filter(SeriesProject.id == series_id)
+            .one_or_none()
+        )
+        if series is None:
+            return
+        gw_row = db.query(ApiKey).filter(ApiKey.user_id == series.user_id, ApiKey.provider == "ai_gateway").one_or_none()
+        if not gw_row:
+            for ep in series.episodes:
+                if ep.status == "queued":
+                    ep.status = "ready" if ep.final_video_9_16 else "draft"
+            db.commit()
+            return
+        api_key = decrypt_secret(gw_row.encrypted_key)
+        characters = [
+            DraftCharacter(c.name, c.role_type, c.appearance_prompt, c.voice_id) for c in series.characters
+        ]
+        ordered = sorted(series.episodes, key=lambda e: e.episode_number)
+        prev_hook = ""
+        for ep in ordered:
+            restore = "ready" if ep.final_video_9_16 else "draft"
+            try:
+                draft = write_episode_with_ai_gateway(
+                    api_key=api_key,
+                    idea=series.idea or series.title,
+                    genre=series.genre,
+                    episode_number=ep.episode_number,
+                    episode_count=len(ordered),
+                    characters=characters,
+                    visual_style=series.visual_style,
+                    previous_hook=prev_hook,
+                    origin=settings.ai_gateway_url,
+                )
+                if draft is not None:
+                    _save_episode_draft(db, ep, draft, list(series.characters))
+                    for scene in ep.scenes:
+                        scene.render_note = "เขียนบทต่อเนื่องผ่าน AI Gateway (ai.nutthawut.dev)"
+                    ep.status = restore
+                    prev_hook = draft.cliffhanger_hook or prev_hook
+                else:
+                    ep.status = restore
+                db.commit()
+            except Exception:
+                db.rollback()
+                ep_row = db.get(Episode, ep.id)
+                if ep_row is not None and ep_row.status == "queued":
+                    ep_row.status = restore
+                    db.commit()
+    finally:
+        db.close()
+
+
 @app.post("/studio/series")
 def create_series(
     request: Request,
@@ -994,9 +1052,10 @@ def create_series(
     genre: str = Form("romance"),
     idea: str = Form(""),
     episode_target: int = Form(3),
-    audience: str = Form("ผู้ชมซีรีย์สั้นอายุ 18-35"),
+    audience: str = Form("ผู้ชมซีรีส์สั้นอายุ 18-35"),
     routing_mode: str = Form("auto_cost_optimizer"),
     aspect: str = Form("9:16"),
+    use_llm: str = Form(""),
     csrf: str = Form(""),
 ):
     db = db_session()
@@ -1012,24 +1071,51 @@ def create_series(
             return RedirectResponse("/studio", status_code=303)
         if genre not in GENRE_LABELS:
             genre = "romance"
-        title = title.strip() or "ซีรีย์ไม่มีชื่อ"
+        title = title.strip() or "ซีรีส์ไม่มีชื่อ"
         idea = idea.strip() or title
         count = max(1, min(int(episode_target or 1), 20))
+        visual_style = "Live-action Thai cinema drama, ARRI Alexa 35, 85mm f/1.8, natural skin pores, moody lighting, 9:16 vertical"
+
+        gw_row = (
+            db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
+            if use_llm == "1"
+            else None
+        )
+        gw_key = decrypt_secret(gw_row.encrypted_key) if gw_row else ""
+
         characters = default_characters(genre)
-        synopsis, drafts = write_season_local(
+        synopsis = ""
+        used_ai_meta = False
+        if gw_key:
+            ai_meta = draft_series_meta_with_ai_gateway(
+                api_key=gw_key,
+                title=title,
+                idea=idea,
+                genre=genre,
+                origin=settings.ai_gateway_url,
+            )
+            if ai_meta is not None:
+                synopsis, characters = ai_meta
+                used_ai_meta = True
+
+        local_synopsis, drafts = write_season_local(
             idea=idea,
             genre=genre,
             episode_count=count,
             characters=characters,
-            visual_style="Cinematic Korean Vertical Drama, 8k, realistic lighting",
+            visual_style=visual_style,
         )
+        if not synopsis:
+            synopsis = local_synopsis
+
         series = SeriesProject(
             user_id=user.id,
             title=title,
             genre=genre,
             synopsis=synopsis,
             idea=idea,
-            target_audience=audience.strip() or "ผู้ชมซีรีย์สั้นอายุ 18-35",
+            visual_style=visual_style,
+            target_audience=audience.strip() or "ผู้ชมซีรีส์สั้นอายุ 18-35",
             episode_target=count,
             routing_mode=routing_mode if routing_mode in {"auto_cost_optimizer", "manual"} else "auto_cost_optimizer",
             default_aspect_ratio=aspect if aspect in {"9:16", "4:5", "16:9"} else "9:16",
@@ -1054,17 +1140,27 @@ def create_series(
                 episode_number=draft.episode_number,
                 title=draft.title,
                 cliffhanger_hook=draft.cliffhanger_hook,
-                status="draft",
+                status="queued" if gw_key else "draft",
             )
             db.add(episode)
             db.flush()
             _save_episode_draft(db, episode, draft, char_rows)
+            if gw_key:
+                episode.status = "queued"
         db.commit()
-        flash(
-            request,
-            "ร่างบทจากห้องเครื่องแล้ว ตรวจฉากได้เลย ถ้าต้องการบทจาก OpenRouter ให้กดเขียนบทใหม่ในแต่ละตอน",
-            "info",
-        )
+        if gw_key:
+            threading.Thread(target=_rewrite_series_background, args=(series.id,), daemon=True).start()
+            flash(
+                request,
+                f"สร้างซีรีส์{'พร้อมเรื่องย่อและตัวละครจาก AI' if used_ai_meta else ''}แล้ว · กำลังให้ LLM บน ai.nutthawut.dev เขียนบททั้ง {count} ตอนต่อเนื่องเบื้องหลัง",
+                "ok",
+            )
+        else:
+            flash(
+                request,
+                "ร่างบทจากห้องเครื่องแล้ว (เปิดใช้ LLM โดยติ๊กตัวเลือก LLM และใส่คีย์ ai.nutthawut.dev ในเมนูเชื่อมต่อ API)",
+                "info",
+            )
         return RedirectResponse(f"/studio/series/{series.id}", status_code=303)
     finally:
         db.close()
@@ -1338,6 +1434,32 @@ def list_series_episodes_redirect(series_id: int):
     return RedirectResponse(f"/studio/series/{series_id}", status_code=303)
 
 
+@app.post("/studio/series/{series_id}/rewrite-all")
+def rewrite_series_all(request: Request, series_id: int, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        gw_row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").first()
+        if not gw_row:
+            flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
+            return RedirectResponse("/settings/vault", status_code=303)
+        for ep in series.episodes:
+            if ep.status != "rendering":
+                ep.status = "queued"
+        db.commit()
+        threading.Thread(target=_rewrite_series_background, args=(series.id,), daemon=True).start()
+        flash(request, f"กำลังให้ LLM บน ai.nutthawut.dev เขียนบทใหม่ต่อเนื่องทั้ง {len(series.episodes)} ตอนเบื้องหลัง รีเฟรชดูผลได้เลย", "ok")
+        return RedirectResponse(f"/studio/series/{series.id}", status_code=303)
+    finally:
+        db.close()
+
+
 @app.post("/studio/series/{series_id}/episodes")
 def add_episode(request: Request, series_id: int, csrf: str = Form("")):
     db = db_session()
@@ -1349,18 +1471,39 @@ def add_episode(request: Request, series_id: int, csrf: str = Form("")):
         series = _own_series(db, user, series_id)
         if series is None:
             return RedirectResponse("/studio", status_code=303)
-        next_num = max((e.episode_number for e in series.episodes), default=0) + 1
+        ordered = sorted(series.episodes, key=lambda e: e.episode_number)
+        next_num = (ordered[-1].episode_number if ordered else 0) + 1
+        prev_hook = (ordered[-1].cliffhanger_hook or "") if ordered else ""
         characters = [
             DraftCharacter(c.name, c.role_type, c.appearance_prompt, c.voice_id) for c in series.characters
         ]
-        draft = write_episode_local(
-            idea=series.idea or series.title,
-            genre=series.genre,
-            episode_number=next_num,
-            episode_count=max(next_num, series.episode_target or next_num),
-            characters=characters,
-            visual_style=series.visual_style,
-        )
+        gw_row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
+        draft = None
+        note = ""
+        if gw_row:
+            draft = write_episode_with_ai_gateway(
+                api_key=decrypt_secret(gw_row.encrypted_key),
+                idea=series.idea or series.title,
+                genre=series.genre,
+                episode_number=next_num,
+                episode_count=max(next_num, series.episode_target or next_num),
+                characters=characters,
+                visual_style=series.visual_style,
+                previous_hook=prev_hook,
+                origin=settings.ai_gateway_url,
+            )
+            if draft is not None:
+                note = "เขียนบทต่อเนื่องผ่าน AI Gateway (ai.nutthawut.dev)"
+        if draft is None:
+            draft = write_episode_local(
+                idea=series.idea or series.title,
+                genre=series.genre,
+                episode_number=next_num,
+                episode_count=max(next_num, series.episode_target or next_num),
+                characters=characters,
+                visual_style=series.visual_style,
+            )
+            note = "ร่างจากห้องเครื่อง"
         episode = Episode(
             series_id=series.id,
             episode_number=next_num,
@@ -1371,9 +1514,11 @@ def add_episode(request: Request, series_id: int, csrf: str = Form("")):
         db.add(episode)
         db.flush()
         _save_episode_draft(db, episode, draft, list(series.characters))
+        for scene in episode.scenes:
+            scene.render_note = note
         series.episode_target = max(series.episode_target or 0, next_num)
         db.commit()
-        flash(request, f"เพิ่มตอนที่ {next_num} แล้ว สามารถกดให้ AI เขียนบทใหม่ในห้องตัดต่อได้เลย", "ok")
+        flash(request, f"เพิ่มตอนที่ {next_num} แล้ว ({note})", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
     finally:
         db.close()
