@@ -19,7 +19,7 @@
   <div class="row">
     <strong>สถานะปัจจุบัน</strong>
     {% if nas_info.enabled and nas_info.configured %}
-      <span class="badge green">เปิดใช้งาน · {{ nas_info.protocol|upper }} · {{ nas_info.base_path }}</span>
+      <span class="badge">เปิดใช้งาน · {{ nas_info.protocol|upper }} · {{ nas_info.base_path }}</span>
     {% elif nas_info.configured %}
       <span class="badge orange">บันทึกข้อมูลแล้ว (ยังไม่เปิดใช้งาน)</span>
     {% else %}

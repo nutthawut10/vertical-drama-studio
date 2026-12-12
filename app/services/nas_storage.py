@@ -119,12 +119,25 @@ def nas_config_summary() -> dict:
     }
 
 
+_SYNO_ERRORS = {
+    400: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง (400)",
+    401: "บัญชีนี้ถูกปิดใช้งาน (401)",
+    402: "ไม่มีสิทธิ์ใช้งาน File Station (402)",
+    403: "บัญชีนี้เปิด 2FA / OTP ไว้ — แนะนำให้สร้างบัญชีแยกเช่น drama-bot ที่ปิด OTP และให้สิทธิ์เฉพาะโฟลเดอร์",
+    404: "รหัส OTP ไม่ถูกต้อง (404)",
+    406: "ระบบบังคับเปิด 2FA สำหรับบัญชีนี้ (406)",
+    407: "IP นี้ถูกบล็อกชั่วคราว (407)",
+    409: "รหัสผ่านหมดอายุ (409)",
+    410: "ต้องเปลี่ยนรหัสผ่านก่อนใช้งาน (410)",
+}
+
+
 def _syno_login(client: httpx.Client, cfg: dict) -> str:
-    r = client.get(
+    r = client.post(
         f"{cfg['origin']}/webapi/auth.cgi",
-        params={
+        data={
             "api": "SYNO.API.Auth",
-            "version": "3",
+            "version": "6",
             "method": "login",
             "account": cfg["user"],
             "passwd": cfg["password"],
@@ -137,11 +150,11 @@ def _syno_login(client: httpx.Client, cfg: dict) -> str:
     data = r.json()
     if not data.get("success"):
         err = data.get("error") or {}
-        code = err.get("code")
+        code = int(err.get("code") or 0)
         types = [t.get("type") for t in (err.get("errors") or {}).get("types") or [] if isinstance(t, dict)]
         if code == 403 and "otp" in types:
-            raise RuntimeError("บัญชีนี้เปิด 2FA OTP ไว้ แนะนำให้สร้างบัญชีแยกสำหรับ Drama Studio ที่ปิด OTP และให้สิทธิ์เฉพาะโฟลเดอร์")
-        raise RuntimeError(f"Synology auth error {code}")
+            raise RuntimeError(_SYNO_ERRORS[403])
+        raise RuntimeError(_SYNO_ERRORS.get(code, f"Synology auth error {code}"))
     return str(data["data"]["sid"])
 
 
