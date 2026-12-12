@@ -1,16 +1,23 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
+import json
 import math
 import shutil
 import time
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
 
-from app.services.ffmpeg_composer import stitch_shots_crossfade, upscale_and_match
+from app.services.ffmpeg_composer import (
+    stitch_shots_crossfade,
+    target_dimensions,
+    upscale_and_match,
+)
 
 GATEWAY_ORIGIN = "https://ai.nutthawut.dev"
 
@@ -20,20 +27,34 @@ QUALITY_STEPS = {
     "ss_cinema": 40,
 }
 
+QUALITY_SETTINGS: dict[str, dict[str, float | int]] = {
+    "fast": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 3.0, "max_shot_sec": 5.0},
+    "production": {"steps": 28, "guidance_scale": 5.5, "i2v_guidance_scale": 3.5, "max_shot_sec": 5.0},
+    "ss_cinema": {"steps": 40, "guidance_scale": 6.0, "i2v_guidance_scale": 3.8, "max_shot_sec": 4.5},
+}
+
 NEGATIVE_PROMPT_DEFAULT = (
     "cartoon, anime, 3d render, cgi, illustration, painting, plastic skin, wax figure, "
     "doll face, uncanny valley, deformed face, distorted anatomy, extra fingers, extra limbs, "
     "mutated hands, crossed eyes, blurry, low resolution, compression artifacts, flicker, "
-    "watermark, text overlay, subtitles, caption, logo, oversaturated, neon glitch"
+    "frozen still frame, static photograph, watermark, text overlay, subtitles, caption, "
+    "logo, oversaturated, neon glitch"
 )
 
 _SHOT_ANGLES = (
-    "establishing medium-wide shot, gentle dolly push-in",
-    "over-the-shoulder medium close-up, shallow depth of field",
-    "intimate tight close-up focusing on real human facial emotion and eyes",
-    "side-profile cinematic angle, subtle handheld breathing motion",
-    "atmospheric slow tracking shot, natural filmic lighting shift",
+    "establishing medium-wide shot, smooth dolly push-in, subtle head turn and breathing",
+    "over-the-shoulder medium close-up, shallow depth of field, natural eye movement and expression shift",
+    "intimate tight close-up focusing on real human facial emotion, slow blink, subtle lip tension",
+    "side-profile cinematic angle, gentle handheld breathing motion, hair swaying slightly",
+    "atmospheric slow tracking shot, natural filmic lighting shift, confident purposeful movement",
 )
+
+
+def derive_seed(prompt: str, appearance_notes: str = "", seed_key: str = "") -> int:
+    """สร้าง deterministic seed ต่อฉาก เพื่อให้ทุก shot ในฉากเดียวกันมีโทนและแสงต่อเนื่อง."""
+    raw = f"{seed_key}|{appearance_notes[:200]}|{prompt[:400]}"
+    digest = hashlib.sha256(raw.encode("utf-8", errors="ignore")).digest()
+    return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF
 
 
 def snap_wan_frames(duration_sec: float, fps: int = 16) -> int:
@@ -59,27 +80,36 @@ def enhance_prompt_via_gateway(
     visual_prompt: str,
     appearance_notes: str = "",
     shot_hint: str = "",
+    is_i2v: bool = False,
     origin: str = GATEWAY_ORIGIN,
 ) -> str:
-    """สร้าง SS-class photorealistic human cinema prompt ภาษาอังกฤษสำหรับ Wan2.1 ผ่าน AI Gateway."""
+    """สร้าง SS-class photorealistic human cinema prompt ภาษาอังกฤษผ่าน AI Gateway."""
     base = visual_prompt.strip()
     if appearance_notes.strip():
         base = f"{base}\nCharacter consistency lock: {appearance_notes.strip()}"
     if shot_hint:
         base = f"{base}\nShot direction: {shot_hint}"
     if not api_key:
-        return _cinema_suffix(base)[:1500]
+        return _cinema_suffix(base, is_i2v=is_i2v)[:1500]
+    motion_rule = (
+        "CRITICAL FOR IMAGE-TO-VIDEO MOTION: Describe clear, continuous, natural human movement "
+        "(head turn, slow blink, breathing chest rise, subtle hand gesture, walking or leaning forward, "
+        "hair/clothing swaying) paired with smooth camera motion so the clip is genuinely alive, never frozen. "
+        if is_i2v
+        else "Include authentic subject motion and smooth motivated camera movement. "
+    )
     system_prompt = (
         "You are an elite Thai cinema director of photography writing prompts for realistic live-action "
-        "vertical 9:16 drama video generation. Convert the scene description (Thai or English) into ONE "
-        "vivid English prompt (90-120 words) depicting REAL LIVE-ACTION HUMAN ACTORS (never CGI, cartoon, "
+        "drama video generation. Convert the scene description (Thai or English) into ONE "
+        "vivid English prompt (90-125 words) depicting REAL LIVE-ACTION HUMAN ACTORS (never CGI, cartoon, "
         "or plastic skin). Explicitly include: natural human skin texture with subtle pores, authentic "
         "Thai facial features matching character lock, natural eye catchlights, realistic hair strands, "
         "natural fabric folds, emotional micro-expressions, shot framing, camera movement, lens look "
-        "(ARRI Alexa 35, 85mm f/1.8 lens, natural bokeh, volumetric soft lighting), and subtle realistic motion. "
+        "(ARRI Alexa 35, 85mm f/1.8 lens, natural bokeh, volumetric soft lighting). "
+        f"{motion_rule}"
         "No subtitles, no text on screen, no markdown. Output the English prompt only."
     )
-    for model_name in ("gemini-2.5-flash", "auto"):
+    for model_name in ("gemini-2.5-flash", "openai/gpt-oss-120b", "auto"):
         try:
             resp = httpx.post(
                 f"{origin.rstrip('/')}/v1/chat/completions",
@@ -90,7 +120,7 @@ def enhance_prompt_via_gateway(
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": base[:2200]},
                     ],
-                    "temperature": 0.45,
+                    "temperature": 0.4,
                     "max_tokens": 1200,
                 },
                 timeout=45,
@@ -99,20 +129,24 @@ def enhance_prompt_via_gateway(
                 data = resp.json() if resp.content else {}
                 content = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
                 if content:
-                    return _cinema_suffix(content)[:1500]
+                    return _cinema_suffix(content, is_i2v=is_i2v)[:1500]
         except httpx.HTTPError:
             continue
-    return _cinema_suffix(base)[:1500]
+    return _cinema_suffix(base, is_i2v=is_i2v)[:1500]
 
 
-def _cinema_suffix(prompt: str) -> str:
+def _cinema_suffix(prompt: str, is_i2v: bool = False) -> str:
     lower = prompt.lower()
     if "arri alexa" in lower or "live-action" in lower or "photorealistic" in lower:
-        return prompt
-    return (
-        f"{prompt}. Live-action photorealistic cinema, real human actors, natural skin pores and texture, "
-        "shot on ARRI Alexa 35, 85mm f/1.8, soft filmic lighting, shallow depth of field, 4k film grain."
-    )
+        extra = ""
+    else:
+        extra = (
+            " Live-action photorealistic cinema, real human actors, natural skin pores and texture, "
+            "shot on ARRI Alexa 35, 85mm f/1.8, soft filmic lighting, shallow depth of field, subtle film grain."
+        )
+    if is_i2v and not any(k in lower for k in ("head turn", "blink", "breathing", "camera slowly", "dolly")):
+        extra += " Natural continuous subtle human motion, gentle blinking, soft breathing, slight head movement, smooth slow camera push-in."
+    return f"{prompt}{extra}".strip()
 
 
 def _allowed_url(url: str, origin: str) -> bool:
@@ -122,10 +156,10 @@ def _allowed_url(url: str, origin: str) -> bool:
 
 
 def _encode_reference_image(image_path: Path | None, aspect_ratio: str = "9:16") -> str:
-    """แปลงรูป Avatar ตัวละครให้พอดีสัดส่วน (เช่น 480×832) และเข้ารหัสเป็น JPEG base64 สำหรับ I2V."""
+    """แปลงรูป Avatar ตัวละครให้พอดีสัดส่วน (เช่น 512×896 หรือ 480×832) และเข้ารหัสเป็น JPEG base64 สำหรับ I2V."""
     if image_path is None or not image_path.is_file():
         return ""
-    target = {"16:9": (832, 480), "1:1": (640, 640)}.get(aspect_ratio, (480, 832))
+    target = {"16:9": (896, 512), "1:1": (640, 640)}.get(aspect_ratio, (512, 896))
     try:
         from PIL import Image, ImageOps
 
@@ -133,7 +167,7 @@ def _encode_reference_image(image_path: Path | None, aspect_ratio: str = "9:16")
             im = ImageOps.exif_transpose(im).convert("RGB")
             im = ImageOps.fit(im, target, method=Image.Resampling.LANCZOS)
             buf = io.BytesIO()
-            im.save(buf, "JPEG", quality=92)
+            im.save(buf, "JPEG", quality=94)
             return base64.b64encode(buf.getvalue()).decode("ascii")
     except Exception:
         return ""
@@ -147,28 +181,34 @@ def _generate_single_shot(
     destination: Path,
     aspect_ratio: str,
     num_steps: int,
+    guidance_scale: float,
+    seed: int | None,
     origin: str,
     max_wait_sec: int,
     poll_interval_sec: int,
     reference_image_b64: str = "",
-) -> tuple[bool, str, str]:
+) -> tuple[bool, str, str, bool]:
+    """คืน (ok, message, job_id, retryable)."""
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     num_frames = snap_wan_frames(duration_sec)
-    payload = {
+    payload: dict[str, object] = {
         "model": "ltx-video-i2v" if reference_image_b64 else "wan2.1-t2v-1.3b",
         "prompt": prompt,
         "aspect_ratio": aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1"} else "9:16",
         "num_frames": num_frames,
         "num_steps": max(12, min(int(num_steps or 40), 50)),
+        "guidance_scale": round(max(2.0, min(float(guidance_scale or 5.5), 9.0)), 2),
         "negative_prompt": NEGATIVE_PROMPT_DEFAULT,
         "enhance_prompt": False,
     }
+    if seed is not None:
+        payload["seed"] = int(seed)
     if reference_image_b64:
         payload["reference_image_base64"] = reference_image_b64
     try:
         submitted = httpx.post(f"{origin}/v1/videos", headers=headers, json=payload, timeout=45)
     except httpx.HTTPError as exc:
-        return False, f"ติดต่อ AI Gateway ไม่สำเร็จ ({exc.__class__.__name__})", ""
+        return False, f"ติดต่อ AI Gateway ไม่สำเร็จ ({exc.__class__.__name__})", "", True
 
     if submitted.status_code == 503:
         detail = ""
@@ -176,9 +216,11 @@ def _generate_single_shot(
             detail = str((submitted.json() or {}).get("detail") or "")
         except Exception:
             pass
-        return False, f"Colab Video Node ออฟไลน์ ({detail or 'กำลังปลุกเครื่อง'})", ""
+        return False, f"Colab Video Node ออฟไลน์ ({detail or 'กำลังปลุกเครื่อง'})", "", True
+    if submitted.status_code in {400, 401, 403, 404}:
+        return False, f"AI Gateway ปฏิเสธคำขอ ({submitted.status_code})", "", False
     if submitted.status_code >= 400:
-        return False, f"AI Gateway ตอบ {submitted.status_code}", ""
+        return False, f"AI Gateway ตอบ {submitted.status_code}", "", True
 
     job = submitted.json() if submitted.content else {}
     job_id = str(job.get("id") or "")
@@ -186,7 +228,7 @@ def _generate_single_shot(
     if polling_url.startswith("/"):
         polling_url = f"{origin}{polling_url}"
     if not polling_url or not _allowed_url(polling_url, origin):
-        return False, "AI Gateway ไม่คืนที่อยู่ติดตามงาน", job_id
+        return False, "AI Gateway ไม่คืนที่อยู่ติดตามงาน", job_id, False
 
     deadline = time.monotonic() + max_wait_sec
     while time.monotonic() < deadline:
@@ -201,7 +243,7 @@ def _generate_single_shot(
         status = str(body.get("status") or "")
         if status in {"failed", "cancelled", "expired"}:
             err = str(body.get("error") or status)[:120]
-            return False, f"Colab L4 จบงานไม่สำเร็จ ({err})", job_id
+            return False, f"Colab L4 จบงานไม่สำเร็จ ({err})", job_id, status != "cancelled"
         if status != "completed":
             continue
 
@@ -209,23 +251,46 @@ def _generate_single_shot(
         if video_url.startswith("/"):
             video_url = f"{origin}{video_url}"
         if not video_url or not _allowed_url(video_url, origin):
-            return False, "AI Gateway ไม่คืนลิงก์วิดีโอ", job_id
+            return False, "AI Gateway ไม่คืนลิงก์วิดีโอ", job_id, False
         try:
             dl = httpx.get(video_url, headers=headers, timeout=180, follow_redirects=True)
             dl.raise_for_status()
         except httpx.HTTPError:
-            return False, "ดาวน์โหลดไฟล์จาก AI Gateway ไม่สำเร็จ", job_id
+            return False, "ดาวน์โหลดไฟล์จาก AI Gateway ไม่สำเร็จ", job_id, True
         if len(dl.content) < 1000:
-            return False, "ไฟล์วิดีโอจาก AI Gateway มีขนาดผิดปกติ", job_id
+            return False, "ไฟล์วิดีโอจาก AI Gateway มีขนาดผิดปกติ", job_id, True
 
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(dl.content)
         dur = body.get("duration_s")
         node = body.get("node_name") or "colab-video-ads"
         mode_tag = "I2V" if body.get("mode") == "i2v" else "T2V"
-        return True, f"{node} [{mode_tag}] ({dur or duration_sec}s)", job_id
+        return True, f"{node} [{mode_tag}] ({dur or duration_sec}s)", job_id, False
 
-    return False, f"รอผลจาก Colab L4 เกินเวลา ({max_wait_sec // 60} นาที)", job_id
+    return False, f"รอผลจาก Colab L4 เกินเวลา ({max_wait_sec // 60} นาที)", job_id, False
+
+
+def _shot_manifest_hash(prompt: str, duration_sec: float, steps: int, guidance: float, seed: int, has_ref: bool, ratio: str) -> str:
+    raw = json.dumps([prompt, round(duration_sec, 2), steps, round(guidance, 2), seed, has_ref, ratio], ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _load_manifest(path: Path) -> dict[str, str]:
+    try:
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {str(k): str(v) for k, v in data.items()}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_manifest(path: Path, data: dict[str, str]) -> None:
+    try:
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def try_generate_colab_video(
@@ -239,93 +304,143 @@ def try_generate_colab_video(
     aspect_ratio: str = "9:16",
     num_steps: int | None = None,
     quality: str = "ss_cinema",
+    seed: int | None = None,
+    seed_key: str = "",
     origin: str = GATEWAY_ORIGIN,
     max_wait_sec: int = 1800,
     poll_interval_sec: int = 12,
-    retries: int = 2,
+    retries: int = 3,
+    on_progress: Callable[[str], None] | None = None,
 ) -> tuple[bool, str]:
-    """สร้างวิดีโอระดับ SS-class ผ่าน ai.nutthawut.dev พร้อม Image-to-Video (ล็อกหน้าตัวละคร) และ Multi-shot chaining."""
+    """สร้างวิดีโอระดับ Production ผ่าน ai.nutthawut.dev: I2V, Multi-shot ต่อเนื่อง, Seed lock, Shot resume และ Color grade ครั้งเดียว."""
     api_key = api_key.strip()
     if not api_key:
         return False, "ยังไม่มีคีย์ AI Gateway (ai.nutthawut.dev) จึงเรนเดอร์พรีวิวในเครื่อง"
 
     origin = origin.rstrip("/")
-    steps = num_steps if num_steps is not None else QUALITY_STEPS.get(quality, 40)
+    preset = QUALITY_SETTINGS.get(quality, QUALITY_SETTINGS["ss_cinema"])
+    steps = int(num_steps if num_steps is not None else preset["steps"])
     ref_b64 = _encode_reference_image(reference_image_path, aspect_ratio=aspect_ratio)
-    shot_durations = split_scene_durations(duration_sec, max_shot_sec=5.0)
+    is_i2v = bool(ref_b64)
+    guidance = float(preset["i2v_guidance_scale"] if is_i2v else preset["guidance_scale"])
+    max_shot_sec = float(preset["max_shot_sec"])
+    base_seed = int(seed) if seed is not None else derive_seed(prompt, appearance_notes, seed_key)
+    target_w, target_h = target_dimensions(aspect_ratio, hd=False)
+    shot_durations = split_scene_durations(duration_sec, max_shot_sec=max_shot_sec)
+
+    # Enhance prompt ONCE for continuity across the whole scene
+    base_en_prompt = enhance_prompt_via_gateway(
+        api_key=api_key,
+        visual_prompt=prompt,
+        appearance_notes=appearance_notes,
+        is_i2v=is_i2v,
+        origin=origin,
+    )
+
     if len(shot_durations) == 1:
-        en_prompt = enhance_prompt_via_gateway(
-            api_key=api_key,
-            visual_prompt=prompt,
-            appearance_notes=appearance_notes,
-            origin=origin,
-        )
-        ok, info, job_id = False, "", ""
+        if on_progress:
+            on_progress(f"กำลังเรนเดอร์ฉาก ({steps} steps · {'I2V' if is_i2v else 'T2V'})")
+        raw_tmp = destination.with_suffix(".raw.mp4")
+        ok, info, job_id, retryable = False, "", "", True
         for attempt in range(max(1, retries)):
-            ok, info, job_id = _generate_single_shot(
+            ok, info, job_id, retryable = _generate_single_shot(
                 api_key=api_key,
-                prompt=en_prompt,
+                prompt=base_en_prompt,
                 duration_sec=shot_durations[0],
-                destination=destination,
+                destination=raw_tmp,
                 aspect_ratio=aspect_ratio,
                 num_steps=steps,
+                guidance_scale=guidance,
+                seed=base_seed,
                 origin=origin,
                 max_wait_sec=max_wait_sec,
                 poll_interval_sec=poll_interval_sec,
                 reference_image_b64=ref_b64,
             )
-            if ok:
+            if ok or not retryable:
                 break
             if attempt + 1 < retries:
-                time.sleep(8)
+                time.sleep(min(30, 5 * (2 ** attempt)))
         if not ok:
+            raw_tmp.unlink(missing_ok=True)
             return False, f"{info} ใช้พรีวิวในเครื่อง"
-        return True, f"SS Cinema ผ่าน {info} ({steps} steps · job {job_id[:8]})"
+        try:
+            upscale_and_match(raw_tmp, duration_sec, destination, target_w, target_h, grade=True, crf=18)
+        except Exception:
+            shutil.move(str(raw_tmp), str(destination))
+        finally:
+            raw_tmp.unlink(missing_ok=True)
+        return True, f"Production {info} ({steps} steps · seed {base_seed} · job {job_id[:8]})"
 
-    # Multi-shot chaining สำหรับฉากยาว (> 5 วินาที)
+    # Multi-shot chaining พร้อม checkpoint/resume เพื่อไม่เสีย shot ที่เรนเดอร์เสร็จแล้วถ้า shot ถัดไปล้ม
     work_dir = destination.parent / f".shots_{destination.stem}"
     work_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = work_dir / "manifest.json"
+    manifest = _load_manifest(manifest_path)
     shot_paths: list[Path] = []
     job_ids: list[str] = []
+    reused = 0
+    succeeded_all = False
     try:
         for idx, dur in enumerate(shot_durations):
             angle = _SHOT_ANGLES[idx % len(_SHOT_ANGLES)]
-            en_prompt = enhance_prompt_via_gateway(
-                api_key=api_key,
-                visual_prompt=prompt,
-                appearance_notes=appearance_notes,
-                shot_hint=f"Shot {idx + 1}/{len(shot_durations)}: {angle}",
-                origin=origin,
-            )
+            shot_prompt = f"{base_en_prompt} Camera framing and motion: {angle}."
+            shot_seed = (base_seed + idx * 17) & 0x7FFFFFFF
             shot_raw = work_dir / f"shot_{idx + 1:02d}_raw.mp4"
             shot_up = work_dir / f"shot_{idx + 1:02d}.mp4"
-            ok, info, job_id = False, "", ""
+            sig = _shot_manifest_hash(shot_prompt, dur, steps, guidance, shot_seed, is_i2v, aspect_ratio)
+            key = f"shot_{idx + 1:02d}"
+
+            if shot_up.is_file() and shot_up.stat().st_size > 10_000 and manifest.get(key) == sig:
+                reused += 1
+                shot_paths.append(shot_up)
+                job_ids.append("cached")
+                if on_progress:
+                    on_progress(f"ใช้ช็อต {idx + 1}/{len(shot_durations)} เดิม (checkpoint)")
+                continue
+
+            if on_progress:
+                on_progress(f"กำลังเรนเดอร์ช็อต {idx + 1}/{len(shot_durations)} ({steps} steps · {'I2V' if is_i2v else 'T2V'})")
+            ok, info, job_id, retryable = False, "", "", True
             for attempt in range(max(1, retries)):
-                ok, info, job_id = _generate_single_shot(
+                ok, info, job_id, retryable = _generate_single_shot(
                     api_key=api_key,
-                    prompt=en_prompt,
+                    prompt=shot_prompt,
                     duration_sec=dur,
                     destination=shot_raw,
                     aspect_ratio=aspect_ratio,
                     num_steps=steps,
+                    guidance_scale=guidance,
+                    seed=shot_seed,
                     origin=origin,
                     max_wait_sec=max_wait_sec,
                     poll_interval_sec=poll_interval_sec,
                     reference_image_b64=ref_b64,
                 )
-                if ok:
+                if ok or not retryable:
                     break
                 if attempt + 1 < retries:
-                    time.sleep(8)
+                    time.sleep(min(30, 5 * (2 ** attempt)))
             if not ok:
+                # Keep work_dir intact so next retry resumes from the failed shot!
                 return False, f"Shot {idx + 1}/{len(shot_durations)} ไม่สำเร็จ ({info}) ใช้พรีวิวในเครื่อง"
-            upscale_and_match(shot_raw, dur, shot_up, 720, 1280)
+
+            upscale_and_match(shot_raw, dur, shot_up, target_w, target_h, grade=True, crf=18)
+            shot_raw.unlink(missing_ok=True)
+            manifest[key] = sig
+            _save_manifest(manifest_path, manifest)
             shot_paths.append(shot_up)
             job_ids.append(job_id[:6])
+
+        if on_progress:
+            on_progress(f"กำลังต่อ {len(shot_paths)} ช็อตด้วย crossfade")
         stitch_shots_crossfade(shot_paths, destination, fade_sec=0.35)
+        succeeded_all = True
+        reuse_note = f", cached {reused}" if reused else ""
         return (
             True,
-            f"Multi-Shot SS Cinema ({len(shot_paths)} shots · {duration_sec:.1f}s · {steps} steps · jobs {','.join(job_ids)})",
+            f"Multi-Shot Production ({len(shot_paths)} shots{reuse_note} · {duration_sec:.1f}s · {steps} steps · seed {base_seed} · jobs {','.join(job_ids)})",
         )
     finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
+        if succeeded_all:
+            shutil.rmtree(work_dir, ignore_errors=True)

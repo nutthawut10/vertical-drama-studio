@@ -132,7 +132,7 @@ def mix_voice(clip: Path, voice: Path | None, destination: Path) -> None:
     if gap > 0.05:
         args += [
             "-vf", f"tpad=stop_mode=clone:stop_duration={gap + 0.15:.3f}",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
         ]
     else:
         args += ["-c:v", "copy"]
@@ -255,7 +255,7 @@ def burn_master(
         [
             ffmpeg_path(), "-y", "-i", str(merged),
             "-vf", f"ass={ass.as_posix()}:fontsdir={fonts.as_posix()}",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
             "-c:a", "copy", "-movflags", "+faststart", str(destination),
         ]
     )
@@ -327,24 +327,38 @@ def probe_duration(path: Path) -> float:
         return 0.0
 
 
+def target_dimensions(aspect_ratio: str = "9:16", hd: bool = False) -> tuple[int, int]:
+    """คืนขนาดวิดีโอปลายทางตามสัดส่วนภาพ (aspect-ratio-aware)."""
+    ratio = (aspect_ratio or "9:16").strip()
+    if hd:
+        return {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(ratio, (1080, 1920))
+    return {"16:9": (1280, 720), "1:1": (960, 960)}.get(ratio, (720, 1280))
+
+
 def upscale_and_match(
     src: Path,
     target_duration: float,
     dest: Path,
     width: int = 720,
     height: int = 1280,
+    grade: bool = True,
+    crf: int = 18,
 ) -> None:
-    """Upscale คลิปจาก Colab (เช่น 480x832) เป็น 720x1280 พร้อมปรับความยาวให้พอดีฉาก."""
+    """Upscale คลิปจาก Colab (เช่น 480x832) เป็นขนาดปลายทาง พร้อมปรับความยาวและ color grade ครั้งเดียว."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     target = max(1.0, float(target_duration or 3.0))
     actual = probe_duration(src)
     vf_parts = [
         f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos",
         f"crop={width}:{height}",
-        "unsharp=3:3:0.5:3:3:0.0",
-        "eq=contrast=1.06:saturation=1.04:gamma=0.98",
-        "colorbalance=rs=0.02:bs=-0.02:rh=0.02:bh=-0.02",
+        "setsar=1",
     ]
+    if grade:
+        vf_parts += [
+            "unsharp=3:3:0.5:3:3:0.0",
+            "eq=contrast=1.06:saturation=1.04:gamma=0.98",
+            "colorbalance=rs=0.02:bs=-0.02:rh=0.02:bh=-0.02",
+        ]
     if actual > 0.5 and target > actual + 0.15:
         factor = min(1.6, target / actual)
         if factor > 1.02:
@@ -354,9 +368,10 @@ def upscale_and_match(
             pad_sec = target - stretched
             vf_parts.append(f"tpad=stop_mode=clone:stop_duration={pad_sec:.3f}")
     vf_parts.append("fps=30")
-    # film grain + soft vignette ลดความ "เนียนเกินจริง" แบบ AI ให้ดูเป็นฟุตเทจกล้องจริง
-    vf_parts.append("noise=alls=3:allf=t")
-    vf_parts.append("vignette=angle=PI/6")
+    if grade:
+        # film grain + soft vignette ลดความ "เนียนเกินจริง" แบบ AI ให้ดูเป็นฟุตเทจกล้องจริง
+        vf_parts.append("noise=alls=3:allf=t")
+        vf_parts.append("vignette=angle=PI/6")
     tmp = dest.with_suffix(".upscaled.mp4")
     _run(
         [
@@ -381,7 +396,7 @@ def upscale_and_match(
             "-preset",
             "medium",
             "-crf",
-            "20",
+            str(max(14, min(28, int(crf)))),
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -423,7 +438,7 @@ def stitch_shots_crossfade(shots: list[Path], dest: Path, fade_sec: float = 0.35
     args += [
         "-filter_complex", ";".join(filters),
         "-map", cur, "-map", f"{len(shots)}:a:0",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-t", f"{merged_len:.3f}", "-movflags", "+faststart", str(dest),
     ]
     try:

@@ -366,12 +366,9 @@ def _render_scenes(job_id: int) -> None:
                     reference_image_path=ref_images.get(scene.speaker_character_id),
                     aspect_ratio="9:16",
                     quality=quality,
+                    seed_key=f"s{series.id}-e{episode.id}-c{scene.id}",
+                    on_progress=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
                 )
-                if ok:
-                    try:
-                        upscale_and_match(raw, target_dur, raw, 720, 1280)
-                    except Exception:
-                        pass
             else:
                 key = secrets.get(spec.key_provider if spec else "", "")
                 ok, note = try_download_remote(
@@ -417,6 +414,17 @@ def _render_scenes(job_id: int) -> None:
         db.commit()
     finally:
         db.close()
+
+
+def _update_scene_note(db: Session, scene: Scene, note: str) -> None:
+    try:
+        scene.render_note = str(note or "")[:255]
+        db.commit()
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
 
 
 def _local_preview_note(note: str) -> bool:
