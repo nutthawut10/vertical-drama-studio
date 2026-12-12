@@ -1,11 +1,16 @@
 {% extends "base.html" %}
 {% block title %}{{ episode.title }} — ห้องตัดต่อ{% endblock %}
 {% block content %}
-<p class="tiny" style="margin:0 0 4px"><a href="/studio/series/{{ episode.series.id }}">← {{ episode.series.title }}</a></p>
+{% set vq = ('?v=' ~ video_v) if (video_v is defined and video_v) else '' %}
+{% set clip_map = scene_clips if (scene_clips is defined and scene_clips) else {} %}
+{% set speaker_chars = characters if (characters is defined and characters) else (episode.series.characters if (episode.series and episode.series.characters) else []) %}
+<nav aria-label="เส้นทางนำทาง" style="margin:0 0 6px">
+  <p class="tiny" style="margin:0"><a href="/studio/series/{{ episode.series.id }}">← กลับไปที่ {{ episode.series.title }}</a></p>
+</nav>
 <div class="studio-header">
-  <div>
-    <h1 style="margin:0">{{ episode.title }}</h1>
-    <div class="row mt-8">
+  <div style="min-width:0">
+    <h1 style="margin:0;word-break:break-word">{{ episode.title }}</h1>
+    <div class="row mt-8" style="gap:6px">
       {% if not gateway.configured %}
         <span class="badge orange">Colab L4: ยังไม่ใส่คีย์</span>
       {% elif gateway.online %}
@@ -14,10 +19,11 @@
         <span class="badge gray">Colab L4: ออฟไลน์</span>
       {% endif %}
       <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}" id="status-badge">{{ status_labels.get(episode.status, episode.status) }}</span>
-      {% if episode.cliffhanger_hook %}<span class="tiny">ปม: {{ episode.cliffhanger_hook[:64] }}</span>{% endif %}
+      <span class="badge gray">{{ scenes|length }} ฉาก</span>
+      {% if episode.cliffhanger_hook %}<span class="tiny" style="overflow:hidden;text-overflow:ellipsis;max-width:44ch;white-space:nowrap" title="{{ episode.cliffhanger_hook }}">ปม: {{ episode.cliffhanger_hook }}</span>{% endif %}
     </div>
   </div>
-  <div class="row">
+  <div class="row" style="gap:6px">
     <form method="post" action="/studio/episodes/{{ episode.id }}/rewrite" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn-ios-quiet btn-small" type="submit">เขียนบท AI</button>
@@ -26,7 +32,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn-ios-quiet btn-small" type="submit">พรีวิวในเครื่อง</button>
     </form>
-    <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" class="row" style="margin:0;gap:6px">
+    <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" class="row" style="margin:0;gap:6px;flex-wrap:nowrap">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <select name="quality" aria-label="คุณภาพการเรนเดอร์" style="width:auto;padding:5px 8px;font-size:12px">
         <option value="ss_cinema" selected>SS Cinema (40 steps)</option>
@@ -52,16 +58,29 @@
 </section>
 
 <div class="studio mt-12">
-  <aside class="ios-card" style="padding:12px">
-    <h2 style="margin:0 0 8px;font-size:14.5px">ฉาก ({{ scenes|length }})</h2>
+  <aside class="ios-card" aria-label="รายการฉาก" style="padding:12px">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <h2 style="margin:0;font-size:14.5px">ฉาก ({{ scenes|length }})</h2>
+      <span class="tiny">คลิกเพื่อแก้ไข</span>
+    </div>
     {% for scene in scenes %}
-      <a class="scene-link" href="#scene-{{ scene.id }}">
-        <div class="row" style="justify-content:space-between">
+      {% set has_clip = clip_map.get(scene.id) %}
+      {% set needs_rerender = scene.status == 'pending' and has_clip %}
+      <a class="scene-link" href="#scene-{{ scene.id }}" aria-label="ฉาก {{ scene.scene_order }} ความยาว {{ scene.duration_sec }} วินาที">
+        <div class="row" style="justify-content:space-between;gap:4px">
           <strong>ฉาก {{ scene.scene_order }} · {{ scene.duration_sec }}s</strong>
-          <span class="badge {% if scene.status == 'completed' %}green{% elif scene.status == 'failed' %}red{% else %}gray{% endif %}">{{ status_labels.get(scene.status, scene.status) }}</span>
+          <div class="row" style="gap:4px">
+            {% if needs_rerender %}
+              <span class="badge orange" title="แก้ไขฉากแล้ว กรุณาเรนเดอร์ใหม่">ต้องเรนเดอร์ใหม่</span>
+            {% else %}
+              <span class="badge {% if scene.status == 'completed' %}green{% elif scene.status == 'failed' %}red{% else %}gray{% endif %}">{{ status_labels.get(scene.status, scene.status) }}</span>
+            {% endif %}
+          </div>
         </div>
-        <div class="tiny" style="margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ scene.dialogue_text or scene.visual_prompt }}</div>
+        <div class="tiny" style="margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ scene.dialogue_text or scene.visual_prompt }}</div>
       </a>
+    {% else %}
+      <p class="tiny" style="margin:6px 0 8px">ยังไม่มีฉาก กด "+ เพิ่มฉากใหม่" หรือให้ AI เขียนบทได้เลย</p>
     {% endfor %}
     <details class="compact-panel mt-8" style="box-shadow:none">
       <summary style="padding:8px 10px;font-size:12.5px">+ เพิ่มฉากใหม่</summary>
@@ -77,26 +96,29 @@
     </details>
   </aside>
 
-  <section class="studio-preview-col">
-    <div class="phone" id="preview-frame" data-videos='{{ {"9:16": ("/media/" ~ videos["9:16"]) if videos["9:16"] else "", "4:5": ("/media/" ~ videos["4:5"]) if videos["4:5"] else "", "16:9": ("/media/" ~ videos["16:9"]) if videos["16:9"] else ""}|tojson }}'>
+  <section class="studio-preview-col" aria-label="ตัวอย่างวิดีโอ">
+    <div class="phone" id="preview-frame" data-videos='{{ {"9:16": ("/media/" ~ videos["9:16"] ~ vq) if videos["9:16"] else "", "4:5": ("/media/" ~ videos["4:5"] ~ vq) if videos["4:5"] else "", "16:9": ("/media/" ~ videos["16:9"] ~ vq) if videos["16:9"] else ""}|tojson }}'>
       {% if video_rel %}
-        <video id="preview-video" controls playsinline src="/media/{{ video_rel }}"></video>
+        <video id="preview-video" controls playsinline preload="metadata" aria-label="วิดีโอตัวอย่างตอน {{ episode.title }}" src="/media/{{ video_rel }}{{ vq }}"></video>
       {% else %}
-        <div class="phone-still" id="preview-still"><p>{{ scenes[0].dialogue_text if scenes else 'ยังไม่มีภาพ' }}</p></div>
+        <div class="phone-still" id="preview-still">
+          <span class="phone-ep">ยังไม่มีวิดีโอ</span>
+          <p>{{ scenes[0].dialogue_text if scenes else 'ยังไม่มีภาพ' }}</p>
+        </div>
       {% endif %}
-      <div class="safe-zone" id="safe-overlay"></div>
-      <div class="safe-label" id="safe-label">safe zone</div>
+      <div class="safe-zone" id="safe-overlay" aria-hidden="true"></div>
+      <div class="safe-label" id="safe-label" aria-hidden="true">safe zone</div>
     </div>
-    <div class="toggle-row mt-8" style="justify-content:center">
-      <button type="button" class="aspect-btn active" data-ratio="9:16">9:16</button>
-      <button type="button" class="aspect-btn" data-ratio="4:5">4:5</button>
-      <button type="button" class="aspect-btn" data-ratio="16:9">16:9</button>
-      <button type="button" class="aspect-btn" id="toggle-safe-zone" aria-pressed="true">ซ่อนกรอบ</button>
+    <div class="toggle-row mt-8" style="justify-content:center" role="group" aria-label="เลือกสัดส่วนวิดีโอ">
+      <button type="button" class="aspect-btn active" data-ratio="9:16" aria-label="สัดส่วน 9 ต่อ 16">9:16</button>
+      <button type="button" class="aspect-btn" data-ratio="4:5" aria-label="สัดส่วน 4 ต่อ 5">4:5</button>
+      <button type="button" class="aspect-btn" data-ratio="16:9" aria-label="สัดส่วน 16 ต่อ 9">16:9</button>
+      <button type="button" class="aspect-btn" id="toggle-safe-zone" aria-pressed="true" aria-label="สลับการแสดงกรอบ safe zone">ซ่อนกรอบ</button>
     </div>
-    <div class="row mt-8" style="justify-content:center">
-      {% if videos["9:16"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['9:16'] }}" download>9:16</a>{% endif %}
-      {% if videos["4:5"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['4:5'] }}" download>4:5</a>{% endif %}
-      {% if videos["16:9"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['16:9'] }}" download>16:9</a>{% endif %}
+    <div class="row mt-8" style="justify-content:center" aria-label="ดาวน์โหลดไฟล์">
+      {% if videos["9:16"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['9:16'] }}{{ vq }}" download>9:16</a>{% endif %}
+      {% if videos["4:5"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['4:5'] }}{{ vq }}" download>4:5</a>{% endif %}
+      {% if videos["16:9"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['16:9'] }}{{ vq }}" download>16:9</a>{% endif %}
       <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ episode.id }}/subtitles.srt" download>.srt</a>
     </div>
   </section>
@@ -161,24 +183,45 @@
     </details>
 
     {% for scene in scenes %}
+    {% set clip_rel = clip_map.get(scene.id) %}
+    {% set needs_rerender = scene.status == 'pending' and clip_rel %}
     <article class="ios-card" id="scene-{{ scene.id }}" style="padding:14px 16px">
-      <div class="row" style="justify-content:space-between;margin-bottom:6px">
-        <strong style="font-size:14px">ฉาก {{ scene.scene_order }} <span class="tiny">· {{ scene.duration_sec }}s</span></strong>
-        <span class="badge {% if scene.status == 'completed' %}green{% elif scene.status == 'failed' %}red{% else %}gray{% endif %}">{{ status_labels.get(scene.status, scene.status) }}</span>
+      <div class="row" style="justify-content:space-between;margin-bottom:8px;gap:6px">
+        <div class="row" style="gap:6px">
+          <strong style="font-size:14px">ฉาก {{ scene.scene_order }} <span class="tiny">· {{ scene.duration_sec }}s</span></strong>
+          {% if needs_rerender %}
+            <span class="badge orange" title="มีคลิปเก่าอยู่ แต่แก้ไขบท/พรอมป์แล้ว">ต้องเรนเดอร์ใหม่</span>
+          {% endif %}
+        </div>
+        <span class="badge {% if scene.status == 'completed' %}green{% elif scene.status == 'failed' %}red{% elif needs_rerender %}orange{% else %}gray{% endif %}">{{ status_labels.get(scene.status, scene.status) }}</span>
       </div>
       {% if scene.render_note %}<p class="tiny" style="margin:0 0 8px">{{ scene.render_note }}</p>{% endif %}
+      {% if clip_rel %}
+        <div style="margin:0 0 10px;background:#0f172a;border-radius:10px;overflow:hidden;border:1px solid var(--ios-line)">
+          <video controls preload="none" playsinline aria-label="คลิปฉาก {{ scene.scene_order }}" src="/media/{{ clip_rel }}" style="width:100%;max-height:220px;display:block;object-fit:contain;background:#0f172a"></video>
+        </div>
+      {% endif %}
       <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="video_provider" value="{{ scene.video_provider if openrouter_enabled else 'colab_wan21' }}">
         <div class="field"><label for="dlg-{{ scene.id }}">บทพูด</label><textarea id="dlg-{{ scene.id }}" name="dialogue_text" style="min-height:52px">{{ scene.dialogue_text or '' }}</textarea></div>
         <div class="field"><label for="vp-{{ scene.id }}">พรอมป์ภาพ</label><textarea id="vp-{{ scene.id }}" name="visual_prompt" style="min-height:58px">{{ scene.visual_prompt }}</textarea></div>
         <div class="grid-2">
-          <div class="field"><label for="cam-{{ scene.id }}">มุมกล้อง</label><input id="cam-{{ scene.id }}" name="camera_movement" value="{{ scene.camera_movement or '' }}"></div>
+          <div class="field">
+            <label for="spk-{{ scene.id }}">ตัวละครผู้พูด (รูปอ้างอิง &amp; เสียง)</label>
+            <select id="spk-{{ scene.id }}" name="speaker_character_id">
+              <option value="">— เลือกอัตโนมัติ —</option>
+              {% for ch in speaker_chars %}
+                <option value="{{ ch.id }}" {% if scene.speaker_character_id == ch.id %}selected{% endif %}>{{ ch.name }}{% if ch.role %} ({{ ch.role }}){% endif %}</option>
+              {% endfor %}
+            </select>
+          </div>
           <div class="field"><label for="dur-{{ scene.id }}">ความยาว (2–30s)</label><input id="dur-{{ scene.id }}" name="duration_sec" type="number" min="2" max="30" value="{{ scene.duration_sec }}"></div>
         </div>
-        <div class="row" style="justify-content:space-between">
+        <div class="field"><label for="cam-{{ scene.id }}">มุมกล้อง</label><input id="cam-{{ scene.id }}" name="camera_movement" value="{{ scene.camera_movement or '' }}" placeholder="เช่น slow push-in, close-up"></div>
+        <div class="row" style="justify-content:space-between;gap:8px;margin-top:4px">
           <button class="btn-ios-primary btn-small" type="submit">บันทึกฉาก</button>
-          <div class="row">
+          <div class="row" style="gap:6px">
             <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/rerender">ทำใหม่ฉากนี้</button>
             <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/delete" onclick="return confirm('ลบฉาก {{ scene.scene_order }} หรือไม่')">ลบ</button>
           </div>
@@ -231,7 +274,4 @@
     </details>
   </section>
 </div>
-{% endblock %}
-{% block scripts %}
-<script src="/static/js/studio.js?v={{ asset_v }}"></script>
 {% endblock %}

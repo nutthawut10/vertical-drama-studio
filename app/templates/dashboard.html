@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}แดชบอร์ด — Drama Studio{% endblock %}
 {% block content %}
-<div class="row" style="justify-content:space-between">
+<div class="studio-header">
   <div>
     <h1 style="margin:0">สวัสดี {{ user.full_name }}</h1>
     <p class="muted" style="margin:4px 0 0">สตูดิโอส่วนตัว · LLM และ Video เชื่อมต่อผ่าน <code>ai.nutthawut.dev</code></p>
@@ -52,21 +52,30 @@
   </div>
 </div>
 
-<div class="grid-3 mt-16">
+<div class="grid-3 mt-16" aria-label="สรุปสถิติสตูดิโอ">
   <article class="ios-card">
-    <div class="tiny">ซีรีส์ทั้งหมด</div>
+    <div class="row" style="justify-content:space-between">
+      <span class="tiny">ซีรีส์ทั้งหมด</span>
+      <span class="badge gray">สตูดิโอ</span>
+    </div>
     <div class="price">{{ series_list|length }}</div>
-    <p class="tiny" style="margin-bottom:0">รวมทั้งหมด {{ episode_count }} ตอน</p>
+    <p class="tiny" style="margin:2px 0 0">รวมทั้งหมด {{ episode_count }} ตอน</p>
   </article>
   <article class="ios-card">
-    <div class="tiny">ตอนที่พร้อมโพสต์</div>
+    <div class="row" style="justify-content:space-between">
+      <span class="tiny">ตอนที่พร้อมโพสต์</span>
+      <span class="badge green">พร้อม</span>
+    </div>
     <div class="price">{{ ready_count }}</div>
-    <p class="tiny" style="margin-bottom:0">เรนเดอร์ครบแล้วพร้อมโหลด 3 สัดส่วน</p>
+    <p class="tiny" style="margin:2px 0 0">เรนเดอร์ครบแล้วพร้อมโหลด 3 สัดส่วน</p>
   </article>
   <article class="ios-card">
-    <div class="tiny">งานกำลังรันในคิว</div>
+    <div class="row" style="justify-content:space-between">
+      <span class="tiny">งานกำลังรันในคิว</span>
+      <span class="badge {% if queued_count %}orange{% else %}gray{% endif %}">คิว</span>
+    </div>
     <div class="price">{{ queued_count }}</div>
-    <p class="tiny" style="margin-bottom:0"><a href="/queue">เปิดดูคิวงาน</a></p>
+    <p class="tiny" style="margin:2px 0 0"><a href="/queue">เปิดดูคิวงาน →</a></p>
   </article>
 </div>
 
@@ -82,13 +91,14 @@
           <span class="badge">{{ genres.get(series.genre, series.genre) }}</span>
           <span class="tiny">{{ series.episodes|length }} ตอน · {{ series.default_aspect_ratio }}</span>
         </div>
-        <h3>{{ series.title }}</h3>
-        <p class="muted" style="margin-bottom:0">{{ series.synopsis }}</p>
+        <h3 style="margin-top:8px">{{ series.title }}</h3>
+        <p class="muted" style="margin:4px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">{{ series.synopsis }}</p>
       </a>
     {% else %}
-      <article class="ios-card">
-        <p class="muted" style="margin-top:0">ยังไม่มีซีรีส์ในสตูดิโอ เริ่มจากไอเดียหนึ่งประโยคได้เลย</p>
-        <a class="btn-ios-primary btn-small" href="/studio">สร้างซีรีส์แรก</a>
+      <article class="ios-card" style="grid-column:1/-1;text-align:center;padding:34px 20px">
+        <h3 style="margin-top:0">ยังไม่มีซีรีส์ในสตูดิโอ</h3>
+        <p class="muted" style="margin:4px 0 12px">เริ่มจากไอเดียหนึ่งประโยค แล้วให้ AI ช่วยร่างบททั้งซีซันได้เลย</p>
+        <a class="btn-ios-primary btn-small" href="/studio">+ สร้างซีรีส์แรก</a>
       </article>
     {% endfor %}
   </div>

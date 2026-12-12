@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import mimetypes
+import re
 import secrets
 import shutil
 import threading
@@ -12,12 +14,20 @@ from urllib.parse import urlencode
 
 import httpx
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -111,7 +121,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
-app.add_middleware(GZipMiddleware, minimum_size=500)
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     SessionMiddleware,
     secret_key=settings.secret_key,
@@ -128,6 +138,8 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.url.path.startswith("/static/") and response.status_code == 200:
+        response.headers.setdefault("Cache-Control", "public, max-age=86400")
     return response
 
 
@@ -766,7 +778,7 @@ def dashboard(request: Request):
         series = (
             db.query(SeriesProject)
             .filter(SeriesProject.user_id == user.id)
-            .options(joinedload(SeriesProject.episodes))
+            .options(selectinload(SeriesProject.episodes))
             .order_by(SeriesProject.id.desc())
             .all()
         )
@@ -812,14 +824,11 @@ def dashboard(request: Request):
                 for ep in sorted(item.episodes, key=lambda e: e.episode_number)[:4]
             ][:8],
         }
-        ready_count = 0
+        ready_count = sum(
+            1 for item in series for ep in item.episodes if ep.status in ("ready", "published")
+        )
         queued_count = 0
         if episode_ids:
-            ready_count = (
-                db.query(Episode)
-                .filter(Episode.id.in_(episode_ids), Episode.status.in_(("ready", "published")))
-                .count()
-            )
             queued_count = (
                 db.query(RenderJob)
                 .filter(RenderJob.episode_id.in_(episode_ids), RenderJob.completed_at.is_(None))
@@ -1000,7 +1009,16 @@ def studio_home(request: Request):
         user = current_user(request, db)
         if user is None:
             return go_login()
-        series = db.query(SeriesProject).filter(SeriesProject.user_id == user.id).order_by(SeriesProject.id.desc()).all()
+        series = (
+            db.query(SeriesProject)
+            .options(
+                selectinload(SeriesProject.episodes),
+                selectinload(SeriesProject.characters),
+            )
+            .filter(SeriesProject.user_id == user.id)
+            .order_by(SeriesProject.id.desc())
+            .all()
+        )
         return render_page(
             request,
             "series_list.html",
@@ -1302,8 +1320,8 @@ def _own_series(db: Session, user: User, series_id: int) -> SeriesProject | None
     series = (
         db.query(SeriesProject)
         .options(
-            joinedload(SeriesProject.characters),
-            joinedload(SeriesProject.episodes).joinedload(Episode.scenes),
+            selectinload(SeriesProject.characters),
+            selectinload(SeriesProject.episodes).selectinload(Episode.scenes),
         )
         .filter(SeriesProject.id == series_id)
         .one_or_none()
@@ -1714,9 +1732,15 @@ def workspace(request: Request, episode_id: int):
             rel_clip = _rel(sc.clip_path) if sc.clip_path and Path(sc.clip_path).is_file() else ""
             if rel_clip:
                 scene_clips[sc.id] = f"{rel_clip}?v={int(Path(sc.clip_path).stat().st_mtime)}"
-        video_v = 0
-        if episode.final_video_9_16 and Path(episode.final_video_9_16).is_file():
-            video_v = int(Path(episode.final_video_9_16).stat().st_mtime)
+        video_v = max(
+            (
+                int(Path(p).stat().st_mtime)
+                for p in (episode.final_video_9_16, episode.final_video_4_5, episode.final_video_16_9)
+                if p and Path(p).is_file()
+            ),
+            default=0,
+        )
+        characters = sorted(episode.series.characters, key=lambda c: c.id)
         caption_preview, pinned_preview = build_caption(
             episode.title, episode.cliffhanger_hook or "", "tiktok"
         )
@@ -1726,6 +1750,7 @@ def workspace(request: Request, episode_id: int):
             db,
             episode=episode,
             scenes=scenes,
+            characters=characters,
             job=job,
             progress=progress_payload(episode, job),
             platforms=PLATFORM_LABELS,
@@ -1748,9 +1773,9 @@ def _own_episode(db: Session, user: User, episode_id: int) -> Episode | None:
     episode = (
         db.query(Episode)
         .options(
-            joinedload(Episode.scenes),
-            joinedload(Episode.series).joinedload(SeriesProject.characters),
-            joinedload(Episode.schedules),
+            selectinload(Episode.scenes),
+            joinedload(Episode.series).selectinload(SeriesProject.characters),
+            selectinload(Episode.schedules),
         )
         .filter(Episode.id == episode_id)
         .one_or_none()
@@ -2459,7 +2484,7 @@ def queue_page(request: Request):
             return go_login()
         jobs = (
             db.query(RenderJob)
-            .options(joinedload(RenderJob.episode))
+            .options(joinedload(RenderJob.episode).joinedload(Episode.series))
             .join(Episode)
             .join(SeriesProject)
             .filter(SeriesProject.user_id == user.id)
@@ -2491,7 +2516,13 @@ def admin_page(request: Request, q: str = "", plan: str = ""):
         if plan in {"free", "creator", "studio"}:
             query = query.filter(User.plan_tier == plan)
         users = query.limit(200).all()
-        jobs = db.query(RenderJob).order_by(RenderJob.id.desc()).limit(15).all()
+        jobs = (
+            db.query(RenderJob)
+            .options(joinedload(RenderJob.episode))
+            .order_by(RenderJob.id.desc())
+            .limit(15)
+            .all()
+        )
         usage = shutil.disk_usage(settings.storage_path)
         storage_bytes = sum(p.stat().st_size for p in settings.storage_path.rglob("*") if p.is_file())
         return render_page(
@@ -2560,7 +2591,7 @@ def admin_update_user(
 
 
 @app.api_route("/media/public/{exp}/{sig}/{rel_path:path}", methods=["GET", "HEAD"])
-def public_media(exp: int, sig: str, rel_path: str):
+def public_media(request: Request, exp: int, sig: str, rel_path: str):
     from app.services.social_publisher import verify_public_media
 
     if not verify_public_media(rel_path, exp, sig):
@@ -2571,7 +2602,7 @@ def public_media(exp: int, sig: str, rel_path: str):
         return JSONResponse({"error": "path"}, status_code=404)
     if not target.is_file():
         return JSONResponse({"error": "missing"}, status_code=404)
-    return FileResponse(target)
+    return _range_file_response(request, target, cache_control="public, max-age=3600")
 
 
 @app.get("/api/colab/status")
@@ -2727,7 +2758,7 @@ def videos_library(request: Request, q: str = "", series_id: str = ""):
         ep_query = (
             db.query(Episode)
             .join(SeriesProject)
-            .options(joinedload(Episode.series), joinedload(Episode.scenes))
+            .options(joinedload(Episode.series), selectinload(Episode.scenes))
             .filter(SeriesProject.user_id == user.id)
             .order_by(Episode.id.desc())
         )
@@ -2833,6 +2864,99 @@ def video_delete_files(request: Request, episode_id: int, csrf: str = Form("")):
         db.close()
 
 
+_RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
+_MEDIA_CHUNK_SIZE = 1024 * 64
+
+
+def _range_file_response(
+    request: Request,
+    target: Path,
+    *,
+    cache_control: str = "private, max-age=3600",
+):
+    stat_res = target.stat()
+    file_size = stat_res.st_size
+    content_type = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+    etag = f'"{stat_res.st_mtime_ns:x}-{file_size:x}"'
+    base_headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": cache_control,
+        "ETag": etag,
+    }
+
+    range_header = request.headers.get("range", "").strip()
+    is_head = request.method.upper() == "HEAD"
+
+    if not range_header:
+        if is_head:
+            return Response(
+                status_code=200,
+                media_type=content_type,
+                headers={**base_headers, "Content-Length": str(file_size)},
+            )
+        return FileResponse(target, media_type=content_type, headers=base_headers)
+
+    match = _RANGE_RE.fullmatch(range_header)
+    if not match or file_size == 0:
+        return Response(
+            status_code=416,
+            headers={**base_headers, "Content-Range": f"bytes */{file_size}"},
+        )
+
+    start_str, end_str = match.group(1), match.group(2)
+    if not start_str and not end_str:
+        return Response(
+            status_code=416,
+            headers={**base_headers, "Content-Range": f"bytes */{file_size}"},
+        )
+
+    if start_str and end_str:
+        start = int(start_str)
+        end = int(end_str)
+    elif start_str:
+        start = int(start_str)
+        end = file_size - 1
+    else:
+        suffix = int(end_str)
+        if suffix <= 0:
+            return Response(
+                status_code=416,
+                headers={**base_headers, "Content-Range": f"bytes */{file_size}"},
+            )
+        start = max(0, file_size - suffix)
+        end = file_size - 1
+
+    if start >= file_size or start > end:
+        return Response(
+            status_code=416,
+            headers={**base_headers, "Content-Range": f"bytes */{file_size}"},
+        )
+
+    end = min(end, file_size - 1)
+    content_length = end - start + 1
+    headers = {
+        **base_headers,
+        "Content-Range": f"bytes {start}-{end}/{file_size}",
+        "Content-Length": str(content_length),
+    }
+
+    if is_head:
+        return Response(status_code=206, media_type=content_type, headers=headers)
+
+    def _iter_file():
+        remaining = content_length
+        with target.open("rb") as fh:
+            fh.seek(start)
+            while remaining > 0:
+                chunk = fh.read(min(_MEDIA_CHUNK_SIZE, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                yield chunk
+
+    return StreamingResponse(_iter_file(), status_code=206, media_type=content_type, headers=headers)
+
+
 @app.api_route("/media/{rel_path:path}", methods=["GET", "HEAD"])
 def media(request: Request, rel_path: str):
     db = db_session()
@@ -2858,8 +2982,6 @@ def media(request: Request, rel_path: str):
         if not target.is_file():
             if not nas_download_file(rel_path, target):
                 return JSONResponse({"error": "missing"}, status_code=404)
-        response = FileResponse(target)
-        response.headers.setdefault("Cache-Control", "private, max-age=3600")
-        return response
+        return _range_file_response(request, target, cache_control="private, max-age=3600")
     finally:
         db.close()

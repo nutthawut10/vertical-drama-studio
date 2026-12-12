@@ -1,30 +1,45 @@
 {% extends "base.html" %}
 {% block title %}ซีรีส์ — Vertical Drama Studio{% endblock %}
 {% block content %}
-<h1 style="margin-top:0">ซีรีส์</h1>
-<p class="muted">เปิดได้อีก <strong>{{ [series_limit - series_list|length, 0]|max }}</strong> เรื่องจากโควตา {{ series_limit }} เรื่อง</p>
+{% set remaining = [series_limit - series_list|length, 0]|max %}
+<div class="studio-header">
+  <div>
+    <h1 style="margin:0">ซีรีส์</h1>
+    <p class="muted" style="margin:4px 0 0">เปิดได้อีก <strong>{{ remaining }}</strong> เรื่องจากโควตา {{ series_limit }} เรื่อง</p>
+  </div>
+  <div class="row" style="gap:6px">
+    <span class="badge {% if remaining > 0 %}green{% else %}orange{% endif %}">ใช้แล้ว {{ series_list|length }} / {{ series_limit }}</span>
+    <a class="btn-ios-quiet btn-small" href="/videos">คลังวิดีโอ</a>
+  </div>
+</div>
+
 <div class="grid-2 mt-16 align-start">
   <article class="ios-card">
-    <h2>สร้างเรื่องใหม่</h2>
+    <h2 style="margin-bottom:4px">สร้างเรื่องใหม่</h2>
+    <p class="tiny" style="margin:0 0 12px">กรอกไอเดียสั้น ๆ เพื่อให้ระบบร่างโครงเรื่อง ตัวละคร และบททุกตอนให้อัตโนมัติ</p>
     <form method="post" action="/studio/series">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="field"><label for="s-title">ชื่อเรื่อง</label><input id="s-title" name="title" required maxlength="255" placeholder="ฝนหยุดที่ป้ายรถเมล์"></div>
-      <div class="field"><label for="s-genre">แนวเรื่อง</label>
-        <select id="s-genre" name="genre">
-          {% for key, label in genres.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
-        </select>
+      <div class="grid-2">
+        <div class="field"><label for="s-genre">แนวเรื่อง</label>
+          <select id="s-genre" name="genre">
+            {% for key, label in genres.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label for="s-ep">จำนวนตอน</label><input id="s-ep" name="episode_target" type="number" min="1" max="20" value="3"></div>
       </div>
       <div class="field"><label for="s-idea">ไอเดียหลัก</label><textarea id="s-idea" name="idea" placeholder="สองคนที่เลิกกัน มาเจออีกครั้งตอนฝนหยุด"></textarea></div>
-      <div class="field"><label for="s-ep">จำนวนตอน</label><input id="s-ep" name="episode_target" type="number" min="1" max="20" value="3"></div>
       <div class="field"><label for="s-aud">กลุ่มคนดู</label><input id="s-aud" name="audience" value="ผู้ชมซีรีส์สั้นอายุ 18-35"></div>
-      <div class="field"><label for="s-mode">โหมดสร้างวิดีโอ</label>
-        <select id="s-mode" name="routing_mode">
-          <option value="auto_cost_optimizer">Colab Pro+ L4 (Wan2.1 · ฟรี)</option>
-          <option value="manual">เลือกเองทีละฉาก</option>
-        </select>
-      </div>
-      <div class="field"><label for="s-aspect">สัดส่วนหลัก</label>
-        <select id="s-aspect" name="aspect"><option>9:16</option><option>4:5</option><option>16:9</option></select>
+      <div class="grid-2">
+        <div class="field"><label for="s-mode">โหมดสร้างวิดีโอ</label>
+          <select id="s-mode" name="routing_mode">
+            <option value="auto_cost_optimizer">Colab Pro+ L4 (Wan2.1 · ฟรี)</option>
+            <option value="manual">เลือกเองทีละฉาก</option>
+          </select>
+        </div>
+        <div class="field"><label for="s-aspect">สัดส่วนหลัก</label>
+          <select id="s-aspect" name="aspect"><option>9:16</option><option>4:5</option><option>16:9</option></select>
+        </div>
       </div>
       <div class="field">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--ios-text)">
@@ -35,16 +50,16 @@
       <button class="btn-ios-primary btn-block" type="submit">สร้างซีรีส์ &amp; เขียนบททั้งซีซัน</button>
     </form>
   </article>
-  <div>
+  <section aria-label="รายการซีรีส์ของคุณ" style="display:grid;gap:12px">
     {% for series in series_list %}
-      <article class="ios-card" style="margin-bottom:14px">
+      <article class="ios-card">
         <a href="/studio/series/{{ series.id }}" style="color:inherit;text-decoration:none;display:block">
-          <div class="row" style="justify-content:space-between">
+          <div class="row" style="justify-content:space-between;gap:6px">
             <span class="badge">{{ genres.get(series.genre, series.genre) }}</span>
             <span class="tiny">{{ series.episodes|length }} ตอน · {{ series.default_aspect_ratio }}</span>
           </div>
-          <h3 style="margin:8px 0 6px">{{ series.title }}</h3>
-          <p class="muted" style="margin-bottom:0">{{ series.synopsis }}</p>
+          <h3 style="margin:8px 0 4px">{{ series.title }}</h3>
+          <p class="muted" style="margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">{{ series.synopsis }}</p>
         </a>
         <div class="row mt-12" style="justify-content:space-between">
           <a class="btn-ios-primary btn-small" href="/studio/series/{{ series.id }}">เปิดซีรีส์</a>
@@ -55,8 +70,11 @@
         </div>
       </article>
     {% else %}
-      <article class="ios-card">ยังไม่มีเรื่องในห้องนี้ กรอกไอเดียด้านซ้ายเพื่อร่างทั้งซีซันได้เลย</article>
+      <article class="ios-card" style="text-align:center;padding:34px 20px">
+        <h3 style="margin-top:0">ยังไม่มีเรื่องในห้องนี้</h3>
+        <p class="muted" style="margin:4px 0 0">กรอกไอเดียด้านซ้ายเพื่อร่างทั้งซีซันได้เลย</p>
+      </article>
     {% endfor %}
-  </div>
+  </section>
 </div>
 {% endblock %}
