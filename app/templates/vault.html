@@ -3,19 +3,38 @@
 {% block content %}
 <h1 style="margin-top:0">เชื่อมต่อ API</h1>
 <p class="muted">ใช้คีย์ <code>sk-gw-...</code> จาก <strong>ai.nutthawut.dev</strong> ตัวเดียวทั้งเขียนบท LLM, แปลพรอมป์ และสร้างวิดีโอบน Colab Pro+ L4 (OpenRouter ปิดใช้งานชั่วคราว)</p>
-<div class="ios-card mt-16" style="padding:14px 18px">
-  <div class="row" style="justify-content:space-between">
-    <div class="row">
-      <strong>Colab Video Node (<code>{{ gateway.node_name }}</code>)</strong>
-      {% if not gateway.configured %}
-        <span class="badge orange">ยังไม่ได้ใส่คีย์</span>
-      {% elif gateway.online %}
-        <span class="badge green">ออนไลน์</span>
+<div class="status-strip mt-16">
+  <div class="row" style="gap:8px">
+    <strong>Colab Video Node (<code>{{ gateway.node_name }}</code>)</strong>
+    {% if not gateway.configured %}
+      <span class="badge orange">ยังไม่ได้ใส่คีย์</span>
+    {% elif gateway.online %}
+      <span class="badge green">ONLINE</span>
+      {% if gateway.gpu_info %}<span class="tiny">{{ gateway.gpu_info }}</span>{% endif %}
+      {% if gateway.vram_total_mb %}<span class="tiny">VRAM {{ gateway.vram_used_mb }} / {{ gateway.vram_total_mb }} MB</span>{% endif %}
+    {% else %}
+      <span class="badge gray">OFFLINE</span>
+    {% endif %}
+  </div>
+  <div class="row" style="gap:6px">
+    {% if gateway.configured %}
+      <form method="post" action="/settings/colab/refresh" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/settings/vault">
+        <button class="btn-ios-quiet btn-small" type="submit">เช็กสถานะ</button>
+      </form>
+      {% if gateway.online %}
+        <form method="post" action="/settings/colab/stop" style="margin:0" onsubmit="return confirm('หยุดพักเครื่อง Colab L4 ตอนนี้หรือไม่?')">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/settings/vault">
+          <button class="btn-ios-danger btn-small" type="submit">หยุดพักเครื่อง</button>
+        </form>
       {% else %}
-        <span class="badge gray">ออฟไลน์</span>
+        <form method="post" action="/settings/colab/start" style="margin:0">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/settings/vault">
+          <button class="btn-ios-primary btn-small" type="submit">Start / ปลุกเครื่อง</button>
+        </form>
       {% endif %}
-    </div>
-    <a class="tiny" href="{{ ai_gateway_url }}" target="_blank" rel="noopener">จัดการคีย์ที่ ai.nutthawut.dev ↗</a>
+    {% endif %}
+    <a class="tiny" href="{{ ai_gateway_url }}/#nodes" target="_blank" rel="noopener">เปิด ai.nutthawut.dev ↗</a>
   </div>
 </div>
 <div class="ios-card mt-16" style="padding:14px 18px">

@@ -200,26 +200,32 @@ def render_page(request: Request, name: str, db: Session, **extra):
 _GW_CACHE: dict[int, tuple[float, dict]] = {}
 
 
-def _gateway_status(db: Session, user: User | None) -> dict:
+def _gateway_status(db: Session, user: User | None, *, force_refresh: bool = False) -> dict:
+    empty = {
+        "configured": False, "online": False, "node_name": "colab-video-ads",
+        "status": "MISSING", "gpu_info": "", "vram_used_mb": 0, "vram_total_mb": 0,
+        "latency_ms": 0, "uptime_seconds": 0, "queued_jobs": 0,
+        "colab_notebook_url": "", "wake_status": "", "wake_detail": "",
+    }
     if user is None:
-        return {"configured": False, "online": False, "node_name": "colab-video-ads", "queued_jobs": 0}
+        return empty
     row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
     if row is None:
-        return {"configured": False, "online": False, "node_name": "colab-video-ads", "queued_jobs": 0}
+        return empty
     import time as _time
 
     now = _time.monotonic()
     cached = _GW_CACHE.get(user.id)
-    if cached and now - cached[0] < 20:
+    if not force_refresh and cached and now - cached[0] < 15:
         return cached[1]
     secret = decrypt_secret(row.encrypted_key)
-    info = {"configured": True, "online": False, "node_name": "colab-video-ads", "queued_jobs": 0}
+    info = {**empty, "configured": True, "status": "OFFLINE"}
     if secret:
         try:
             r = httpx.get(
                 f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/status",
                 headers={"Authorization": f"Bearer {secret}"},
-                timeout=4,
+                timeout=6,
             )
             if r.status_code == 200:
                 body = r.json() if r.content else {}
@@ -227,7 +233,16 @@ def _gateway_status(db: Session, user: User | None) -> dict:
                     "configured": True,
                     "online": bool(body.get("online")),
                     "node_name": str(body.get("node_name") or "colab-video-ads"),
+                    "status": str(body.get("status") or ("ONLINE" if body.get("online") else "OFFLINE")),
+                    "gpu_info": str(body.get("gpu_info") or ""),
+                    "vram_used_mb": int(body.get("vram_used_mb") or 0),
+                    "vram_total_mb": int(body.get("vram_total_mb") or 0),
+                    "latency_ms": round(float(body.get("latency_ms") or 0), 1),
+                    "uptime_seconds": int(body.get("uptime_seconds") or 0),
                     "queued_jobs": int(body.get("queued_jobs") or 0),
+                    "colab_notebook_url": str(body.get("colab_notebook_url") or ""),
+                    "wake_status": str(body.get("wake_status") or ""),
+                    "wake_detail": str(body.get("wake_detail") or ""),
                 }
         except httpx.HTTPError:
             pass
@@ -2208,6 +2223,57 @@ def public_media(exp: int, sig: str, rel_path: str):
     if not target.is_file():
         return JSONResponse({"error": "missing"}, status_code=404)
     return FileResponse(target)
+
+
+@app.get("/api/colab/status")
+def colab_status_api(request: Request):
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"error": "login"}, status_code=401)
+        return _gateway_status(db, user, force_refresh=True)
+    finally:
+        db.close()
+
+
+@app.post("/settings/colab/{action}")
+def colab_power_route(request: Request, action: str, back: str = Form("/dashboard"), csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        safe_back = back if back.startswith("/") and not back.startswith("//") else "/dashboard"
+        if action not in {"start", "stop", "refresh"}:
+            return RedirectResponse(safe_back, status_code=303)
+        _GW_CACHE.pop(user.id, None)
+        if action == "refresh":
+            st = _gateway_status(db, user, force_refresh=True)
+            label = "ออนไลน์พร้อมใช้งาน" if st.get("online") else "ออฟไลน์"
+            flash(request, f"สถานะ {st.get('node_name')}: {label} {st.get('gpu_info') or ''}".strip(), "ok" if st.get("online") else "info")
+            return RedirectResponse(safe_back, status_code=303)
+        row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
+        if row is None:
+            flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...)", "warn")
+            return RedirectResponse("/settings/vault", status_code=303)
+        secret = decrypt_secret(row.encrypted_key)
+        try:
+            r = httpx.post(
+                f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/node/{action}",
+                headers={"Authorization": f"Bearer {secret}"},
+                timeout=30,
+            )
+            body = r.json() if r.content else {}
+            msg = str(body.get("message") or body.get("detail") or f"HTTP {r.status_code}")
+            flash(request, msg, "ok" if r.status_code == 200 else "warn")
+        except httpx.HTTPError as exc:
+            flash(request, f"สั่ง {action} เครื่องไม่สำเร็จ ({exc.__class__.__name__})", "danger")
+        _GW_CACHE.pop(user.id, None)
+        return RedirectResponse(safe_back, status_code=303)
+    finally:
+        db.close()
 
 
 @app.get("/settings/nas", response_class=HTMLResponse)

@@ -12,22 +12,43 @@
   </div>
 </div>
 
-<div class="ios-card mt-16" style="padding:14px 18px">
-  <div class="row" style="justify-content:space-between">
-    <div class="row">
-      <strong>สถานะ Colab L4 (<code>{{ gateway.node_name }}</code>)</strong>
-      {% if not gateway.configured %}
-        <span class="badge orange">ยังไม่ได้ใส่คีย์ AI Gateway</span>
-      {% elif gateway.online %}
-        <span class="badge green">ออนไลน์ · พร้อมเรนเดอร์</span>
+<div class="status-strip mt-16">
+  <div class="row" style="gap:10px">
+    <strong>Colab GPU (<code>{{ gateway.node_name }}</code>)</strong>
+    {% if not gateway.configured %}
+      <span class="badge orange">ยังไม่ได้ใส่คีย์ AI Gateway</span>
+    {% elif gateway.online %}
+      <span class="badge green">ONLINE</span>
+      {% if gateway.gpu_info %}<span class="tiny">{{ gateway.gpu_info }}</span>{% endif %}
+      {% if gateway.vram_total_mb %}<span class="tiny">VRAM {{ gateway.vram_used_mb }} / {{ gateway.vram_total_mb }} MB</span>{% endif %}
+    {% elif gateway.wake_status == 'waking' %}
+      <span class="badge orange">กำลังปลุกเครื่อง...</span>
+    {% else %}
+      <span class="badge gray">OFFLINE</span>
+    {% endif %}
+    {% if gateway.queued_jobs %}
+      <span class="badge">{{ gateway.queued_jobs }} งานในคิว</span>
+    {% endif %}
+  </div>
+  <div class="row" style="gap:6px">
+    {% if gateway.configured %}
+      <form method="post" action="/settings/colab/refresh" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/dashboard">
+        <button class="btn-ios-quiet btn-small" type="submit">เช็กสถานะ</button>
+      </form>
+      {% if gateway.online %}
+        <form method="post" action="/settings/colab/stop" style="margin:0" onsubmit="return confirm('หยุดพักเครื่อง Colab L4 ตอนนี้หรือไม่?')">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/dashboard">
+          <button class="btn-ios-danger btn-small" type="submit">หยุดพักเครื่อง</button>
+        </form>
       {% else %}
-        <span class="badge gray">ออฟไลน์ · จะปลุกอัตโนมัติเมื่อส่งงาน</span>
+        <form method="post" action="/settings/colab/start" style="margin:0">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/dashboard">
+          <button class="btn-ios-primary btn-small" type="submit">Start / ปลุกเครื่อง</button>
+        </form>
       {% endif %}
-      {% if gateway.queued_jobs %}
-        <span class="tiny">คิวบน Gateway: {{ gateway.queued_jobs }} งาน</span>
-      {% endif %}
-    </div>
-    <a class="tiny" href="{{ ai_gateway_url }}" target="_blank" rel="noopener">เปิดหน้ามอนิเตอร์ ↗</a>
+    {% endif %}
+    <a class="btn-ios-quiet btn-small" href="{{ gateway.colab_notebook_url or (ai_gateway_url ~ '/#nodes') }}" target="_blank" rel="noopener">เปิด Colab ↗</a>
   </div>
 </div>
 
