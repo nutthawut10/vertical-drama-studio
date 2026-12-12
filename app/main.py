@@ -319,11 +319,16 @@ def _queue_episode(
     return None
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health():
     with engine.connect() as conn:
         conn.exec_driver_sql("SELECT 1")
     return {"ok": True, "service": "vertical-drama-studio"}
+
+
+@app.api_route("/favicon.ico", methods=["GET", "HEAD"])
+def favicon_redirect():
+    return RedirectResponse("/static/favicon.svg", status_code=301)
 
 
 @app.get("/robots.txt", response_class=PlainTextResponse)
@@ -1975,12 +1980,11 @@ def admin_update_user(
                 budget_val = Decimal(monthly_budget_usd)
                 if budget_val >= 0:
                     target.monthly_budget_usd = budget_val
+                    flash(request, f"บันทึกโควตาของ {target.email} แล้ว", "ok")
                 else:
                     flash(request, "งบรายเดือนต้องไม่ติดลบ", "warn")
             except Exception:
                 flash(request, "รูปแบบงบรายเดือนไม่ถูกต้อง", "warn")
-            else:
-                flash(request, f"บันทึกโควตาของ {target.email} แล้ว", "ok")
         elif action == "verify":
             target.email_verified = True
             flash(request, f"ยืนยันอีเมลให้ {target.email} แล้ว", "ok")
@@ -1990,7 +1994,7 @@ def admin_update_user(
         db.close()
 
 
-@app.get("/media/public/{exp}/{sig}/{rel_path:path}")
+@app.api_route("/media/public/{exp}/{sig}/{rel_path:path}", methods=["GET", "HEAD"])
 def public_media(exp: int, sig: str, rel_path: str):
     from app.services.social_publisher import verify_public_media
 
@@ -2213,7 +2217,7 @@ def video_delete_files(request: Request, episode_id: int, csrf: str = Form("")):
         db.close()
 
 
-@app.get("/media/{rel_path:path}")
+@app.api_route("/media/{rel_path:path}", methods=["GET", "HEAD"])
 def media(request: Request, rel_path: str):
     db = db_session()
     try:
@@ -2231,7 +2235,9 @@ def media(request: Request, rel_path: str):
             except ValueError:
                 return JSONResponse({"error": "forbidden"}, status_code=403)
             series = db.get(SeriesProject, series_id)
-            if series is None or series.user_id != user.id:
+            if series is None:
+                return JSONResponse({"error": "missing"}, status_code=404)
+            if series.user_id != user.id:
                 return JSONResponse({"error": "forbidden"}, status_code=403)
         if not target.is_file():
             if not nas_download_file(rel_path, target):

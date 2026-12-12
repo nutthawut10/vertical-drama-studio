@@ -83,7 +83,7 @@ section[id], [id] { scroll-margin-top: calc(var(--nav-h) + 16px); }
 }
 .nav-links {
   display: flex; gap: 4px; align-items: center; font-size: 13px; font-weight: 600;
-  overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none;
+  min-width: 0; overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none;
 }
 .nav-links::-webkit-scrollbar { display: none; }
 .nav-links a, .nav-links form { flex: 0 0 auto; white-space: nowrap; }
