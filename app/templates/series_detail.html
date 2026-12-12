@@ -90,12 +90,22 @@
   </section>
 
   <article class="ios-card">
-    <h2 style="margin:0 0 10px">ตอนทั้งหมด ({{ episodes|length }})</h2>
+    {% set ns = namespace(sec=0) %}
+    {% for ep in episodes %}{% for sc in ep.scenes %}{% set ns.sec = ns.sec + (sc.duration_sec or 0) %}{% endfor %}{% endfor %}
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <h2 style="margin:0">ตอนทั้งหมด ({{ episodes|length }})</h2>
+      <span class="badge gray">ความยาวรวม ~{{ (ns.sec / 60)|round(1) }} นาที</span>
+    </div>
     {% for episode in episodes %}
+      {% set ep_ns = namespace(sec=0) %}
+      {% for sc in episode.scenes %}{% set ep_ns.sec = ep_ns.sec + (sc.duration_sec or 0) %}{% endfor %}
       <a class="scene-link" href="/studio/episodes/{{ episode.id }}">
         <div class="row" style="justify-content:space-between">
           <strong>{{ episode.title }}</strong>
-          <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}">{{ status_labels.get(episode.status, episode.status) }}</span>
+          <div class="row" style="gap:6px">
+            <span class="tiny">{{ (ep_ns.sec / 60)|round(1) }} นาที</span>
+            <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}">{{ status_labels.get(episode.status, episode.status) }}</span>
+          </div>
         </div>
         {% if episode.cliffhanger_hook %}<div class="tiny" style="margin-top:2px">{{ episode.cliffhanger_hook }}</div>{% endif %}
       </a>
