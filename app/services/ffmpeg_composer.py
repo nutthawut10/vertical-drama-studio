@@ -354,6 +354,9 @@ def upscale_and_match(
             pad_sec = target - stretched
             vf_parts.append(f"tpad=stop_mode=clone:stop_duration={pad_sec:.3f}")
     vf_parts.append("fps=30")
+    # film grain + soft vignette ลดความ "เนียนเกินจริง" แบบ AI ให้ดูเป็นฟุตเทจกล้องจริง
+    vf_parts.append("noise=alls=3:allf=t")
+    vf_parts.append("vignette=angle=PI/6")
     tmp = dest.with_suffix(".upscaled.mp4")
     _run(
         [

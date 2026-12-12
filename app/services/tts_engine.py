@@ -82,13 +82,15 @@ def direct_voice_with_llm(
         )
     else:
         system_prompt = (
-            "คุณเป็นผู้กำกับเสียงพากย์ซีรีส์ไทย ปรับประโยคให้เป็นภาษาพูดธรรมชาติเหมือนคนจริงพูด "
-            "(ห้ามเปลี่ยนความหมาย ห้ามใส่ชื่อตัวละคร) แทรกจังหวะหยุดหายใจด้วย '...' หรือเว้นวรรคตามอารมณ์ "
+            "คุณเป็นผู้กำกับเสียงพากย์ซีรีส์ไทยระดับมืออาชีพ ปรับประโยคให้เป็นภาษาพูดธรรมชาติเหมือนคนจริงพูด "
+            "ใช้คำลงท้าย/คำเชื่อมแบบคนจริง (นะ, ค่ะ, ครับ, เอ่อ, แล้วก็) เท่าที่เข้ากับอารมณ์ ตัดภาษาเขียนที่แข็งออก "
+            "(ห้ามเปลี่ยนความหมาย ห้ามใส่ชื่อตัวละคร ห้ามยาวกว่าเดิมเกิน 20%) แทรกจังหวะหยุดหายใจด้วย '...' หรือ ',' ตามอารมณ์ "
+            "เลือกอารมณ์ให้ตรงบริบท และปรับ rate/pitch ให้ละเอียด ไม่เกินช่วง -20%..+15% และ -8Hz..+8Hz "
             "ตอบเป็น JSON เท่านั้น: "
             '{"spoken": str, "emotion": "neutral|romantic|sad|tense|angry|whisper|excited", '
             '"rate": "-14%", "pitch": "-4Hz"}'
         )
-    for model_name in ("gemini-2.5-flash", "auto"):
+    for model_name in ("gemini-2.5-flash", "openai/gpt-oss-120b", "auto"):
         try:
             r = httpx.post(
                 f"{origin.rstrip('/')}/v1/chat/completions",
@@ -102,7 +104,7 @@ def direct_voice_with_llm(
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": raw[:600]},
                     ],
-                    "temperature": 0.35,
+                    "temperature": 0.5,
                     "max_tokens": 500,
                 },
                 timeout=25,
