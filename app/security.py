@@ -13,11 +13,11 @@ from app.models import User
 
 def active_providers() -> tuple[str, ...]:
     if settings.openrouter_enabled:
-        return ("ai_gateway", "openrouter", "elevenlabs", "tiktok", "youtube", "meta")
-    return ("ai_gateway", "elevenlabs", "tiktok", "youtube", "meta")
+        return ("ai_gateway", "gemini", "openrouter", "elevenlabs", "tiktok", "youtube", "meta")
+    return ("ai_gateway", "gemini", "elevenlabs", "tiktok", "youtube", "meta")
 
 
-PROVIDERS = ("ai_gateway", "openrouter", "elevenlabs", "tiktok", "youtube", "meta")
+PROVIDERS = ("ai_gateway", "gemini", "openrouter", "elevenlabs", "tiktok", "youtube", "meta")
 PLAN_SERIES_LIMIT = {"free": 1, "creator": 10, "studio": 50}
 PLAN_QUEUE_LIMIT = {"free": 1, "creator": 3, "studio": 8}
 

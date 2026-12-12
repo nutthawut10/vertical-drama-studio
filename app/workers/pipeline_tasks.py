@@ -277,7 +277,7 @@ def _render_scenes(job_id: int) -> None:
             raise RuntimeError("ตอนนี้ยังไม่มีฉากให้เรนเดอร์")
         secrets = {
             name: _user_secret(db, series.user_id, name)
-            for name in ("openrouter", "ai_gateway", "elevenlabs")
+            for name in ("openrouter", "ai_gateway", "elevenlabs", "gemini")
         }
         voices = {c.id: c.voice_id for c in series.characters}
         voices_names = {c.id: c.name for c in series.characters}
@@ -338,7 +338,7 @@ def _render_scenes(job_id: int) -> None:
             # Audio-First: สังเคราะห์เสียงพากย์ด้วย LLM Voice Director ก่อน แล้ววัดความยาวจริงเพื่อไม่ให้เสียงถูกตัดกลางประโยค
             sub_style = load_episode_subtitle_style(series.id, episode.id)
             voice_id = voices.get(scene.speaker_character_id) or "th-TH-PremwadeeNeural"
-            if sub_style.get("language") == "en" and not voice_id.lower().startswith("en-"):
+            if sub_style.get("language") == "en" and voice_id.lower().startswith("th-"):
                 voice_id = "en-US-GuyNeural" if "Niwat" in voice_id else "en-US-JennyNeural"
             spoken = synthesize(
                 scene.dialogue_text or "",
@@ -347,8 +347,9 @@ def _render_scenes(job_id: int) -> None:
                 secrets.get("elevenlabs", ""),
                 ai_gateway_key=secrets.get("ai_gateway", ""),
                 ai_gateway_url=settings.ai_gateway_url,
+                google_key=secrets.get("gemini", ""),
             )
-            voiced_ok = spoken.startswith("edge-tts") or spoken == "elevenlabs"
+            voiced_ok = spoken.startswith(("edge-tts", "google", "gateway-mms")) or spoken == "elevenlabs"
             audio_dur = probe_duration(audio) if voiced_ok else 0.0
             target_dur = max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0)
             target_dur = min(30.0, target_dur)
@@ -403,7 +404,7 @@ def _render_scenes(job_id: int) -> None:
             if spoken.startswith("edge-tts:"):
                 voice_label = f"พากย์เสียง AI ({spoken.split(':', 1)[1]})"
             else:
-                voice_label = {"elevenlabs": "พากย์ ElevenLabs", "edge-tts": "พากย์เสียงในเครื่อง", "silent": "ไม่มีเสียงพากย์"}.get(spoken, "")
+                voice_label = {"elevenlabs": "พากย์ ElevenLabs", "google-gemini": "พากย์ Google Gemini TTS", "gateway-mms": "พากย์ Colab GPU", "edge-tts": "พากย์เสียงในเครื่อง", "silent": "ไม่มีเสียงพากย์"}.get(spoken, "")
             scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
             scene.status = "completed"
             sigs[str(scene.id)] = sig

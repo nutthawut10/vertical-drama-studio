@@ -862,6 +862,7 @@ def vault_page(request: Request):
                 "provider": provider,
                 "label": {
                     "ai_gateway": "AI Gateway (LLM + Colab L4)",
+                    "gemini": "Google Gemini API (เสียงพากย์ TTS)",
                     "openrouter": "OpenRouter (ปิดใช้งานชั่วคราว)",
                     "elevenlabs": "ElevenLabs (เสียงพากย์)",
                     "tiktok": "TikTok",
@@ -872,6 +873,7 @@ def vault_page(request: Request):
                     "ai_gateway": "วางคีย์ sk-gw-... จาก ai.nutthawut.dev ใช้ทั้งเขียนบท LLM, แปลพรอมป์ และสร้างวิดีโอผ่าน Colab Pro+ L4 ฟรี",
                     "openrouter": "สำรองไว้สำหรับกรณีต้องการเปิดใช้งานภายหลัง (OPENROUTER_ENABLED=true)",
                     "elevenlabs": "ถ้าใส่คีย์ ระบบพากย์ด้วย ElevenLabs ถ้าเว้นว่างจะใช้เสียงไทย Edge-TTS ในเครื่องฟรี",
+                    "gemini": "คีย์จาก Google AI Studio ใช้ทำเสียงพากย์ Gemini TTS (เลือกเสียง Google ในหน้าตัวละคร) งานวิดีโอยังใช้ Colab",
                     "tiktok": "วางโทเคน OAuth ของบัญชี TikTok หรือคัดลอกแคปชันจากหน้าห้องตัดต่อไปโพสต์เองได้เลย",
                     "youtube": "กดเชื่อมช่อง YouTube ผ่าน OAuth เพื่อโพสต์ Shorts อัตโนมัติ",
                     "meta": "วางโทเคนที่เข้าถึงเพจและบัญชี Instagram ธุรกิจ",

@@ -54,6 +54,10 @@ VOICE_OPTIONS = [
     ("en-US-AriaNeural", "English Female · Aria (Expressive)", "en"),
     ("en-US-GuyNeural", "English Male · Guy", "en"),
     ("en-US-AndrewNeural", "English Male · Andrew (Warm)", "en"),
+    ("google-kore", "ไทย หญิง · Google Gemini Kore (น่าเชื่อถือ)", "th"),
+    ("google-leda", "ไทย หญิง · Google Gemini Leda (อ่อนโยน)", "th"),
+    ("google-puck", "ไทย ชาย · Google Gemini Puck (สดใส)", "th"),
+    ("google-charon", "ไทย ชาย · Google Gemini Charon (ทุ้มนุ่ม)", "th"),
     ("gateway-th", "ไทย · Colab GPU (MMS-TTS ผ่าน AI Gateway)", "th"),
     ("gateway-en", "English · Colab GPU (MMS-TTS via AI Gateway)", "en"),
 ]
@@ -62,6 +66,65 @@ VOICE_OPTIONS = [
 def _lang_for_voice(voice: str) -> str:
     v = str(voice or "").lower()
     return "en" if v.startswith("en-") or v == "gateway-en" else "th"
+
+
+_GEMINI_EMOTION_STYLE = {
+    "neutral": "in a natural, conversational tone",
+    "romantic": "softly and tenderly, with warmth",
+    "sad": "sadly, with a trembling, heavy voice",
+    "tense": "tensely, quick and controlled, with suppressed fear",
+    "angry": "coldly furious, low and sharp",
+    "whisper": "in a hushed whisper",
+    "excited": "excitedly, bright and energetic",
+}
+
+
+def _google_tts(api_key: str, text: str, voice: str, lang: str, emotion: str, destination: Path) -> bool:
+    """Gemini TTS (generativelanguage API) -> PCM 24kHz -> MP3. รับ style prompt ได้ จึงใส่อารมณ์ได้."""
+    import base64
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not api_key.strip() or not ffmpeg:
+        return False
+    name = (voice.split("-", 1)[1] if "-" in voice else "kore").capitalize()
+    style = _GEMINI_EMOTION_STYLE.get(emotion, _GEMINI_EMOTION_STYLE["neutral"])
+    language = "Thai" if lang == "th" else "English"
+    prompt = f"Say the following {language} line like a real actor in a live-action drama, {style}. Natural pauses, no reading-aloud tone: {text}"
+    for model in ("gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"):
+        try:
+            r = httpx.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"},
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {
+                        "responseModalities": ["AUDIO"],
+                        "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": name}}},
+                    },
+                },
+                timeout=90,
+            )
+            if r.status_code != 200:
+                continue
+            parts = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])
+            b64 = (parts[0].get("inlineData") or {}).get("data")
+            if not b64:
+                continue
+            pcm = destination.with_suffix(".g.pcm")
+            pcm.write_bytes(base64.b64decode(b64))
+            try:
+                subprocess.run(
+                    [ffmpeg, "-y", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(pcm),
+                     "-c:a", "libmp3lame", "-b:a", "160k", str(destination)],
+                    check=True, capture_output=True,
+                )
+            finally:
+                pcm.unlink(missing_ok=True)
+            if destination.exists() and destination.stat().st_size > 0:
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def _gateway_tts(text: str, lang: str, key: str, origin: str, destination: Path, speed: float = 1.0) -> bool:
@@ -320,6 +383,7 @@ def synthesize(
     eleven_key: str = "",
     ai_gateway_key: str = "",
     ai_gateway_url: str = "https://ai.nutthawut.dev",
+    google_key: str = "",
 ) -> str:
     """สร้างไฟล์เสียงพากย์แบบธรรมชาติด้วย LLM Voice Director + Audio Mastering."""
     raw_spoken = _spoken_text(text)
@@ -330,6 +394,11 @@ def synthesize(
     lang = _lang_for_voice(voice)
     spoken, emotion, rate, pitch = direct_voice_with_llm(raw_spoken, ai_gateway_key, ai_gateway_url, language=lang)
 
+    if str(voice or "").startswith("google-"):
+        if _google_tts(google_key, spoken, voice, lang, emotion, destination):
+            _master_voice(destination)
+            return "google-gemini"
+        voice = "th-TH-PremwadeeNeural" if lang == "th" else "en-US-JennyNeural"  # fallback
     if str(voice or "").startswith("gateway-"):
         if _gateway_tts(spoken, lang, ai_gateway_key, ai_gateway_url, destination):
             _master_voice(destination)
