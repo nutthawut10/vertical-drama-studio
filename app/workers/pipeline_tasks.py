@@ -302,12 +302,22 @@ def _render_scenes(job_id: int) -> None:
             else:
                 actual += scene.scene_cost_usd or 0
             voice_id = voices.get(scene.speaker_character_id) or "th-TH-PremwadeeNeural"
-            spoken = synthesize(scene.dialogue_text or "", voice_id, audio, secrets.get("elevenlabs", ""))
-            voiced_ok = spoken in {"edge-tts", "elevenlabs"}
+            spoken = synthesize(
+                scene.dialogue_text or "",
+                voice_id,
+                audio,
+                secrets.get("elevenlabs", ""),
+                ai_gateway_key=secrets.get("ai_gateway", ""),
+                ai_gateway_url=settings.ai_gateway_url,
+            )
+            voiced_ok = spoken.startswith("edge-tts") or spoken == "elevenlabs"
             mix_voice(raw, audio if voiced_ok else None, voiced)
             scene.clip_path = str(voiced)
             scene.audio_path = str(audio) if voiced_ok else None
-            voice_label = {"elevenlabs": "พากย์ ElevenLabs", "edge-tts": "พากย์เสียงในเครื่อง", "silent": "ไม่มีเสียงพากย์"}.get(spoken, "")
+            if spoken.startswith("edge-tts:"):
+                voice_label = f"พากย์เสียง AI ({spoken.split(':', 1)[1]})"
+            else:
+                voice_label = {"elevenlabs": "พากย์ ElevenLabs", "edge-tts": "พากย์เสียงในเครื่อง", "silent": "ไม่มีเสียงพากย์"}.get(spoken, "")
             scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
             scene.status = "completed"
             progress = 30 + int(50 * index / total)

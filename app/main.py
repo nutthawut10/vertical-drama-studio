@@ -1216,9 +1216,24 @@ def delete_series(request: Request, series_id: int, csrf: str = Form("")):
         series = _own_series(db, user, series_id)
         if series is None or (series.user_id != user.id and user.role != "admin"):
             return RedirectResponse("/studio", status_code=303)
+        title = series.title
+        # ลบไฟล์วิดีโอทั้งหมดของซีรีส์ทั้งในเครื่องและบน NAS
+        for ep in series.episodes:
+            for path_str in (ep.final_video_9_16, ep.final_video_4_5, ep.final_video_16_9):
+                rel = _rel(path_str)
+                if rel:
+                    nas_delete_file(rel)
+            for sc in ep.scenes:
+                for p in (sc.clip_path, sc.audio_path):
+                    rel = _rel(p)
+                    if rel:
+                        nas_delete_file(rel)
+        series_dir = settings.storage_path / f"series_{series.id}"
+        if series_dir.exists():
+            shutil.rmtree(series_dir, ignore_errors=True)
         db.delete(series)
         db.commit()
-        flash(request, "ลบเรื่องแล้ว", "ok")
+        flash(request, f"ลบซีรีส์ \"{title}\" และไฟล์วิดีโอทั้งหมดเรียบร้อยแล้ว", "ok")
         return RedirectResponse("/studio", status_code=303)
     finally:
         db.close()
