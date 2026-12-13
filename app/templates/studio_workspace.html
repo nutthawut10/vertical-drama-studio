@@ -275,7 +275,7 @@
     <details class="compact-panel" id="audio-panel">
       <summary>🎵 ดนตรีประกอบ (BGM Auto-Duck) &amp; ความต่อเนื่องภาพ</summary>
       <div class="panel-body">
-        {% set acfg = audio_settings|default({'bgm_mood':'none','bgm_volume':0.16,'auto_duck':True,'chain_frames':True}) %}
+        {% set acfg = audio_settings|default({'bgm_mood':'none','bgm_volume':0.16,'auto_duck':True,'chain_frames':True,'sfx_enabled':True,'lip_sync':False}) %}
         <form method="post" action="/studio/episodes/{{ episode.id }}/audio-settings">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <div class="grid-2">
@@ -292,7 +292,7 @@
               <input id="bgm-vol" name="bgm_volume" type="number" step="0.02" min="0" max="0.5" value="{{ acfg.bgm_volume }}">
             </div>
           </div>
-          <div class="row" style="gap:16px;margin:4px 0 10px">
+          <div class="row" style="gap:14px;margin:4px 0 10px;flex-wrap:wrap">
             <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
               <input type="checkbox" name="auto_duck" value="1" {% if acfg.auto_duck %}checked{% endif %} style="width:auto">
               <span>Auto-Ducking (หรี่เพลงอัตโนมัติเวลาพูด)</span>
@@ -301,11 +301,74 @@
               <input type="checkbox" name="chain_frames" value="1" {% if acfg.chain_frames %}checked{% endif %} style="width:auto">
               <span>Last-Frame Chaining (ต่อเฟรมสุดท้ายไปช็อตถัดไป)</span>
             </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
+              <input type="checkbox" name="sfx_enabled" value="1" {% if acfg.get('sfx_enabled', True) %}checked{% endif %} style="width:auto">
+              <span>SFX บรรยากาศอัตโนมัติ</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
+              <input type="checkbox" name="lip_sync" value="1" {% if acfg.get('lip_sync', False) %}checked{% endif %} style="width:auto">
+              <span>Lip-Sync Close-up (Colab)</span>
+            </label>
           </div>
           <button class="btn-ios-primary btn-small" type="submit">บันทึกเสียง &amp; ความต่อเนื่อง</button>
         </form>
+        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--ios-line)">
+          <div class="row" style="justify-content:space-between;gap:6px;margin-bottom:6px">
+            <strong style="font-size:12.5px">อัปโหลดไฟล์ BGM เอง (MP3/WAV)</strong>
+            {% if has_custom_bgm|default(False) %}
+              <span class="badge green">✓ มีไฟล์ BGM เองแล้ว</span>
+            {% endif %}
+          </div>
+          <form method="post" action="/studio/episodes/{{ episode.id }}/upload-bgm" enctype="multipart/form-data" class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="file" name="bgm_file" accept="audio/*" aria-label="เลือกไฟล์ดนตรีประกอบ MP3 หรือ WAV" required style="flex:1 1 180px;min-width:0;max-width:100%;font-size:12px;padding:5px 8px">
+            <button class="btn-ios-quiet btn-small" type="submit">อัปโหลด BGM</button>
+          </form>
+        </div>
       </div>
     </details>
+
+    {% set ep_pack = export_pack|default(None) %}
+    <section class="ios-card" id="teaser-card" aria-label="Teaser และ Export Pack" style="padding:12px 16px">
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <strong style="font-size:13.5px">🎬 Teaser 15–30 วิ &amp; Export Pack</strong>
+        <form method="post" action="/studio/episodes/{{ episode.id }}/teaser" style="margin:0">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn-ios-primary btn-small" type="submit" {% if not scenes %}disabled{% endif %}>สร้าง Teaser &amp; ชุดโพสต์</button>
+        </form>
+      </div>
+      {% if ep_pack %}
+        {% set t_vid = ep_pack.get('teaser_video_url') or ep_pack.get('teaser_url') or (('/media/' ~ (ep_pack.get('teaser_video_rel') or ep_pack.get('teaser_rel'))) if (ep_pack.get('teaser_video_rel') or ep_pack.get('teaser_rel')) else '') %}
+        {% set t_img = ep_pack.get('teaser_thumb_url') or ep_pack.get('thumb_url') or (('/media/' ~ (ep_pack.get('teaser_thumb_rel') or ep_pack.get('thumb_rel'))) if (ep_pack.get('teaser_thumb_rel') or ep_pack.get('thumb_rel')) else '') %}
+        <div class="grid-2 mt-12" style="align-items:start">
+          {% if t_vid %}
+            <div style="background:#0f172a;border-radius:10px;overflow:hidden;border:1px solid var(--ios-line)">
+              <video controls preload="none" playsinline aria-label="วิดีโอ Teaser ตอน {{ episode.title }}" src="{{ t_vid }}" style="width:100%;max-height:240px;display:block;object-fit:contain"></video>
+            </div>
+          {% endif %}
+          <div style="display:grid;gap:8px;min-width:0">
+            {% if t_img %}
+              <img src="{{ t_img }}" alt="ภาพปก Teaser {{ episode.title }}" loading="lazy" style="width:100%;max-height:150px;object-fit:cover;border-radius:8px;border:1px solid var(--ios-line)">
+            {% endif %}
+            {% set pack_tags = ep_pack.get('hashtags') %}
+            {% set tags_text = (pack_tags|join(' ')) if (pack_tags is iterable and pack_tags is not string) else (pack_tags or '') %}
+            {% set full_cap = ((ep_pack.get('caption') or '') ~ ('\n' ~ tags_text if tags_text else ''))|trim %}
+            {% if full_cap %}
+              <div class="field" style="margin-bottom:0">
+                <label for="teaser-cap-copy">แคปชัน &amp; แฮชแท็กสำหรับโพสต์</label>
+                <textarea id="teaser-cap-copy" readonly style="min-height:66px">{{ full_cap }}</textarea>
+                <div class="row mt-8" style="gap:6px">
+                  <button type="button" class="btn-ios-quiet btn-small" data-copy-target="teaser-cap-copy">คัดลอกชุดโพสต์</button>
+                  {% if t_vid %}<a class="btn-ios-quiet btn-small" href="{{ t_vid }}" download>ดาวน์โหลด Teaser</a>{% endif %}
+                </div>
+              </div>
+            {% endif %}
+          </div>
+        </div>
+      {% else %}
+        <p class="tiny" style="margin:6px 0 0">รวมช็อตเด็ด 3–5 ฉากเป็นคลิป Teaser แนวตั้ง พร้อมภาพปกและแคปชันสำหรับ TikTok / Reels / Shorts</p>
+      {% endif %}
+    </section>
 
     <section class="ios-card" id="hook-card" style="padding:12px 16px">
       <div class="row" style="justify-content:space-between;gap:8px">
@@ -387,11 +450,15 @@
         </div>
       {% endif %}
       {% set aud_rel = (scene_audios|default({})).get(scene.id) %}
+      {% set sb_url = (storyboard_images|default({})).get(scene.id) %}
       <div class="row" style="gap:6px;margin:0 0 8px;flex-wrap:wrap;align-items:center">
         <button type="button" class="btn-ios-quiet btn-small btn-voice-preview" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/preview-voice" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">🎧 ฟังเสียงพากย์ฉากนี้</button>
         <audio id="voice-audio-{{ scene.id }}" controls preload="none" {% if aud_rel %}src="/media/{{ aud_rel }}"{% else %}style="display:none"{% endif %} style="height:28px;width:min(240px,100%);max-width:100%"></audio>
         <span id="voice-meta-{{ scene.id }}" class="tiny"></span>
+        <button type="button" class="btn-ios-quiet btn-small btn-gen-storyboard-img" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-image" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">🖼 เจนภาพ Storyboard</button>
+        <span id="sb-meta-{{ scene.id }}" class="tiny"></span>
       </div>
+      <img id="sb-img-{{ scene.id }}" alt="ภาพ Storyboard ฉาก {{ scene.scene_order }}" loading="lazy" {% if sb_url %}src="{{ sb_url }}" style="width:100%;max-height:220px;object-fit:contain;border-radius:10px;border:1px solid var(--ios-line);margin:0 0 10px;background:#0f172a"{% else %}style="display:none;width:100%;max-height:220px;object-fit:contain;border-radius:10px;border:1px solid var(--ios-line);margin:0 0 10px;background:#0f172a"{% endif %}>
       {% set vers = (scene_versions|default({})).get(scene.id) %}
       {% if vers %}
         <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/restore-version" class="row" style="gap:6px;margin:0 0 8px;align-items:center;flex-wrap:wrap">

@@ -91,6 +91,9 @@ from app.services.subtitle_style import (
     load_episode_subtitle_style,
     save_episode_subtitle_style,
 )
+from app.services.location_bible import list_locations
+from app.services.ops_notify import disk_usage_summary, load_notify_settings
+from app.services.teaser_export import load_export_pack
 from app.services.tts_engine import VOICE_OPTIONS
 from app.services.video_providers import VIDEO_PROVIDERS, estimate_scene_cost, provider_choices
 from app.workers.pipeline_tasks import start_worker, stop_worker
@@ -873,6 +876,7 @@ def dashboard(request: Request):
             queued_count=queued_count,
             gateway=_gateway_status(db, user),
             platforms=PLATFORM_LABELS,
+            disk_info=disk_usage_summary(),
         )
     finally:
         db.close()
@@ -917,7 +921,14 @@ def vault_page(request: Request):
                 "stored": row is not None,
                 "valid": bool(row and row.is_valid),
             })
-        return render_page(request, "vault.html", db, cards=cards, gateway=_gateway_status(db, user))
+        return render_page(
+            request,
+            "vault.html",
+            db,
+            cards=cards,
+            gateway=_gateway_status(db, user),
+            notify_cfg=load_notify_settings(user.id),
+        )
     finally:
         db.close()
 
@@ -1257,6 +1268,7 @@ def series_detail(request: Request, series_id: int):
             episodes=episodes,
             sheets=sheets,
             role_labels=_ROLE_LABELS,
+            locations=list_locations(series.id),
         )
     finally:
         db.close()
@@ -1801,9 +1813,14 @@ def workspace(request: Request, episode_id: int):
         scene_clips = {}
         scene_audios = {}
         scene_versions = {}
+        storyboard_images = {}
         from app.services.bgm_engine import BGM_MOODS, load_episode_audio_settings
         from app.services.clip_versions import list_clip_versions
         from app.services.hook_scorer import load_hook_score
+
+        ep_folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
+        has_custom_bgm = (ep_folder / "custom_bgm.mp3").is_file()
+        export_pack = load_export_pack(episode.series_id, episode.id)
 
         for sc in scenes:
             rel_clip = _rel(sc.clip_path) if sc.clip_path and Path(sc.clip_path).is_file() else ""
@@ -1815,6 +1832,11 @@ def workspace(request: Request, episode_id: int):
             vers = list_clip_versions(episode.series_id, episode.id, sc.id)
             if vers:
                 scene_versions[sc.id] = vers
+            sb_path = ep_folder / f"storyboard_scene_{sc.id}.png"
+            if sb_path.is_file():
+                rel_sb = _rel(str(sb_path))
+                if rel_sb:
+                    storyboard_images[sc.id] = f"/media/{rel_sb}?v={int(sb_path.stat().st_mtime)}"
         # Estimate GPU render time only for approved scenes needing generation
         pending_shots = sum(
             max(1, int((max(2, s.duration_sec or 4) + 4.4) // 4.5))
@@ -1855,6 +1877,9 @@ def workspace(request: Request, episode_id: int):
             scene_clips=scene_clips,
             scene_audios=scene_audios,
             scene_versions=scene_versions,
+            storyboard_images=storyboard_images,
+            has_custom_bgm=has_custom_bgm,
+            export_pack=export_pack,
             audio_settings=load_episode_audio_settings(episode.series_id, episode.id),
             bgm_moods=BGM_MOODS,
             hook_score=load_hook_score(episode.series_id, episode.id),

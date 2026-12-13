@@ -5,7 +5,7 @@ import json
 import threading
 import time
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -31,6 +31,7 @@ from app.services.llm_scriptwriter import (
     write_episode_with_openrouter,
 )
 from app.services.remote_video import try_download_remote
+from app.services.sfx_engine import detect_scene_sfx, mix_sfx_into_clip
 from app.services.social_publisher import build_caption, key_name_for, publish
 from app.services.tts_engine import synthesize, voice_display_label, voice_sample_path_for, voice_sample_ref_text
 from app.services.video_providers import VIDEO_PROVIDERS
@@ -42,6 +43,111 @@ _CANCEL_STEPS = {"cancelling", "cancelled"}
 _CANCEL_NOTE = "ยกเลิกโดยผู้ใช้"
 _PENDING_APPROVAL_NOTE = "รออนุมัติ"
 _last_db_check: dict[int, float] = {}
+_last_auto_resume_ts: float = 0.0
+
+
+def _match_location(series_id: int, visual_prompt: str) -> str:
+    try:
+        from app.services.location_bible import match_location_prompt
+
+        return str(match_location_prompt(series_id, visual_prompt) or "").strip()
+    except Exception:
+        return ""
+
+
+def _notify_user(user_id: int | None, title: str, message: str) -> None:
+    if not user_id:
+        return
+    try:
+        from app.services.ops_notify import send_notification
+
+        send_notification(int(user_id), title, message)
+    except Exception:
+        pass
+
+
+def _auto_resume_offline_episodes() -> None:
+    """Every ~60s, auto-enqueue episodes that failed due to Colab offline in the last 12h once Colab is back online."""
+    global _last_auto_resume_ts
+    now = time.monotonic()
+    if now - _last_auto_resume_ts < 60.0:
+        return
+    _last_auto_resume_ts = now
+
+    import httpx
+
+    db = SessionLocal()
+    try:
+        cutoff = datetime.utcnow() - timedelta(hours=12)
+        candidates = (
+            db.query(RenderJob)
+            .join(Episode, RenderJob.episode_id == Episode.id)
+            .filter(
+                RenderJob.current_step == "failed",
+                RenderJob.completed_at >= cutoff,
+                RenderJob.error_log.isnot(None),
+                RenderJob.error_log.contains("ออฟไลน์"),
+                Episode.status == "failed",
+            )
+            .order_by(RenderJob.id.desc())
+            .limit(12)
+            .all()
+        )
+        if not candidates:
+            return
+        # Deduplicate by episode_id (keep most recent failed job)
+        by_ep: dict[int, RenderJob] = {}
+        for job in candidates:
+            by_ep.setdefault(job.episode_id, job)
+
+        online_cache: dict[int, bool] = {}
+        resumed = 0
+        for ep_id, failed_job in by_ep.items():
+            busy = (
+                db.query(RenderJob)
+                .filter(RenderJob.episode_id == ep_id, RenderJob.completed_at.is_(None))
+                .first()
+            )
+            if busy is not None:
+                continue
+            episode = failed_job.episode
+            if episode is None or episode.series is None:
+                continue
+            uid = episode.series.user_id
+            if uid not in online_cache:
+                key = _user_secret(db, uid, "ai_gateway")
+                is_online = False
+                if key:
+                    try:
+                        r = httpx.get(
+                            f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/status",
+                            headers={"Authorization": f"Bearer {key}"},
+                            timeout=6,
+                        )
+                        if r.status_code == 200:
+                            is_online = bool((r.json() or {}).get("online"))
+                    except Exception:
+                        is_online = False
+                online_cache[uid] = is_online
+            if not online_cache[uid]:
+                continue
+            db.add(
+                RenderJob(
+                    episode_id=ep_id,
+                    current_step="queued",
+                    progress_percent=0,
+                    target_scene_id=failed_job.target_scene_id,
+                    celery_task_id=failed_job.celery_task_id or "colab-gpu:ss_cinema",
+                )
+            )
+            episode.status = "queued"
+            resumed += 1
+        if resumed:
+            db.commit()
+    except Exception:
+        db.rollback()
+    finally:
+        db.close()
 
 
 class NonRetryableError(RuntimeError):
@@ -196,6 +302,7 @@ def _loop() -> None:
     while not _stop.wait(2):
         try:
             _publish_due()
+            _auto_resume_offline_episodes()
             job_id = _claim_next()
             if job_id:
                 execute_job(job_id)
@@ -533,6 +640,14 @@ def _render_scenes(job_id: int) -> None:
             scene_prompt = (scene.visual_prompt or "").strip() or (
                 "Vertical 9:16 cinematic live-action Thai drama scene, " + (scene.dialogue_text or "").strip()[:200]
             ).strip(" ,")
+            loc_prompt = _match_location(series.id, scene_prompt)
+            combined_appearance = appearances.get(resolved_cid, "")
+            if loc_prompt:
+                combined_appearance = (
+                    f"{combined_appearance}. Location set lock: {loc_prompt}"
+                    if combined_appearance
+                    else f"Location set lock: {loc_prompt}"
+                )
             if local_only:
                 ok, note = False, "พรีวิวในเครื่อง ไม่ได้เรียก API"
             elif use_colab:
@@ -542,7 +657,7 @@ def _render_scenes(job_id: int) -> None:
                     prompt=scene_prompt,
                     duration_sec=target_dur,
                     destination=raw,
-                    appearance_notes=appearances.get(resolved_cid, ""),
+                    appearance_notes=combined_appearance,
                     reference_image_path=ref_images.get(resolved_cid),
                     aspect_ratio="9:16",
                     quality=quality,
@@ -581,6 +696,10 @@ def _render_scenes(job_id: int) -> None:
             if voiced.is_file():
                 archive_clip_version(series.id, episode.id, scene.id, voiced)
             mix_voice(raw, audio if voiced_ok else None, voiced)
+            if audio_cfg.get("sfx_enabled", True) and not local_only:
+                sfx_name = detect_scene_sfx(scene.dialogue_text or "", scene_prompt)
+                if sfx_name:
+                    mix_sfx_into_clip(voiced, sfx_name, volume=0.20)
             scene.clip_path = str(voiced)
             scene.audio_path = str(audio) if voiced_ok else None
             voice_label = voice_display_label(spoken, voice_id)
@@ -654,6 +773,7 @@ def _merge(job_id: int) -> None:
                 str(audio_cfg["bgm_mood"]),
                 float(audio_cfg.get("bgm_volume", 0.16)),
                 bool(audio_cfg.get("auto_duck", True)),
+                custom_bgm_path=folder / "custom_bgm.mp3",
             )
         export_ratios(master, out_4_5, out_16_9)
         episode.final_video_9_16 = str(master)
@@ -686,7 +806,15 @@ def _finish(job_id: int) -> None:
         job.completed_at = datetime.utcnow()
         job.error_log = None
         job.episode.status = "ready"
+        uid = job.episode.series.user_id if job.episode and job.episode.series else None
+        ep_title = job.episode.title if job.episode else f"Episode #{job.episode_id}"
+        ep_num = job.episode.episode_number if job.episode else 0
         db.commit()
+        _notify_user(
+            uid,
+            f"เรนเดอร์เสร็จแล้ว: ตอนที่ {ep_num}",
+            f"ตอน '{ep_title}' เรนเดอร์เสร็จสมบูรณ์พร้อมตรวจสอบและเผยแพร่แล้ว",
+        )
     finally:
         db.close()
 
@@ -712,7 +840,18 @@ def _fail_or_retry(job_id: int, exc: Exception) -> None:
             job.current_step = "failed"
             job.completed_at = datetime.utcnow()
             job.episode.status = "failed"
+        notify_fail = job.current_step == "failed"
+        uid = job.episode.series.user_id if job.episode and job.episode.series else None
+        ep_title = job.episode.title if job.episode else f"Episode #{job.episode_id}"
+        ep_num = job.episode.episode_number if job.episode else 0
+        err_summary = (job.error_log or str(exc))[:240]
         db.commit()
+        if notify_fail:
+            _notify_user(
+                uid,
+                f"เรนเดอร์ไม่สำเร็จ: ตอนที่ {ep_num}",
+                f"ตอน '{ep_title}' ล้มเหลว: {err_summary}",
+            )
     finally:
         db.close()
 

@@ -9,8 +9,19 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/ios-theme.css?v={{ asset_v }}-ui5">
-  <script>document.documentElement.className=document.documentElement.className.replace("no-js","js");</script>
+  <link rel="stylesheet" href="/static/css/ios-theme.css?v={{ asset_v }}-ui6">
+  <script>
+    (function(){
+      var d=document.documentElement;
+      d.className=d.className.replace("no-js","js");
+      try{
+        var t=localStorage.getItem("studio_theme");
+        if(t==="dark"||(!t&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches)){
+          d.dataset.theme="dark";
+        }
+      }catch(e){}
+    })();
+  </script>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 </head>
 <body>
@@ -36,6 +47,7 @@
       </nav>
       <div class="nav-actions">
         <a href="/settings/vault" class="colab-pill is-offline" id="nav-colab-pill" title="สถานะ Colab GPU">⚪ Colab</a>
+        <button type="button" id="nav-theme-toggle" class="btn-ios-quiet btn-small" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง">🌙</button>
         <form method="post" action="/logout" class="nav-logout-form">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <button class="btn-ios-quiet btn-small nav-logout-btn" type="submit">ออก</button>
@@ -61,6 +73,7 @@
       </div>
     {% else %}
       <nav class="nav-actions" aria-label="เมนูหลัก">
+        <button type="button" id="nav-theme-toggle" class="btn-ios-quiet btn-small" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง">🌙</button>
         <a href="/login" class="btn-ios-primary btn-small"{% if active_path.startswith('/login') %} aria-current="page"{% endif %}>เข้าสตูดิโอ</a>
       </nav>
     {% endif %}
@@ -91,7 +104,7 @@
     </div>
   </footer>
 
-  <script src="/static/js/studio.js?v={{ asset_v }}-ui5" defer></script>
+  <script src="/static/js/studio.js?v={{ asset_v }}-ui6" defer></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

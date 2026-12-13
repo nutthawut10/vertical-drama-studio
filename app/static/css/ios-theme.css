@@ -1031,6 +1031,7 @@ body.modal-open { overflow: hidden; }
   .brand-mark { width: 25px; height: 25px; font-size: 12.5px; }
   .nav-actions { gap: 5px; }
   .colab-pill { padding: 3px 7px; font-size: 11px; }
+  #nav-theme-toggle { padding: 5px 8px; min-height: 36px; }
   .ios-card { padding: 10px; border-radius: 12px; }
   .btn-ios-primary, .btn-danger-solid, .nav-links a, .nav-toggle { min-height: 44px; }
   .nav-toggle { width: 44px; height: 44px; }
@@ -1053,6 +1054,183 @@ body.modal-open { overflow: hidden; }
   .aspect-btn { padding: 6px 9px; font-size: 12px; }
   .grid-4 { grid-template-columns: 1fr; }
 }
+/* ── Dark Mode Studio Theme ─────────────────────────────────────────────── */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --ios-bg: #0b0f17;
+  --ios-surface: #121826;
+  --ios-card: #121826;
+  --ios-glass: rgba(11, 15, 23, 0.86);
+  --ios-text: #f1f5f9;
+  --ios-muted: #94a3b8;
+  --ios-subtle: #94a3b8;
+  --ios-blue: #3b82f6;
+  --ios-blue-dark: #60a5fa;
+  --ios-blue-soft: rgba(59, 130, 246, 0.18);
+  --ios-blue-ring: rgba(59, 130, 246, 0.35);
+  --ios-green: #4ade80;
+  --ios-green-bg: rgba(34, 197, 94, 0.16);
+  --ios-orange: #fbbf24;
+  --ios-orange-bg: rgba(245, 158, 11, 0.18);
+  --ios-red: #f87171;
+  --ios-red-bg: rgba(239, 68, 68, 0.18);
+  --ios-line: #263147;
+  --ios-line-strong: #334155;
+  --ios-input-bg: #1a2234;
+  --ios-input-border: #263147;
+  --ios-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ios-shadow: 0 2px 6px rgba(0, 0, 0, 0.38), 0 8px 22px rgba(0, 0, 0, 0.28);
+  --ios-shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.52);
+}
+
+html[data-theme="dark"] .ios-navbar {
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+}
+html[data-theme="dark"] .brand-mark {
+  background: linear-gradient(145deg, #2563eb 0%, #1d4ed8 100%);
+}
+html[data-theme="dark"] .nav-links a:hover {
+  background: rgba(148, 163, 184, 0.12);
+}
+html[data-theme="dark"] .nav-toggle,
+html[data-theme="dark"] .btn-ios-quiet,
+html[data-theme="dark"] .aspect-btn,
+html[data-theme="dark"] #preview-speed,
+html[data-theme="dark"] .status-strip,
+html[data-theme="dark"] details.compact-panel,
+html[data-theme="dark"] .site-footer {
+  background: #1a2234;
+  color: var(--ios-text);
+  border-color: var(--ios-line);
+}
+html[data-theme="dark"] .btn-ios-quiet:hover:not(:disabled),
+html[data-theme="dark"] .nav-toggle:hover,
+html[data-theme="dark"] .aspect-btn:hover:not(:disabled),
+html[data-theme="dark"] details.compact-panel > summary:hover {
+  background: #232d42;
+  border-color: var(--ios-line-strong);
+  color: var(--ios-text);
+}
+html[data-theme="dark"] .aspect-btn.active {
+  background: var(--ios-blue);
+  color: #fff;
+  border-color: var(--ios-blue);
+}
+html[data-theme="dark"] .aspect-btn:disabled {
+  background: #121826;
+  color: #64748b;
+}
+html[data-theme="dark"] .btn-ios-danger {
+  border-color: rgba(248, 113, 113, 0.35);
+}
+html[data-theme="dark"] .btn-ios-danger:hover:not(:disabled) {
+  background: #dc2626;
+  color: #fff;
+  border-color: #dc2626;
+}
+html[data-theme="dark"] .btn-danger-solid {
+  background: #dc2626;
+  border-color: #ef4444;
+}
+html[data-theme="dark"] .btn-danger-solid:hover {
+  background: #b91c1c;
+}
+html[data-theme="dark"] .colab-pill.is-offline {
+  background: #1a2234;
+  color: #94a3b8;
+  border-color: var(--ios-line);
+}
+html[data-theme="dark"] .colab-pill.is-online {
+  border-color: rgba(74, 222, 128, 0.35);
+}
+html[data-theme="dark"] code {
+  background: #1a2234;
+  color: #e2e8f0;
+  border-color: var(--ios-line);
+}
+html[data-theme="dark"] input:hover:not(:disabled),
+html[data-theme="dark"] select:hover:not(:disabled),
+html[data-theme="dark"] textarea:hover:not(:disabled) {
+  border-color: #3b4b6b;
+}
+html[data-theme="dark"] input:focus,
+html[data-theme="dark"] select:focus,
+html[data-theme="dark"] textarea:focus {
+  background: #1e293b;
+  border-color: var(--ios-blue);
+}
+html[data-theme="dark"] input:disabled,
+html[data-theme="dark"] select:disabled,
+html[data-theme="dark"] textarea:disabled {
+  background: #111827;
+  color: #64748b;
+}
+html[data-theme="dark"] .empty-state {
+  background: #121826;
+  border-color: var(--ios-line-strong);
+}
+html[data-theme="dark"] .scene-link {
+  background: #1a2234;
+  border-color: var(--ios-line);
+}
+html[data-theme="dark"] .scene-link:hover {
+  background: #222d44;
+  border-color: rgba(96, 165, 250, 0.45);
+}
+html[data-theme="dark"] .badge.gray,
+html[data-theme="dark"] .step-pill,
+html[data-theme="dark"] .wf-chip,
+html[data-theme="dark"] .wf-step {
+  background: #1e293b;
+  color: #cbd5e1;
+}
+html[data-theme="dark"] .wf-step::before {
+  background: #334155;
+  color: #cbd5e1;
+}
+html[data-theme="dark"] .wf-step.is-done {
+  background: var(--ios-green-bg);
+  color: var(--ios-green);
+}
+html[data-theme="dark"] .wf-step.is-done::before {
+  background: #16a34a;
+  color: #fff;
+}
+html[data-theme="dark"] .wf-step.is-active {
+  background: var(--ios-blue-soft);
+  color: var(--ios-blue-dark);
+}
+html[data-theme="dark"] .progress {
+  background: #1e293b;
+}
+html[data-theme="dark"] .flash {
+  background: #121826;
+  color: var(--ios-text);
+  border-color: var(--ios-line);
+}
+html[data-theme="dark"] .flash.info { background: #132036; color: #dbeafe; }
+html[data-theme="dark"] .flash.ok { background: #0f261b; color: #bbf7d0; }
+html[data-theme="dark"] .flash.warn { background: #2b210d; color: #fde68a; }
+html[data-theme="dark"] .flash.danger { background: #2c1317; color: #fecaca; }
+html[data-theme="dark"] .toast-close:hover {
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--ios-text);
+}
+html[data-theme="dark"] .modal-backdrop {
+  background: rgba(2, 6, 23, 0.72);
+}
+html[data-theme="dark"] .modal {
+  background: #121826;
+  border-color: var(--ios-line-strong);
+  color: var(--ios-text);
+}
+html[data-theme="dark"] tbody tr:hover td {
+  background: #172033;
+}
+html[data-theme="dark"] .char-thumb {
+  background: #1a2234;
+}
+
 /* ── Reduced Motion ─────────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

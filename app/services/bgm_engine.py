@@ -9,6 +9,7 @@ from app.config import settings
 
 BGM_MOODS: dict[str, dict[str, str]] = {
     "none": {"label": "ไม่ใส่ดนตรีประกอบ", "expr": ""},
+    "custom": {"label": "เพลงที่อัปโหลดเอง (Custom MP3)", "expr": ""},
     "tense": {
         "label": "ตึงเครียด / ระทึก (Tense)",
         "expr": "0.35*sin(2*PI*55*t)*(0.6+0.4*sin(2*PI*0.35*t))+0.25*sin(2*PI*82.4*t)+0.18*sin(2*PI*110*t)*(0.5+0.5*sin(2*PI*0.7*t))+0.12*sin(2*PI*116.5*t)",
@@ -36,6 +37,8 @@ DEFAULT_AUDIO_SETTINGS = {
     "bgm_volume": 0.16,
     "auto_duck": True,
     "chain_frames": True,
+    "sfx_enabled": True,
+    "lip_sync": False,
 }
 
 
@@ -58,6 +61,8 @@ def load_episode_audio_settings(series_id: int, episode_id: int) -> dict:
                 data["bgm_volume"] = round(max(0.0, min(0.5, vol)), 2)
                 data["auto_duck"] = bool(loaded.get("auto_duck", True))
                 data["chain_frames"] = bool(loaded.get("chain_frames", True))
+                data["sfx_enabled"] = bool(loaded.get("sfx_enabled", True))
+                data["lip_sync"] = bool(loaded.get("lip_sync", False))
         except Exception:
             pass
     return data
@@ -71,6 +76,8 @@ def save_episode_audio_settings(
     bgm_volume: float = 0.16,
     auto_duck: bool = True,
     chain_frames: bool = True,
+    sfx_enabled: bool = True,
+    lip_sync: bool = False,
 ) -> dict:
     mood = str(bgm_mood or "none").lower()
     if mood not in BGM_MOODS:
@@ -80,6 +87,8 @@ def save_episode_audio_settings(
         "bgm_volume": round(max(0.0, min(0.5, float(bgm_volume))), 2),
         "auto_duck": bool(auto_duck),
         "chain_frames": bool(chain_frames),
+        "sfx_enabled": bool(sfx_enabled),
+        "lip_sync": bool(lip_sync),
     }
     p = _audio_file(series_id, episode_id)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -131,11 +140,19 @@ def mix_bgm_ducking(
     bgm_mood: str,
     bgm_volume: float = 0.16,
     auto_duck: bool = True,
+    custom_bgm_path: Path | None = None,
 ) -> bool:
     """ผสมดนตรีประกอบเข้ากับวิดีโอพร้อม auto-ducking (หรี่เพลงอัตโนมัติเมื่อมีเสียงพูด)."""
-    if bgm_mood == "none" or bgm_volume <= 0.005 or not video_path.is_file():
+    mood = str(bgm_mood or "none").lower()
+    if mood == "none" or bgm_volume <= 0.005 or not video_path.is_file():
         return False
-    bgm_path = ensure_bgm_track(bgm_mood)
+    if mood == "custom":
+        if custom_bgm_path is not None and custom_bgm_path.is_file() and custom_bgm_path.stat().st_size > 1000:
+            bgm_path: Path | None = custom_bgm_path
+        else:
+            return False
+    else:
+        bgm_path = ensure_bgm_track(mood)
     if bgm_path is None:
         return False
     from app.services.ffmpeg_composer import _run, ffmpeg_path, has_audio, probe_duration

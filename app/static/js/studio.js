@@ -480,6 +480,35 @@
     img.decoding = "async";
   });
 
+  /* ── Dark Mode Studio Theme Toggle (#nav-theme-toggle) ──────────────── */
+  const themeBtn = document.getElementById("nav-theme-toggle");
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+
+  function syncThemeUI() {
+    const isDark = document.documentElement.dataset.theme === "dark";
+    if (themeBtn) {
+      themeBtn.textContent = isDark ? "☀️" : "🌙";
+      themeBtn.setAttribute("aria-pressed", String(isDark));
+      themeBtn.title = isDark ? "สลับเป็นโหมดสว่าง" : "สลับเป็นโหมดมืด";
+    }
+    if (themeMeta) {
+      themeMeta.setAttribute("content", isDark ? "#0b0f17" : "#f6f7f9");
+    }
+  }
+  syncThemeUI();
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      try {
+        localStorage.setItem("studio_theme", next);
+      } catch (_err) {
+        // Ignore storage errors in private mode.
+      }
+      syncThemeUI();
+    });
+  }
+
   /* ── Live Colab GPU Status Pill (#nav-colab-pill) ────────────────────── */
   const colabPill = document.getElementById("nav-colab-pill");
   if (colabPill) {
@@ -761,6 +790,44 @@
       }
     });
   }
+
+  /* ── Storyboard Image Preview (.btn-gen-storyboard-img) ──────────────── */
+  document.querySelectorAll(".btn-gen-storyboard-img").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const url = btn.dataset.url;
+      const csrf = btn.dataset.csrf || "";
+      const sid = btn.dataset.scene;
+      const img = document.getElementById(`sb-img-${sid}`);
+      const meta = document.getElementById(`sb-meta-${sid}`);
+      if (!url) return;
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "กำลังเจนภาพ...";
+      if (meta) meta.textContent = "";
+      try {
+        const fd = new FormData();
+        fd.append("csrf", csrf);
+        const res = await fetch(url, { method: "POST", body: fd, credentials: "same-origin" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok || !data.image_url) {
+          if (meta) meta.textContent = `❌ ${data.error || "สร้างภาพไม่สำเร็จ"}`;
+          return;
+        }
+        if (img) {
+          img.loading = "lazy";
+          img.decoding = "async";
+          img.src = data.image_url;
+          img.style.display = "block";
+        }
+        if (meta) meta.textContent = `✓ ${data.note || "สร้างภาพ Storyboard แล้ว"}`;
+      } catch (_err) {
+        if (meta) meta.textContent = "❌ เชื่อมต่อไม่สำเร็จ";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+  });
 
   /* ── Copy Buttons ────────────────────────────────────────────────────── */
   document.querySelectorAll("[data-copy-target]").forEach((btn) => {

@@ -56,6 +56,44 @@
     </div>
   </div>
 </div>
+
+{% set ncfg = notify_cfg|default({}) %}
+<section class="ios-card mt-16" aria-label="แจ้งเตือน Telegram และ Webhook">
+  <div class="row" style="justify-content:space-between;gap:8px;margin-bottom:10px">
+    <div>
+      <strong style="font-size:15px">🔔 แจ้งเตือน Telegram / Webhook</strong>
+      <p class="tiny" style="margin:2px 0 0">รับข้อความทันทีเมื่อเรนเดอร์ตอนเสร็จหรือพบข้อผิดพลาด</p>
+    </div>
+    <span class="badge {% if ncfg.enabled %}green{% else %}gray{% endif %}">{% if ncfg.enabled %}เปิดใช้งาน{% else %}ปิดอยู่{% endif %}</span>
+  </div>
+  <form method="post" action="/settings/notifications">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--ios-text)">
+        <input type="checkbox" name="enabled" value="1" {% if ncfg.enabled %}checked{% endif %} style="width:auto">
+        <span>เปิดการแจ้งเตือนอัตโนมัติ</span>
+      </label>
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label for="ntf-tg-token">Telegram Bot Token</label>
+        <input id="ntf-tg-token" name="telegram_bot_token" type="password" autocomplete="off" value="{{ ncfg.telegram_bot_token or '' }}" placeholder="123456:ABC-DEF...">
+      </div>
+      <div class="field">
+        <label for="ntf-tg-chat">Telegram Chat ID</label>
+        <input id="ntf-tg-chat" name="telegram_chat_id" value="{{ ncfg.telegram_chat_id or '' }}" placeholder="เช่น 123456789 หรือ -100...">
+      </div>
+    </div>
+    <div class="field">
+      <label for="ntf-webhook">Webhook URL (Discord / Line / n8n / Custom)</label>
+      <input id="ntf-webhook" name="webhook_url" type="url" value="{{ ncfg.webhook_url or '' }}" placeholder="https://example.com/webhook">
+    </div>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <button class="btn-ios-primary btn-small" type="submit">บันทึกการแจ้งเตือน</button>
+      <button class="btn-ios-quiet btn-small" type="submit" formaction="/settings/notifications/test">ทดสอบส่งแจ้งเตือน</button>
+    </div>
+  </form>
+</section>
 <div class="grid-2 mt-16">
   {% for card in cards %}
   <article class="ios-card">

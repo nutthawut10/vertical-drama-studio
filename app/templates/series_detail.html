@@ -93,6 +93,49 @@
         </form>
       </div>
     </details>
+
+    {% set locs = locations|default([]) %}
+    <article class="ios-card" id="locations-card" aria-label="คลังสถานที่ประจำเรื่อง">
+      <div class="row" style="justify-content:space-between;gap:6px;margin-bottom:8px">
+        <h2 style="margin:0">🏛 คลังสถานที่ประจำเรื่อง (Location Bible)</h2>
+        <span class="badge gray">{{ locs|length }} สถานที่</span>
+      </div>
+      {% for loc in locs %}
+        <div class="char-row" style="flex-wrap:wrap">
+          {% if loc.ref_image_rel %}
+            <img class="char-thumb" src="/media/{{ loc.ref_image_rel }}" alt="{{ loc.name }}" loading="lazy" style="width:76px;height:76px;object-fit:cover">
+          {% endif %}
+          <div style="flex:1 1 160px;min-width:0">
+            <div class="row" style="justify-content:space-between;gap:6px">
+              <strong style="word-break:break-word">{{ loc.name }}</strong>
+              {% if loc.mood %}<span class="badge gray">{{ loc.mood }}</span>{% endif %}
+            </div>
+            <p class="tiny" style="margin:4px 0 6px;word-break:break-word">{{ loc.prompt }}</p>
+            <form method="post" action="/studio/series/{{ series.id }}/locations/{{ loc.id }}/delete" style="margin:0" data-confirm="ลบสถานที่ «{{ loc.name }}» หรือไม่?" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button class="btn-ios-danger btn-small" type="submit">ลบ</button>
+            </form>
+          </div>
+        </div>
+      {% else %}
+        <p class="tiny" style="margin:0 0 8px">ยังไม่มีสถานที่ประจำเรื่อง เพิ่มฉากหลักเพื่อให้แสงและบรรยากาศต่อเนื่องทุกตอน</p>
+      {% endfor %}
+      <details class="compact-panel mt-12" style="box-shadow:none">
+        <summary style="padding:8px 10px;font-size:12.5px">+ เพิ่มสถานที่ประจำเรื่อง</summary>
+        <div class="panel-body" style="padding:10px">
+          <form method="post" action="/studio/series/{{ series.id }}/locations" enctype="multipart/form-data">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <div class="grid-2">
+              <div class="field"><label for="loc-name">ชื่อสถานที่</label><input id="loc-name" name="name" required maxlength="120" placeholder="เช่น คาเฟ่ริมแม่น้ำ"></div>
+              <div class="field"><label for="loc-mood">อารมณ์/แสง</label><input id="loc-mood" name="mood" maxlength="80" placeholder="เช่น อบอุ่น แสงเย็น"></div>
+            </div>
+            <div class="field"><label for="loc-prompt">พรอมป์ล็อกฉาก (Location Prompt)</label><textarea id="loc-prompt" name="prompt" required style="min-height:60px" placeholder="รายละเอียดสถาปัตยกรรม โทนสี แสง อุปกรณ์ประกอบฉาก"></textarea></div>
+            <div class="field"><label for="loc-img">ภาพอ้างอิงสถานที่ (ไม่บังคับ)</label><input id="loc-img" type="file" name="image" accept="image/*"></div>
+            <button class="btn-ios-primary btn-small" type="submit">บันทึกสถานที่</button>
+          </form>
+        </div>
+      </details>
+    </article>
   </section>
 
   <article class="ios-card">

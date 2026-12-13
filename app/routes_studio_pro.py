@@ -1,23 +1,42 @@
 from __future__ import annotations
 
+import base64
+import inspect
+import shutil
+import subprocess
 import time
 from decimal import Decimal
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.config import settings
 from app.models import ApiKey, EpisodeScene, SeriesCharacter
 from app.security import check_rate_limit, decrypt_secret, enforce_rate_limit
-from app.services.bgm_engine import BGM_MOODS, save_episode_audio_settings
+from app.services.bgm_engine import BGM_MOODS, load_episode_audio_settings, save_episode_audio_settings
 from app.services.clip_versions import restore_clip_version
 from app.services.ffmpeg_composer import probe_duration
 from app.services.hook_scorer import compute_and_save_hook_score
+from app.services.location_bible import add_location, delete_location, match_location_prompt
+from app.services.ops_notify import (
+    cleanup_temp_files,
+    load_notify_settings,
+    save_notify_settings,
+    send_notification,
+)
+from app.services.teaser_export import build_episode_teaser
 from app.services.tts_engine import synthesize, voice_sample_path_for, voice_sample_ref_text
 from app.services.video_providers import estimate_scene_cost
 
 router = APIRouter()
+
+
+def _save_audio_safe(series_id: int, episode_id: int, **kwargs) -> dict:
+    sig = inspect.signature(save_episode_audio_settings)
+    accepted = {k: v for k, v in kwargs.items() if k in sig.parameters}
+    return save_episode_audio_settings(series_id, episode_id, **accepted)
 
 
 @router.post("/studio/episodes/{episode_id}/audio-settings")
@@ -28,6 +47,8 @@ def update_audio_settings(
     bgm_volume: float = Form(0.16),
     auto_duck: str = Form(""),
     chain_frames: str = Form(""),
+    sfx_enabled: str = Form(""),
+    lip_sync: str = Form(""),
     csrf: str = Form(""),
 ):
     from app.main import _own_episode, check_csrf, current_user, db_session, flash, go_login
@@ -41,13 +62,15 @@ def update_audio_settings(
         episode = _own_episode(db, user, episode_id)
         if episode is None:
             return RedirectResponse("/studio", status_code=303)
-        saved = save_episode_audio_settings(
+        saved = _save_audio_safe(
             episode.series_id,
             episode.id,
             bgm_mood=bgm_mood,
             bgm_volume=bgm_volume,
             auto_duck=bool(auto_duck),
             chain_frames=bool(chain_frames),
+            sfx_enabled=bool(sfx_enabled),
+            lip_sync=bool(lip_sync),
         )
         mood_label = BGM_MOODS.get(saved["bgm_mood"], {}).get("label", saved["bgm_mood"])
         flash(request, f"บันทึกการตั้งค่าเสียง/ความต่อเนื่องแล้ว ({mood_label})", "ok")
@@ -404,5 +427,365 @@ def auto_assign_character_voices(
         else:
             flash(request, "ตัวละครทุกตัวมีเสียงที่แตกต่างกันอยู่แล้ว", "info")
         return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/api/ops/cleanup-temp")
+def ops_cleanup_temp(request: Request, csrf: str = Form("")):
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        res = cleanup_temp_files(max_age_hours=24)
+        if res["removed_count"] > 0:
+            flash(
+                request,
+                f"ล้างไฟล์ชั่วคราวแล้ว {res['removed_count']} รายการ คืนพื้นที่ได้ {res['freed_mb']:.2f} MB",
+                "ok",
+            )
+        else:
+            flash(request, "ไม่มีไฟล์ชั่วคราวเก่ากว่า 24 ชม. ที่ต้องล้าง", "info")
+        return RedirectResponse("/dashboard", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/settings/notifications")
+def save_notifications_route(
+    request: Request,
+    enabled: str = Form(""),
+    telegram_bot_token: str = Form(""),
+    telegram_chat_id: str = Form(""),
+    webhook_url: str = Form(""),
+    csrf: str = Form(""),
+):
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        save_notify_settings(
+            user.id,
+            enabled=bool(enabled),
+            telegram_bot_token=telegram_bot_token,
+            telegram_chat_id=telegram_chat_id,
+            webhook_url=webhook_url,
+        )
+        flash(request, "บันทึกการตั้งค่าแจ้งเตือน Telegram / Webhook เรียบร้อยแล้ว", "ok")
+        return RedirectResponse("/settings/vault", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/settings/notifications/test")
+def test_notifications_route(
+    request: Request,
+    enabled: str = Form(""),
+    telegram_bot_token: str = Form(""),
+    telegram_chat_id: str = Form(""),
+    webhook_url: str = Form(""),
+    csrf: str = Form(""),
+):
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        # Persist any values submitted with the test button so user can test before saving separately
+        if telegram_bot_token.strip() or telegram_chat_id.strip() or webhook_url.strip():
+            prev = load_notify_settings(user.id)
+            save_notify_settings(
+                user.id,
+                enabled=bool(enabled) if enabled else bool(prev.get("enabled", True)),
+                telegram_bot_token=telegram_bot_token or prev.get("telegram_bot_token", ""),
+                telegram_chat_id=telegram_chat_id or prev.get("telegram_chat_id", ""),
+                webhook_url=webhook_url or prev.get("webhook_url", ""),
+            )
+        ok, detail = send_notification(
+            user.id,
+            "🎬 Vertical Drama Studio",
+            "ทดสอบการแจ้งเตือนสำเร็จ! ระบบจะส่งข้อความเมื่อเรนเดอร์ตอนเสร็จหรือเกิดข้อผิดพลาด",
+            force=True,
+        )
+        flash(request, detail, "ok" if ok else "warn")
+        return RedirectResponse("/settings/vault", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/locations")
+async def add_series_location(
+    request: Request,
+    series_id: int,
+    name: str = Form(""),
+    prompt: str = Form(""),
+    mood: str = Form(""),
+    image: UploadFile | None = File(None),
+    csrf: str = Form(""),
+):
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        raw_img = None
+        if image is not None and (image.filename or "").strip():
+            raw_img = await image.read()
+            if not raw_img:
+                raw_img = None
+        try:
+            loc = add_location(series.id, name, prompt, mood, image_bytes=raw_img)
+            flash(request, f"เพิ่มสถานที่ «{loc['name']}» เข้าคลัง Location Bible แล้ว", "ok")
+        except Exception as exc:
+            flash(request, f"เพิ่มสถานที่ไม่สำเร็จ: {exc}", "warn")
+        return RedirectResponse(f"/studio/series/{series.id}#locations-card", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/locations/{loc_id}/delete")
+def delete_series_location(
+    request: Request,
+    series_id: int,
+    loc_id: str,
+    csrf: str = Form(""),
+):
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        if delete_location(series.id, loc_id):
+            flash(request, "ลบสถานที่ออกจาก Location Bible แล้ว", "ok")
+        else:
+            flash(request, "ไม่พบสถานที่ที่ต้องการลบ", "warn")
+        return RedirectResponse(f"/studio/series/{series.id}#locations-card", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/episodes/{episode_id}/upload-bgm")
+async def upload_episode_bgm(
+    request: Request,
+    episode_id: int,
+    bgm_file: UploadFile = File(...),
+    csrf: str = Form(""),
+):
+    from app.main import _own_episode, check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        raw = await bgm_file.read()
+        if not raw or len(raw) > 25 * 1024 * 1024:
+            flash(request, "ไฟล์เพลง BGM ต้องมีขนาดไม่เกิน 25 MB", "warn")
+            return RedirectResponse(f"/studio/episodes/{episode.id}#audio-panel", status_code=303)
+        folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = folder / "custom_bgm.mp3"
+        tmp_in = folder / ".tmp_bgm_upload.bin"
+        tmp_out = folder / ".tmp_bgm_conv.mp3"
+        tmp_in.write_bytes(raw)
+        try:
+            ffmpeg = shutil.which("ffmpeg")
+            if not ffmpeg:
+                raise RuntimeError("ไม่พบ ffmpeg ในระบบ")
+            subprocess.run(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-i",
+                    str(tmp_in),
+                    "-vn",
+                    "-ar",
+                    "44100",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "libmp3lame",
+                    "-b:a",
+                    "160k",
+                    str(tmp_out),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=45,
+            )
+            if not tmp_out.is_file() or tmp_out.stat().st_size < 1000:
+                raise RuntimeError("แปลงไฟล์เสียงไม่สำเร็จ")
+            shutil.move(str(tmp_out), str(dest))
+            cur = load_episode_audio_settings(episode.series_id, episode.id)
+            _save_audio_safe(
+                episode.series_id,
+                episode.id,
+                bgm_mood="custom",
+                bgm_volume=float(cur.get("bgm_volume", 0.16)),
+                auto_duck=bool(cur.get("auto_duck", True)),
+                chain_frames=bool(cur.get("chain_frames", True)),
+                sfx_enabled=bool(cur.get("sfx_enabled", True)),
+                lip_sync=bool(cur.get("lip_sync", False)),
+            )
+            flash(request, "อัปโหลดเพลง BGM ส่วนตัวเรียบร้อยแล้ว — ตั้งโหมด BGM เป็นเพลงที่อัปโหลดเองอัตโนมัติ", "ok")
+        except Exception as exc:
+            flash(request, f"ไฟล์เสียง BGM ไม่ถูกต้อง ({exc.__class__.__name__})", "danger")
+        finally:
+            tmp_in.unlink(missing_ok=True)
+            tmp_out.unlink(missing_ok=True)
+        return RedirectResponse(f"/studio/episodes/{episode.id}#audio-panel", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/episodes/{episode_id}/teaser")
+def create_episode_teaser(
+    request: Request,
+    episode_id: int,
+    csrf: str = Form(""),
+):
+    from app.main import _own_episode, check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 30, 60)
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        try:
+            pack = build_episode_teaser(episode, list(episode.scenes))
+            flash(
+                request,
+                f"สร้าง Teaser ({pack['clip_count']} คลิป) + ภาพปก + แคปชันพร้อมโพสต์เรียบร้อยแล้ว",
+                "ok",
+            )
+        except Exception as exc:
+            flash(request, f"สร้าง Teaser ไม่สำเร็จ: {exc}", "warn")
+        return RedirectResponse(f"/studio/episodes/{episode.id}#teaser-card", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/episodes/{episode_id}/scenes/{scene_id}/storyboard-image")
+def generate_scene_storyboard_image(
+    request: Request,
+    episode_id: int,
+    scene_id: int,
+    csrf: str = Form(""),
+):
+    from app.main import _own_episode, _rel, check_csrf, current_user, db_session
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "กรุณาเข้าสู่ระบบก่อน"}, status_code=401)
+        if not check_rate_limit(f"ai:gen:{user.id}", 30, 60):
+            return JSONResponse({"ok": False, "error": "ส่งคำขอถี่เกินไป กรุณารอสักครู่"}, status_code=429)
+        episode = _own_episode(db, user, episode_id)
+        scene = db.get(EpisodeScene, scene_id) if episode else None
+        if episode is None or scene is None or scene.episode_id != episode.id:
+            return JSONResponse({"ok": False, "error": "ไม่พบฉากที่ต้องการ"}, status_code=404)
+
+        gw_row = (
+            db.query(ApiKey)
+            .filter(ApiKey.user_id == episode.series.user_id, ApiKey.provider == "ai_gateway")
+            .one_or_none()
+        )
+        secret = decrypt_secret(gw_row.encrypted_key) if gw_row else ""
+        if not secret:
+            return JSONResponse({"ok": False, "error": "ยังไม่ได้ตั้งค่าคีย์ AI Gateway ในหน้าตั้งค่า"}, status_code=400)
+
+        prompt_parts = [(scene.visual_prompt or "").strip()]
+        loc_lock = match_location_prompt(episode.series_id, scene.visual_prompt or "")
+        if loc_lock:
+            prompt_parts.append(loc_lock)
+        full_prompt = " ".join(p for p in prompt_parts if p).strip()
+        if not full_prompt:
+            return JSONResponse({"ok": False, "error": "ฉากนี้ยังไม่มีพรอมป์ภาพ"}, status_code=400)
+
+        try:
+            r = httpx.post(
+                f"{settings.ai_gateway_url.rstrip('/')}/v1/images/storyboard",
+                headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
+                json={"prompt": full_prompt[:1500], "aspect_ratio": "9:16"},
+                timeout=185,
+            )
+        except httpx.HTTPError as exc:
+            return JSONResponse(
+                {"ok": False, "error": f"เชื่อมต่อ Colab AI Gateway ไม่สำเร็จ ({exc.__class__.__name__})"},
+                status_code=503,
+            )
+
+        if r.status_code == 503:
+            return JSONResponse(
+                {"ok": False, "error": "Colab GPU ออฟไลน์อยู่ กรุณาเปิดเครื่อง Colab ก่อนเจนภาพ Storyboard"},
+                status_code=503,
+            )
+        if r.status_code >= 400:
+            detail = ""
+            try:
+                detail = str((r.json() or {}).get("detail") or "")
+            except Exception:
+                pass
+            return JSONResponse(
+                {"ok": False, "error": detail or f"AI Gateway ตอบกลับ {r.status_code}"},
+                status_code=r.status_code,
+            )
+
+        body = r.json() if r.content else {}
+        img_b64 = str(body.get("image_base64") or "").strip()
+        if not img_b64:
+            return JSONResponse({"ok": False, "error": "ไม่พบข้อมูลภาพจาก Colab"}, status_code=502)
+        try:
+            img_bytes = base64.b64decode(img_b64)
+        except Exception:
+            return JSONResponse({"ok": False, "error": "ข้อมูลภาพจาก Colab ไม่ถูกต้อง"}, status_code=502)
+
+        folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = folder / f"storyboard_scene_{scene.id}.png"
+        dest.write_bytes(img_bytes)
+        rel = _rel(str(dest))
+        return JSONResponse(
+            {
+                "ok": True,
+                "image_url": f"/media/{rel}?v={int(time.time())}",
+                "model": str(body.get("model") or "sdxl-turbo"),
+                "latency_ms": int(body.get("latency_ms") or 0),
+            }
+        )
     finally:
         db.close()

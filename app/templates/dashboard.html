@@ -79,6 +79,27 @@
   </article>
 </div>
 
+{% set disk = disk_info|default(None) %}
+{% if disk %}
+<section class="ios-card mt-16" aria-label="พื้นที่จัดเก็บเซิร์ฟเวอร์" style="padding:14px 18px">
+  <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <strong style="font-size:14px">💾 พื้นที่จัดเก็บเซิร์ฟเวอร์ (VPS Storage)</strong>
+      {% set dpct = disk.pct|default(0) %}
+      <span class="badge {% if dpct >= 90 %}red{% elif dpct >= 75 %}orange{% else %}green{% endif %}">ว่าง {{ disk.free_gb|default(0) }} GB / {{ disk.total_gb|default(0) }} GB</span>
+    </div>
+    <form method="post" action="/api/ops/cleanup-temp" style="margin:0" data-confirm="ล้างไฟล์ชั่วคราวเก่ากว่า 24 ชม. หรือไม่?">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn-ios-quiet btn-small" type="submit">🧹 ล้างไฟล์ชั่วคราว{% if disk.temp_mb %} ({{ disk.temp_mb }} MB){% endif %}</button>
+    </form>
+  </div>
+  <div class="progress mt-8" aria-label="การใช้งานดิสก์ {{ dpct }}%">
+    <span style="width:{{ [dpct, 100]|min }}%;{% if dpct >= 90 %}background:var(--ios-red){% elif dpct >= 75 %}background:var(--ios-orange){% endif %}"></span>
+  </div>
+  <p class="tiny" style="margin:6px 0 0">ใช้ไป {{ disk.used_gb|default(0) }} GB ({{ dpct }}%) · คลังสื่อ {{ disk.storage_gb|default(0) }} GB · ไฟล์ชั่วคราว {{ disk.temp_mb|default(0) }} MB</p>
+</section>
+{% endif %}
+
 {% set live_eps = namespace(items=[]) %}
 {% for s in series_list %}{% for ep in s.episodes %}{% if ep.status in ['queued', 'rendering'] %}{% set live_eps.items = live_eps.items + [ep] %}{% endif %}{% endfor %}{% endfor %}
 {% if live_eps.items %}
