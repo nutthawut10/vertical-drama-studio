@@ -32,7 +32,7 @@ from app.services.llm_scriptwriter import (
 )
 from app.services.remote_video import try_download_remote
 from app.services.social_publisher import build_caption, key_name_for, publish
-from app.services.tts_engine import synthesize
+from app.services.tts_engine import synthesize, voice_sample_path_for, voice_sample_ref_text
 from app.services.video_providers import VIDEO_PROVIDERS
 
 _stop = threading.Event()
@@ -510,6 +510,8 @@ def _render_scenes(job_id: int) -> None:
             voice_id = voices.get(resolved_cid) or "th-TH-PremwadeeNeural"
             if sub_style.get("language") == "en" and voice_id.lower().startswith("th-"):
                 voice_id = "en-US-GuyNeural" if "Niwat" in voice_id else "en-US-JennyNeural"
+            sample_p = voice_sample_path_for(series.id, resolved_cid) if resolved_cid else None
+            sample_txt = voice_sample_ref_text(series.id, resolved_cid) if resolved_cid else ""
             spoken = synthesize(
                 scene.dialogue_text or "",
                 voice_id,
@@ -518,8 +520,10 @@ def _render_scenes(job_id: int) -> None:
                 ai_gateway_key=secrets.get("ai_gateway", ""),
                 ai_gateway_url=settings.ai_gateway_url,
                 google_key=secrets.get("gemini", ""),
+                voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
+                voice_ref_text=sample_txt,
             )
-            voiced_ok = spoken.startswith(("edge-tts", "google", "gateway-mms")) or spoken == "elevenlabs"
+            voiced_ok = spoken.startswith(("edge-tts", "google", "gateway-")) or spoken == "elevenlabs"
             _check_cancel(job_id, force=True)
             audio_dur = probe_duration(audio) if voiced_ok else 0.0
             target_dur = max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0)
@@ -581,7 +585,7 @@ def _render_scenes(job_id: int) -> None:
             if spoken.startswith("edge-tts:"):
                 voice_label = f"พากย์เสียง AI ({spoken.split(':', 1)[1]})"
             else:
-                voice_label = {"elevenlabs": "พากย์ ElevenLabs", "google-gemini": "พากย์ Google Gemini TTS", "gateway-mms": "พากย์ Colab GPU", "edge-tts": "พากย์เสียงในเครื่อง", "silent": "ไม่มีเสียงพากย์"}.get(spoken, "")
+                voice_label = {"elevenlabs": "พากย์ ElevenLabs", "google-gemini": "พากย์ Google Gemini TTS", "gateway-f5": "พากย์ Colab F5-TTS-Thai โคลนเสียง", "gateway-mms": "พากย์ Colab GPU", "edge-tts": "พากย์เสียงในเครื่อง", "silent": "ไม่มีเสียงพากย์"}.get(spoken, "")
             scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
             scene.status = "completed"
             sigs[str(scene.id)] = sig

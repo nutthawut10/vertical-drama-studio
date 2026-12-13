@@ -58,6 +58,7 @@ VOICE_OPTIONS = [
     ("google-leda", "ไทย หญิง · Google Gemini Leda (อ่อนโยน)", "th"),
     ("google-puck", "ไทย ชาย · Google Gemini Puck (สดใส)", "th"),
     ("google-charon", "ไทย ชาย · Google Gemini Charon (ทุ้มนุ่ม)", "th"),
+    ("gateway-clone", "ไทย · Colab F5-TTS-Thai (โคลนเสียงตัวละคร 24kHz)", "th"),
     ("gateway-th", "ไทย · Colab GPU (MMS-TTS ผ่าน AI Gateway)", "th"),
     ("gateway-en", "English · Colab GPU (MMS-TTS via AI Gateway)", "en"),
 ]
@@ -127,15 +128,51 @@ def _google_tts(api_key: str, text: str, voice: str, lang: str, emotion: str, de
     return False
 
 
-def _gateway_tts(text: str, lang: str, key: str, origin: str, destination: Path, speed: float = 1.0, emotion: str = "neutral") -> bool:
+def voice_sample_path_for(series_id: int, character_id: int) -> Path:
+    from app.config import settings
+
+    return settings.storage_path / f"series_{series_id}" / "characters" / f"{character_id}_voice.wav"
+
+
+def voice_sample_ref_text(series_id: int, character_id: int) -> str:
+    txt = voice_sample_path_for(series_id, character_id).with_suffix(".txt")
+    if txt.is_file():
+        try:
+            return txt.read_text(encoding="utf-8").strip()[:400]
+        except Exception:
+            pass
+    return ""
+
+
+def _gateway_tts(
+    text: str,
+    lang: str,
+    key: str,
+    origin: str,
+    destination: Path,
+    speed: float = 1.0,
+    emotion: str = "neutral",
+    voice_sample_path: Path | None = None,
+    voice_ref_text: str = "",
+) -> bool:
     """เรียก POST /v1/audio/speech บน AI Gateway (ปลายทางคือ Colab GPU: F5-TTS-Thai / MMS-TTS) แล้วแปลง WAV -> MP3."""
+    import base64
+
     if not key.strip():
         return False
+    payload: dict[str, object] = {"input": text, "language": lang, "speed": speed, "emotion": emotion}
+    if voice_sample_path is not None and voice_sample_path.is_file():
+        try:
+            payload["reference_audio_base64"] = base64.b64encode(voice_sample_path.read_bytes()).decode("ascii")
+            if voice_ref_text.strip():
+                payload["ref_text"] = voice_ref_text.strip()[:400]
+        except Exception:
+            pass
     try:
         r = httpx.post(
             f"{origin.rstrip('/')}/v1/audio/speech",
             headers={"Authorization": f"Bearer {key.strip()}"},
-            json={"input": text, "language": lang, "speed": speed, "emotion": emotion},
+            json=payload,
             timeout=300,
         )
     except httpx.HTTPError:
@@ -384,6 +421,8 @@ def synthesize(
     ai_gateway_key: str = "",
     ai_gateway_url: str = "https://ai.nutthawut.dev",
     google_key: str = "",
+    voice_sample_path: Path | None = None,
+    voice_ref_text: str = "",
 ) -> str:
     """สร้างไฟล์เสียงพากย์แบบธรรมชาติด้วย LLM Voice Director + Audio Mastering."""
     raw_spoken = _spoken_text(text)
@@ -400,9 +439,12 @@ def synthesize(
             return "google-gemini"
         voice = "th-TH-PremwadeeNeural" if lang == "th" else "en-US-JennyNeural"  # fallback
     if str(voice or "").startswith("gateway-"):
-        if _gateway_tts(spoken, lang, ai_gateway_key, ai_gateway_url, destination, emotion=emotion):
+        if _gateway_tts(
+            spoken, lang, ai_gateway_key, ai_gateway_url, destination,
+            emotion=emotion, voice_sample_path=voice_sample_path, voice_ref_text=voice_ref_text,
+        ):
             _master_voice(destination)
-            return "gateway-mms"
+            return "gateway-f5" if (voice_sample_path and voice_sample_path.is_file()) else "gateway-mms"
         voice = "th-TH-PremwadeeNeural" if lang == "th" else "en-US-JennyNeural"  # fallback: Colab ออฟไลน์
 
     if eleven_key.strip() and _elevenlabs(eleven_key.strip(), spoken, voice, destination):

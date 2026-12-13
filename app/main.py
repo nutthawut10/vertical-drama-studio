@@ -1353,6 +1353,18 @@ def characters_page(request: Request, series_id: int):
             else 0
             for c in series.characters
         }
+        from app.services.tts_engine import voice_sample_path_for, voice_sample_ref_text
+
+        voice_samples = {}
+        for c in series.characters:
+            vp = voice_sample_path_for(series.id, c.id)
+            if vp.is_file():
+                rel_v = _rel(str(vp))
+                if rel_v:
+                    voice_samples[c.id] = {
+                        "url": f"/media/{rel_v}?v={int(vp.stat().st_mtime)}",
+                        "ref_text": voice_sample_ref_text(series.id, c.id),
+                    }
         db.commit()
         return render_page(
             request,
@@ -1362,6 +1374,7 @@ def characters_page(request: Request, series_id: int):
             sheets=sheets,
             portrait_flags=portrait_flags,
             sheet_versions=sheet_versions,
+            voice_samples=voice_samples,
             role_labels=_ROLE_LABELS,
             voice_options=VOICE_OPTIONS,
         )
@@ -2305,7 +2318,7 @@ def render_series_all_colab(
         if not has_key:
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
             return RedirectResponse("/settings/vault", status_code=303)
-        q = quality if quality in {"ss_cinema", "production", "fast"} else "ss_cinema"
+        q = quality if quality in {"a100_cinema", "ss_cinema", "production", "fast"} else "ss_cinema"
         queued = 0
         skipped_unapproved = 0
         for ep in sorted(series.episodes, key=lambda e: e.episode_number):
@@ -2372,13 +2385,13 @@ def render_episode_colab(
         if not has_key:
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
             return RedirectResponse("/settings/vault", status_code=303)
-        q = quality if quality in {"ss_cinema", "production", "fast"} else "ss_cinema"
+        q = quality if quality in {"a100_cinema", "ss_cinema", "production", "fast"} else "ss_cinema"
         message = _queue_episode(db, user, episode, None, task_mode=f"colab-gpu:{q}")
         if message:
             flash(request, message, "warn")
         else:
             db.commit()
-            label = {"ss_cinema": "SS Cinema (40 steps)", "production": "Production (28 steps)", "fast": "Fast (20 steps)"}[q]
+            label = {"a100_cinema": "A100 Cinema 14B (720P→1080P · 45 steps)", "ss_cinema": "SS Cinema (40 steps)", "production": "Production (28 steps)", "fast": "Fast (20 steps)"}[q]
             flash(request, f"เข้าคิวเรนเดอร์ {label} ผ่าน ai.nutthawut.dev (Colab L4) แล้ว", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
     finally:

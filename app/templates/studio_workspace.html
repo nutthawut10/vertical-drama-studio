@@ -64,11 +64,12 @@
     <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" class="row" style="margin:0;gap:6px;flex-wrap:nowrap">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <select name="quality" aria-label="คุณภาพการเรนเดอร์" style="width:auto;padding:5px 8px;font-size:12px">
-        <option value="ss_cinema" selected>SS Cinema (40 steps)</option>
+        <option value="a100_cinema" selected>A100 Cinema 14B (720P→1080P · 45 steps)</option>
+        <option value="ss_cinema">SS Cinema (40 steps)</option>
         <option value="production">Production (28 steps)</option>
         <option value="fast">Fast (20 steps)</option>
       </select>
-      <button class="btn-ios-primary btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>เรนเดอร์ Colab L4</button>
+      <button class="btn-ios-primary btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>เรนเดอร์ Colab GPU</button>
     </form>
     {% if is_busy %}
     <form method="post" action="/studio/episodes/{{ episode.id }}/cancel-render" style="margin:0" data-confirm="หยุดการเรนเดอร์ทั้งหมดของตอนนี้?" data-confirm-tone="danger">

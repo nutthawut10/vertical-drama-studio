@@ -4,7 +4,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.config import settings
@@ -14,7 +14,7 @@ from app.services.bgm_engine import BGM_MOODS, save_episode_audio_settings
 from app.services.clip_versions import restore_clip_version
 from app.services.ffmpeg_composer import probe_duration
 from app.services.hook_scorer import compute_and_save_hook_score
-from app.services.tts_engine import synthesize
+from app.services.tts_engine import synthesize, voice_sample_path_for, voice_sample_ref_text
 from app.services.video_providers import estimate_scene_cost
 
 router = APIRouter()
@@ -95,6 +95,8 @@ def preview_scene_voice(request: Request, episode_id: int, scene_id: int, csrf: 
         folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
         folder.mkdir(parents=True, exist_ok=True)
         audio = folder / f"scene_{scene.scene_order:02d}.mp3"
+        sample_p = voice_sample_path_for(episode.series_id, char.id) if char else None
+        sample_txt = voice_sample_ref_text(episode.series_id, char.id) if char else ""
         provider = synthesize(
             text,
             voice_id,
@@ -103,6 +105,8 @@ def preview_scene_voice(request: Request, episode_id: int, scene_id: int, csrf: 
             ai_gateway_key=_key("ai_gateway"),
             ai_gateway_url=settings.ai_gateway_url,
             google_key=_key("gemini"),
+            voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
+            voice_ref_text=sample_txt,
         )
         if provider == "silent" or not audio.is_file():
             return JSONResponse({"ok": False, "error": "สร้างเสียงไม่สำเร็จ"}, status_code=500)
@@ -299,5 +303,66 @@ def score_episode_hook(request: Request, episode_id: int, csrf: str = Form("")):
             "ok",
         )
         return RedirectResponse(f"/studio/episodes/{episode.id}#hook-card", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/characters/{character_id}/upload-voice")
+async def upload_character_voice(
+    request: Request,
+    series_id: int,
+    character_id: int,
+    voice_sample: UploadFile = File(...),
+    ref_text: str = Form(""),
+    csrf: str = Form(""),
+):
+    """อัปโหลดไฟล์เสียงตัวอย่าง 5-10 วินาทีของตัวละคร (แปลงเป็น WAV 24kHz mono) เพื่อโคลนเสียงด้วย F5-TTS-Thai บน Colab."""
+    import shutil
+    import subprocess
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        character = db.get(SeriesCharacter, character_id)
+        if series is None or character is None or character.series_id != series.id:
+            return RedirectResponse("/studio", status_code=303)
+        raw = await voice_sample.read()
+        if not raw or len(raw) > 15 * 1024 * 1024:
+            flash(request, "ไฟล์เสียงต้องมีขนาดไม่เกิน 15 MB", "warn")
+            return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+        dest = voice_sample_path_for(series.id, character.id)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp_in = dest.with_suffix(".upload.bin")
+        tmp_wav = dest.with_suffix(".conv.wav")
+        tmp_in.write_bytes(raw)
+        try:
+            ffmpeg = shutil.which("ffmpeg")
+            if not ffmpeg:
+                raise RuntimeError("ffmpeg not installed")
+            subprocess.run(
+                [ffmpeg, "-y", "-i", str(tmp_in), "-t", "15", "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(tmp_wav)],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+            if not tmp_wav.is_file() or tmp_wav.stat().st_size < 1000:
+                raise RuntimeError("converted wav too small")
+            shutil.move(str(tmp_wav), str(dest))
+            if ref_text.strip():
+                dest.with_suffix(".txt").write_text(ref_text.strip()[:400], encoding="utf-8")
+            character.voice_id = "gateway-clone"
+            db.commit()
+            flash(request, f"อัปโหลดเสียงตัวอย่างของ «{character.name}» เรียบร้อยแล้ว — ตั้งเสียงเป็น Colab F5-TTS-Thai โคลนเสียงอัตโนมัติ", "ok")
+        except Exception as exc:
+            flash(request, f"ไฟล์เสียงไม่ถูกต้อง ({exc.__class__.__name__})", "danger")
+        finally:
+            tmp_in.unlink(missing_ok=True)
+            tmp_wav.unlink(missing_ok=True)
+        return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
     finally:
         db.close()

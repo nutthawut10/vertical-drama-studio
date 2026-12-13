@@ -28,12 +28,14 @@ QUALITY_STEPS = {
     "fast": 20,
     "production": 28,
     "ss_cinema": 40,
+    "a100_cinema": 45,
 }
 
-QUALITY_SETTINGS: dict[str, dict[str, float | int]] = {
-    "fast": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 3.0, "max_shot_sec": 5.0},
-    "production": {"steps": 28, "guidance_scale": 5.5, "i2v_guidance_scale": 3.5, "max_shot_sec": 5.0},
-    "ss_cinema": {"steps": 40, "guidance_scale": 6.0, "i2v_guidance_scale": 3.8, "max_shot_sec": 4.5},
+QUALITY_SETTINGS: dict[str, dict[str, float | int | bool]] = {
+    "fast": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 3.0, "max_shot_sec": 5.0, "hd": False},
+    "production": {"steps": 28, "guidance_scale": 5.5, "i2v_guidance_scale": 3.5, "max_shot_sec": 5.0, "hd": False},
+    "ss_cinema": {"steps": 40, "guidance_scale": 6.0, "i2v_guidance_scale": 3.8, "max_shot_sec": 4.5, "hd": False},
+    "a100_cinema": {"steps": 45, "guidance_scale": 6.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 5.0, "hd": True},
 }
 
 NEGATIVE_PROMPT_DEFAULT = (
@@ -226,6 +228,7 @@ def _generate_single_shot(
     max_wait_sec: int,
     poll_interval_sec: int,
     reference_image_b64: str = "",
+    quality: str = "ss_cinema",
     cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[bool, str, str, bool]:
     """คืน (ok, message, job_id, retryable)."""
@@ -234,7 +237,8 @@ def _generate_single_shot(
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     num_frames = snap_wan_frames(duration_sec)
     payload: dict[str, object] = {
-        "model": "ltx-video-i2v" if reference_image_b64 else "wan2.1-t2v-1.3b",
+        "model": "wan2.1-i2v-14b-720p" if (reference_image_b64 and quality == "a100_cinema") else ("ltx-video-i2v" if reference_image_b64 else "wan2.1-t2v-1.3b"),
+        "quality": quality,
         "prompt": prompt,
         "aspect_ratio": aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1"} else "9:16",
         "num_frames": num_frames,
@@ -356,7 +360,7 @@ def try_generate_colab_video(
     seed: int | None = None,
     seed_key: str = "",
     origin: str = GATEWAY_ORIGIN,
-    max_wait_sec: int = 1800,
+    max_wait_sec: int = 2400,
     poll_interval_sec: int = 12,
     retries: int = 3,
     on_progress: Callable[[str], None] | None = None,
@@ -376,7 +380,7 @@ def try_generate_colab_video(
     guidance = float(preset["i2v_guidance_scale"] if is_i2v else preset["guidance_scale"])
     max_shot_sec = float(preset["max_shot_sec"])
     base_seed = int(seed) if seed is not None else derive_seed(prompt, appearance_notes, seed_key)
-    target_w, target_h = target_dimensions(aspect_ratio, hd=False)
+    target_w, target_h = target_dimensions(aspect_ratio, hd=bool(preset.get("hd", False)))
     shot_durations = split_scene_durations(duration_sec, max_shot_sec=max_shot_sec)
 
     if not (prompt or "").strip():
@@ -411,6 +415,7 @@ def try_generate_colab_video(
                 max_wait_sec=max_wait_sec,
                 poll_interval_sec=poll_interval_sec,
                 reference_image_b64=ref_b64,
+                quality=quality,
                 cancel_check=cancel_check,
             )
             if ok or not retryable:
@@ -484,6 +489,7 @@ def try_generate_colab_video(
                     max_wait_sec=max_wait_sec,
                     poll_interval_sec=poll_interval_sec,
                     reference_image_b64=shot_ref_b64,
+                    quality=quality,
                     cancel_check=cancel_check,
                 )
                 if ok or not retryable:

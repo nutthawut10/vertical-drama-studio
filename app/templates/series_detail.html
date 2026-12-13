@@ -17,8 +17,8 @@
     </form>
     <form method="post" action="/studio/series/{{ series.id }}/render-all" style="margin:0" onsubmit="return confirm('ส่งทุกตอน ({{ episodes|length }} ตอน) เข้าคิวเรนเดอร์โหมด SS Cinema บน Colab L4 ปล่อยทิ้งไว้หรือไม่?')">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="quality" value="ss_cinema">
-      <button class="btn-ios-quiet btn-small" type="submit">เรนเดอร์ทั้งซีรีส์</button>
+      <input type="hidden" name="quality" value="a100_cinema">
+      <button class="btn-ios-quiet btn-small" type="submit">เรนเดอร์ทั้งซีรีส์ (A100)</button>
     </form>
     {% if episodes|selectattr('status', 'in', ['queued', 'rendering'])|list %}
     <form method="post" action="/studio/series/{{ series.id }}/cancel-all" style="margin:0" data-confirm="หยุดการเรนเดอร์ทุกตอนของซีรีส์นี้?" data-confirm-tone="danger">

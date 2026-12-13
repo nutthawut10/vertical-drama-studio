@@ -73,9 +73,22 @@
           <button class="btn-ios-primary btn-small" type="submit">บันทึก</button>
           <div class="row">
             <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/series/{{ series.id }}/characters/{{ character.id }}/ai-enhance">✨ ปรับเป็นคนจริง</button>
-            <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/series/{{ series.id }}/characters/{{ character.id }}/delete" onclick="return confirm('ลบตัวละคร {{ character.name }} หรือไม่')">ลบ</button>
+            <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/series/{{ series.id }}/characters/{{ character.id }}/delete" data-confirm="ลบตัวละคร {{ character.name }} หรือไม่" data-confirm-tone="danger">ลบ</button>
           </div>
         </div>
+      </form>
+    </div>
+    {% set vs = (voice_samples|default({})).get(character.id) %}
+    <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--ios-line)">
+      <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/upload-voice" enctype="multipart/form-data" class="row" style="gap:6px;align-items:center;flex-wrap:wrap">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label for="vs-{{ character.id }}" class="btn-ios-quiet btn-small" style="cursor:pointer;margin:0">🎙 อัปโหลดเสียงตัวอย่าง (F5-TTS โคลนเสียง)</label>
+        <input id="vs-{{ character.id }}" type="file" name="voice_sample" accept="audio/*" style="display:none" onchange="this.form.submit()">
+        <input name="ref_text" value="{{ vs.ref_text if vs else '' }}" placeholder="คำพูดในคลิปเสียงตัวอย่าง (ไม่บังคับ)" maxlength="300" style="flex:1 1 180px;min-width:140px;font-size:12px;padding:5px 8px">
+        {% if vs %}
+          <span class="badge green" style="font-size:10.5px">✓ พร้อมโคลนเสียง</span>
+          <audio controls preload="none" src="{{ vs.url }}" style="height:28px;max-width:210px"></audio>
+        {% endif %}
       </form>
     </div>
   </article>
