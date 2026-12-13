@@ -46,7 +46,7 @@
   {% set cur_s = series_list | selectattr('id', 'equalto', selected_series|int) | list %}
   {% if cur_s %}
   <div class="row mt-12">
-    <form method="post" action="/studio/series/{{ cur_s[0].id }}/delete" style="margin:0" onsubmit="return confirm('ลบทั้งซีรีส์ «{{ cur_s[0].title }}» และไฟล์วิดีโอทั้งหมดหรือไม่?')">
+    <form method="post" action="/studio/series/{{ cur_s[0].id }}/delete" style="margin:0" data-confirm="ลบทั้งซีรีส์ «{{ cur_s[0].title }}» และไฟล์วิดีโอทั้งหมดหรือไม่?" data-confirm-tone="danger">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn-ios-danger btn-small" type="submit">ลบทั้งซีรีส์ «{{ cur_s[0].title }}»</button>
     </form>

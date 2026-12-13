@@ -63,7 +63,7 @@
         </a>
         <div class="row mt-12" style="justify-content:space-between">
           <a class="btn-ios-primary btn-small" href="/studio/series/{{ series.id }}">เปิดซีรีส์</a>
-          <form method="post" action="/studio/series/{{ series.id }}/delete" style="margin:0" onsubmit="return confirm('ลบทั้งซีรีส์ «{{ series.title }}» รวมทุกตอน ตัวละคร และไฟล์วิดีโอทั้งหมดหรือไม่?')">
+          <form method="post" action="/studio/series/{{ series.id }}/delete" style="margin:0" data-confirm="ลบทั้งซีรีส์ «{{ series.title }}» รวมทุกตอน ตัวละคร และไฟล์วิดีโอทั้งหมดหรือไม่?" data-confirm-tone="danger">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <button class="btn-ios-danger btn-small" type="submit">ลบทั้งซีรีส์</button>
           </form>

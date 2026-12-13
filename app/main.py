@@ -1624,22 +1624,52 @@ def delete_series(request: Request, series_id: int, csrf: str = Form("")):
         if series is None or (series.user_id != user.id and user.role != "admin"):
             return RedirectResponse("/studio", status_code=303)
         title = series.title
-        # ลบไฟล์วิดีโอทั้งหมดของซีรีส์ทั้งในเครื่องและบน NAS
+        ep_ids = [ep.id for ep in series.episodes]
+        # เก็บรายการไฟล์สำหรับลบออกจาก NAS ใน background (ไม่ block HTTP response)
+        nas_rels: list[str] = []
         for ep in series.episodes:
             for path_str in (ep.final_video_9_16, ep.final_video_4_5, ep.final_video_16_9):
                 rel = _rel(path_str)
                 if rel:
-                    nas_delete_file(rel)
+                    nas_rels.append(rel)
             for sc in ep.scenes:
                 for p in (sc.clip_path, sc.audio_path):
                     rel = _rel(p)
                     if rel:
-                        nas_delete_file(rel)
+                        nas_rels.append(rel)
+        # ยกเลิกงานเรนเดอร์ที่ยังค้างอยู่ของซีรีส์นี้ก่อนลบ DB
+        if ep_ids:
+            try:
+                from app.services import cancel_registry
+
+                active_jobs = (
+                    db.query(RenderJob)
+                    .filter(RenderJob.episode_id.in_(ep_ids), RenderJob.completed_at.is_(None))
+                    .all()
+                )
+                for job in active_jobs:
+                    cancel_registry.request_cancel(job.id)
+                    job.current_step = "cancelled"
+                    job.completed_at = datetime.utcnow()
+            except Exception:
+                pass
         series_dir = settings.storage_path / f"series_{series.id}"
-        if series_dir.exists():
-            shutil.rmtree(series_dir, ignore_errors=True)
         db.delete(series)
         db.commit()
+        if series_dir.exists():
+            shutil.rmtree(series_dir, ignore_errors=True)
+        # ลบไฟล์บน NAS แบบ background เพื่อไม่ให้หน้าเว็บค้าง/timeout
+        if nas_rels:
+            import threading
+
+            def _bg_nas_cleanup(paths: list[str]) -> None:
+                for rel in paths:
+                    try:
+                        nas_delete_file(rel)
+                    except Exception:
+                        pass
+
+            threading.Thread(target=_bg_nas_cleanup, args=(nas_rels,), daemon=True).start()
         flash(request, f"ลบซีรีส์ \"{title}\" และไฟล์วิดีโอทั้งหมดเรียบร้อยแล้ว", "ok")
         return RedirectResponse("/studio", status_code=303)
     finally:
