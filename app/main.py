@@ -1774,9 +1774,14 @@ def delete_character(request: Request, series_id: int, character_id: int, csrf: 
         character = db.get(SeriesCharacter, character_id)
         if series is None or character is None or character.series_id != series.id:
             return RedirectResponse("/studio", status_code=303)
+        from app.services.tts_engine import voice_sample_path_for
+
+        v_wav = voice_sample_path_for(series.id, character.id)
         for orphan in (
             settings.storage_path / f"series_{series.id}" / "characters" / f"{character.id}.png",
             portrait_path_for(series.id, character.id),
+            v_wav,
+            v_wav.with_suffix(".txt"),
         ):
             orphan.unlink(missing_ok=True)
         db.delete(character)

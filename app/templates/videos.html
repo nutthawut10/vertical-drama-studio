@@ -84,7 +84,7 @@
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <button class="btn-ios-quiet btn-small" type="submit">ซิงค์ NAS</button>
           </form>
-          <form method="post" action="/videos/{{ item.episode.id }}/delete-files" style="margin:0" onsubmit="return confirm('ลบไฟล์วิดีโอของตอนนี้หรือไม่? (บทและฉากยังอยู่ครบ)')">
+          <form method="post" action="/videos/{{ item.episode.id }}/delete-files" style="margin:0" data-confirm="ลบไฟล์วิดีโอของตอนนี้หรือไม่? (บทและฉากยังอยู่ครบ)" data-confirm-tone="danger">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <button class="btn-ios-danger btn-small" type="submit">ลบไฟล์</button>
           </form>

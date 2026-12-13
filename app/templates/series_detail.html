@@ -11,11 +11,11 @@
     <p class="muted" style="margin:4px 0 0;max-width:68ch">{{ series.synopsis }}</p>
   </div>
   <div class="row" style="gap:6px;flex-wrap:wrap;min-width:0">
-    <form method="post" action="/studio/series/{{ series.id }}/rewrite-all" style="margin:0" onsubmit="return confirm('ให้ LLM บน ai.nutthawut.dev เขียนบทใหม่ต่อเนื่องทั้ง {{ episodes|length }} ตอนหรือไม่?')">
+    <form method="post" action="/studio/series/{{ series.id }}/rewrite-all" style="margin:0" data-confirm="ให้ LLM บน ai.nutthawut.dev เขียนบทใหม่ต่อเนื่องทั้ง {{ episodes|length }} ตอนหรือไม่?">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn-ios-quiet btn-small" type="submit">เขียนบททั้งซีรีส์ด้วย LLM</button>
     </form>
-    <form method="post" action="/studio/series/{{ series.id }}/render-all" style="margin:0" onsubmit="return confirm('ส่งทุกตอน ({{ episodes|length }} ตอน) เข้าคิวเรนเดอร์โหมด SS Cinema บน Colab L4 ปล่อยทิ้งไว้หรือไม่?')">
+    <form method="post" action="/studio/series/{{ series.id }}/render-all" style="margin:0" data-confirm="ส่งทุกตอน ({{ episodes|length }} ตอน) เข้าคิวเรนเดอร์โหมด A100 Cinema บน Colab ปล่อยทิ้งไว้หรือไม่?">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="quality" value="a100_cinema">
       <button class="btn-ios-quiet btn-small" type="submit">เรนเดอร์ทั้งซีรีส์ (A100)</button>
@@ -55,7 +55,7 @@
               <span class="badge gray">{{ role_labels.get(character.role_type, character.role_type) }}</span>
             </div>
             <p class="tiny" style="margin:4px 0 6px">{{ character.appearance_prompt }}</p>
-            <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/delete" style="margin:0" onsubmit="return confirm('ลบตัวละคร {{ character.name }} หรือไม่')">
+            <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/delete" style="margin:0" data-confirm="ลบตัวละคร {{ character.name }} หรือไม่?" data-confirm-tone="danger">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <button class="btn-ios-quiet btn-small" type="submit">ลบ</button>
             </form>

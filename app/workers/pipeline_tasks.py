@@ -696,6 +696,26 @@ def _render_scenes(job_id: int) -> None:
             if voiced.is_file():
                 archive_clip_version(series.id, episode.id, scene.id, voiced)
             mix_voice(raw, audio if voiced_ok else None, voiced)
+            if audio_cfg.get("lip_sync", False) and voiced_ok and not local_only and secrets.get("ai_gateway"):
+                try:
+                    import base64 as _b64
+
+                    _lr = httpx.post(
+                        f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/lip-sync",
+                        headers={"Authorization": f"Bearer {secrets['ai_gateway'].strip()}"},
+                        json={
+                            "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
+                            "audio_base64": _b64.b64encode(audio.read_bytes()).decode("ascii"),
+                        },
+                        timeout=300,
+                    )
+                    if _lr.status_code == 200:
+                        _ld = _lr.json() or {}
+                        if _ld.get("applied") and _ld.get("video_base64"):
+                            voiced.write_bytes(_b64.b64decode(_ld["video_base64"]))
+                            note = f"{note} · Lip-Sync"
+                except Exception:
+                    pass
             if audio_cfg.get("sfx_enabled", True) and not local_only:
                 sfx_name = detect_scene_sfx(scene.dialogue_text or "", scene_prompt)
                 if sfx_name:

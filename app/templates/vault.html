@@ -23,7 +23,7 @@
         <button class="btn-ios-quiet btn-small" type="submit">เช็กสถานะ</button>
       </form>
       {% if gateway.online %}
-        <form method="post" action="/settings/colab/stop" style="margin:0" onsubmit="return confirm('หยุดพักเครื่อง Colab L4 ตอนนี้หรือไม่?')">
+        <form method="post" action="/settings/colab/stop" style="margin:0" data-confirm="หยุดพักเครื่อง Colab ตอนนี้หรือไม่?" data-confirm-tone="danger">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/settings/vault">
           <button class="btn-ios-danger btn-small" type="submit">หยุดพักเครื่อง</button>
         </form>
