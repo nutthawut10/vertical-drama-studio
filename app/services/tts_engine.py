@@ -123,14 +123,14 @@ VOICE_OPTIONS = [
     ("en-US-AriaNeural", "English Female · Aria (Expressive)", "en"),
     ("en-US-GuyNeural", "English Male · Guy", "en"),
     ("en-US-AndrewNeural", "English Male · Andrew (Warm)", "en"),
-    ("google-kore", "ไทย หญิง · Google Gemini Kore (น่าเชื่อถือ)", "th"),
-    ("google-leda", "ไทย หญิง · Google Gemini Leda (อ่อนโยน)", "th"),
-    ("google-aoede", "ไทย หญิง · Google Gemini Aoede (สดใส-มีพลัง)", "th"),
-    ("google-zephyr", "ไทย หญิง · Google Gemini Zephyr (นุ่มละมุน)", "th"),
-    ("google-puck", "ไทย ชาย · Google Gemini Puck (สดใส)", "th"),
-    ("google-charon", "ไทย ชาย · Google Gemini Charon (ทุ้มนุ่ม)", "th"),
-    ("google-fenrir", "ไทย ชาย · Google Gemini Fenrir (เข้มแข็ง-ดุดัน)", "th"),
-    ("google-orus", "ไทย ชาย · Google Gemini Orus (สุขุม-น่าเกรงขาม)", "th"),
+    ("google-kore", "ไทย หญิง · Google Gemini Kore (AI Gateway · แนะนำ)", "th"),
+    ("google-leda", "ไทย หญิง · Google Gemini Leda (อ่อนโยน · AI Gateway)", "th"),
+    ("google-aoede", "ไทย หญิง · Google Gemini Aoede (สดใส-มีพลัง · AI Gateway)", "th"),
+    ("google-zephyr", "ไทย หญิง · Google Gemini Zephyr (นุ่มละมุน · AI Gateway)", "th"),
+    ("google-puck", "ไทย ชาย · Google Gemini Puck (สดใส · AI Gateway)", "th"),
+    ("google-charon", "ไทย ชาย · Google Gemini Charon (ทุ้มนุ่ม · AI Gateway)", "th"),
+    ("google-fenrir", "ไทย ชาย · Google Gemini Fenrir (เข้มแข็ง-ดุดัน · AI Gateway)", "th"),
+    ("google-orus", "ไทย ชาย · Google Gemini Orus (สุขุม-น่าเกรงขาม · AI Gateway)", "th"),
     ("gateway-clone", "ไทย · Colab F5-TTS-Thai (โคลนเสียงตัวละคร 24kHz)", "th"),
     ("gateway-th", "ไทย · Colab GPU (MMS-TTS ผ่าน AI Gateway)", "th"),
     ("gateway-en", "English · Colab GPU (MMS-TTS via AI Gateway)", "en"),
@@ -189,8 +189,8 @@ def assign_distinct_voices(characters) -> int:
     Preserves `gateway-clone` if the character already has an uploaded voice sample.
     Returns the number of characters whose `voice_id` was updated.
     """
-    female_pool = ["th-female-lead", "th-female-rival", "th-female-soft"]
-    male_pool = ["th-male-lead", "th-male-patriarch", "th-male-rival"]
+    female_pool = ["google-kore", "google-aoede", "google-leda", "google-zephyr"]
+    male_pool = ["google-charon", "google-orus", "google-fenrir", "google-puck"]
     used: set[str] = set()
     updated = 0
 
@@ -210,21 +210,21 @@ def assign_distinct_voices(characters) -> int:
 
         if gender == "male":
             if is_older:
-                order = ["th-male-patriarch", "th-male-lead", "th-male-rival"]
+                order = ["google-orus", "google-charon", "google-fenrir", "google-puck"]
             elif "antag" in role or "rival" in role or "villain" in role:
-                order = ["th-male-rival", "th-male-patriarch", "th-male-lead"]
+                order = ["google-fenrir", "google-orus", "google-charon", "google-puck"]
             elif "protag" in role or "lead" in role:
-                order = ["th-male-lead", "th-male-rival", "th-male-patriarch"]
+                order = ["google-charon", "google-puck", "google-orus", "google-fenrir"]
             else:
                 order = list(male_pool)
             fallback_pool = male_pool
         else:
             if "antag" in role or "rival" in role or "villain" in role:
-                order = ["th-female-rival", "th-female-soft", "th-female-lead"]
+                order = ["google-aoede", "google-kore", "google-zephyr", "google-leda"]
             elif "protag" in role or "lead" in role:
-                order = ["th-female-lead", "th-female-soft", "th-female-rival"]
+                order = ["google-kore", "google-leda", "google-zephyr", "google-aoede"]
             else:
-                order = ["th-female-soft", "th-female-lead", "th-female-rival"]
+                order = ["google-leda", "google-zephyr", "google-kore", "google-aoede"]
             fallback_pool = female_pool
 
         chosen = next((v for v in order if v not in used), None)
@@ -347,15 +347,21 @@ def _gateway_tts(
     destination: Path,
     speed: float = 1.0,
     emotion: str = "neutral",
+    voice: str = "",
+    provider: str = "",
     voice_sample_path: Path | None = None,
     voice_ref_text: str = "",
 ) -> bool:
-    """เรียก POST /v1/audio/speech บน AI Gateway (ปลายทางคือ Colab GPU: F5-TTS-Thai / MMS-TTS) แล้วแปลง WAV -> MP3."""
+    """เรียก POST /v1/audio/speech บน AI Gateway (Google Gemini 2.5 TTS หรือ Colab F5-TTS-Thai / MMS-TTS) แล้วแปลง WAV -> MP3."""
     import base64
 
     if not key.strip():
         return False
     payload: dict[str, object] = {"input": text, "language": lang, "speed": speed, "emotion": emotion}
+    if voice:
+        payload["voice"] = voice
+    if provider:
+        payload["provider"] = provider
     if voice_sample_path is not None and voice_sample_path.is_file():
         try:
             payload["reference_audio_base64"] = base64.b64encode(voice_sample_path.read_bytes()).decode("ascii")
@@ -686,10 +692,18 @@ def synthesize(
     spoken, emotion, rate, pitch = direct_voice_with_llm(raw_spoken, ai_gateway_key, ai_gateway_url, language=lang)
 
     if str(voice or "").startswith("google-"):
-        if _google_tts(google_key, spoken, voice, lang, emotion, destination):
+        if google_key.strip() and _google_tts(google_key, spoken, voice, lang, emotion, destination):
             _master_voice(destination, emotion=emotion)
             return "google-gemini"
-        voice = "th-TH-PremwadeeNeural" if lang == "th" else "en-US-JennyNeural"  # fallback
+        # ใช้ Google API Key ที่มีอยู่ใน AI Gateway อัตโนมัติ (ไม่ต้องใส่คีย์ซ้ำใน Drama Vault)
+        if ai_gateway_key.strip() and _gateway_tts(
+            spoken, lang, ai_gateway_key, ai_gateway_url, destination,
+            emotion=emotion, voice=voice, provider="google",
+        ):
+            _master_voice(destination, emotion=emotion)
+            return "google-gemini"
+        is_male_g = any(k in voice.lower() for k in ("puck", "charon", "fenrir", "orus"))
+        voice = ("th-male-lead" if is_male_g else "th-female-lead") if lang == "th" else ("en-US-GuyNeural" if is_male_g else "en-US-JennyNeural")
     if str(voice or "").startswith("gateway-"):
         if _gateway_tts(
             spoken, lang, ai_gateway_key, ai_gateway_url, destination,
