@@ -50,9 +50,12 @@ from app.security import (
     PROVIDERS,
     active_providers,
     check_csrf,
+    check_rate_limit,
+    client_ip,
     current_user,
     decrypt_secret,
     encrypt_secret,
+    enforce_rate_limit,
     ensure_csrf,
     flash,
     hash_password,
@@ -134,8 +137,9 @@ app.add_middleware(
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
+    response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     if request.url.path.startswith("/static/") and response.status_code == 200:
@@ -428,6 +432,13 @@ def login_submit(request: Request, email: str = Form(""), password: str = Form("
     db = db_session()
     try:
         check_csrf(request, csrf)
+        enforce_rate_limit(
+            request,
+            f"auth:login:{client_ip(request)}",
+            20,
+            300,
+            "พยายามเข้าสู่ระบบถี่เกินไป กรุณารอ 5 นาทีแล้วลองใหม่อีกครั้ง",
+        )
         ident = email.strip().lower()
         user = db.query(User).filter((User.email == ident) | (User.username == ident)).one_or_none()
         if user is None or not verify_password(password, user.password_hash):
@@ -462,6 +473,13 @@ def register_submit(
     db = db_session()
     try:
         check_csrf(request, csrf)
+        enforce_rate_limit(
+            request,
+            f"auth:register:{client_ip(request)}",
+            20,
+            300,
+            "สมัครสมาชิกถี่เกินไป กรุณารอ 5 นาทีแล้วลองใหม่อีกครั้ง",
+        )
         email_clean = email.strip().lower()
         if "@" not in email_clean or len(password) < 8 or len(full_name.strip()) < 2:
             flash(request, "กรอกชื่อ อีเมล และรหัสผ่านอย่างน้อย 8 ตัว", "danger")
@@ -509,6 +527,13 @@ def forgot_submit(request: Request, email: str = Form(""), csrf: str = Form(""))
     db = db_session()
     try:
         check_csrf(request, csrf)
+        enforce_rate_limit(
+            request,
+            f"auth:forgot:{client_ip(request)}",
+            10,
+            300,
+            "ขอรีเซ็ตรหัสผ่านถี่เกินไป กรุณารอสักครู่แล้วลองใหม่",
+        )
         user = db.query(User).filter(User.email == email.strip().lower()).one_or_none()
         if user is None:
             flash(request, "ถ้าอีเมลนี้อยู่ในระบบ จะมีลิงก์ให้ตั้งรหัสใหม่", "info")
@@ -1440,6 +1465,7 @@ def ai_generate_character(
         series = _own_series(db, user, series_id)
         if series is None:
             return RedirectResponse("/studio", status_code=303)
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 30, 60)
         gw_row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
         if not gw_row:
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...)", "warn")
@@ -1507,6 +1533,7 @@ def ai_enhance_character(request: Request, series_id: int, character_id: int, cs
         character = db.get(SeriesCharacter, character_id)
         if series is None or character is None or character.series_id != series.id:
             return RedirectResponse("/studio", status_code=303)
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 30, 60)
         gw_row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
         if not gw_row:
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway", "warn")
@@ -2244,6 +2271,7 @@ def rewrite_episode(request: Request, episode_id: int, csrf: str = Form("")):
         episode = _own_episode(db, user, episode_id)
         if episode is None:
             return RedirectResponse("/studio", status_code=303)
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 30, 60)
         busy = (
             db.query(RenderJob)
             .filter(RenderJob.episode_id == episode.id, RenderJob.completed_at.is_(None))
@@ -2280,6 +2308,7 @@ def render_episode(request: Request, episode_id: int, csrf: str = Form("")):
         episode = _own_episode(db, user, episode_id)
         if episode is None:
             return RedirectResponse("/studio", status_code=303)
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 30, 60)
         if _approved_scene_count(db, episode.id) == 0:
             flash(
                 request,
@@ -2314,6 +2343,7 @@ def render_series_all_colab(
         series = _own_series(db, user, series_id)
         if series is None:
             return RedirectResponse("/studio", status_code=303)
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 30, 60)
         has_key = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").first()
         if not has_key:
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
@@ -2370,6 +2400,7 @@ def render_episode_colab(
         episode = _own_episode(db, user, episode_id)
         if episode is None:
             return RedirectResponse("/studio", status_code=303)
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 30, 60)
         if _approved_scene_count(db, episode.id) == 0:
             flash(
                 request,
@@ -2432,6 +2463,7 @@ def rerender_scene(request: Request, episode_id: int, scene_id: int, csrf: str =
         scene = db.get(EpisodeScene, scene_id) if episode else None
         if episode is None or scene is None or scene.episode_id != episode.id:
             return RedirectResponse("/studio", status_code=303)
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 30, 60)
         if (scene.approval_status or "draft") != "approved":
             flash(request, f"ฉาก {scene.scene_order} ยังไม่ได้รับการอนุมัติ กรุณากดอนุมัติฉากนี้ก่อนสั่งเรนเดอร์ใหม่", "warn")
             return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
@@ -2739,7 +2771,7 @@ def colab_power_route(request: Request, action: str, back: str = Form("/dashboar
         user = current_user(request, db)
         if user is None:
             return go_login()
-        safe_back = back if back.startswith("/") and not back.startswith("//") else "/dashboard"
+        safe_back = back if back.startswith("/") and not back.startswith("//") and "\\" not in back else "/dashboard"
         if action not in {"start", "stop", "refresh"}:
             return RedirectResponse(safe_back, status_code=303)
         _GW_CACHE.pop(user.id, None)

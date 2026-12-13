@@ -3,18 +3,26 @@
 {% block content %}
 <p class="tiny" style="margin:0 0 4px"><a href="/studio/series/{{ series.id }}">← {{ series.title }}</a></p>
 <div class="studio-header">
-  <div>
-    <h1 style="margin:0">จัดการตัวละคร ({{ series.characters|length }})</h1>
+  <div style="min-width:0">
+    <h1 style="margin:0;word-break:break-word">จัดการตัวละคร ({{ series.characters|length }})</h1>
     <p class="muted" style="margin:4px 0 0">แก้ไขหน้าตา เสียงพากย์ (ไทย / English) หรือสั่ง <strong>LLM บน ai.nutthawut.dev</strong> ออกแบบตัวละครใหม่ให้สมจริง</p>
   </div>
-  <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}">กลับหน้าซีรีส์</a>
+  <div class="row" style="gap:6px;flex-wrap:wrap">
+    {% if series.characters %}
+    <form method="post" action="/studio/series/{{ series.id }}/characters/auto-voices" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn-ios-primary btn-small" type="submit">🎭 แยกเสียงทุกตัวละครอัตโนมัติ</button>
+    </form>
+    {% endif %}
+    <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}">กลับหน้าซีรีส์</a>
+  </div>
 </div>
 
 <section class="ios-card mt-16">
   <h2 style="margin:0 0 8px">✨ ให้ AI ออกแบบตัวละครใหม่</h2>
-  <form method="post" action="/studio/series/{{ series.id }}/characters/ai-generate" class="row" style="align-items:flex-end">
+  <form method="post" action="/studio/series/{{ series.id }}/characters/ai-generate" class="row" style="align-items:flex-end;gap:8px;flex-wrap:wrap">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div style="flex:1;min-width:240px">
+    <div style="flex:1 1 200px;min-width:0">
       <label for="ai-char-prompt">บรีฟตัวละครที่ต้องการ</label>
       <input id="ai-char-prompt" name="prompt" placeholder="เช่น น้องสาวต่างแม่วัย 24 ดูใสซื่อแต่จริงๆ วางแผนอยู่เบื้องหลัง เสียงหวาน">
     </div>
@@ -29,10 +37,10 @@
       <strong style="font-size:16px">{{ character.name }}</strong>
       <span class="badge gray">{{ role_labels.get(character.role_type, character.role_type) }}</span>
     </div>
-    <div class="char-row" style="border:0;padding-top:0">
+    <div class="char-row" style="border:0;padding-top:0;flex-wrap:wrap">
       <div style="width:96px;flex-shrink:0;text-align:center">
         {% if sheets.get(character.id) %}
-          <img class="char-thumb" src="/media/{{ sheets[character.id] }}?v={{ sheet_versions.get(character.id, 0) }}" alt="{{ character.name }}" style="width:96px;height:128px;object-fit:cover">
+          <img class="char-thumb" src="/media/{{ sheets[character.id] }}?v={{ sheet_versions.get(character.id, 0) }}" alt="{{ character.name }}" loading="lazy" style="width:96px;height:128px;object-fit:cover">
         {% else %}
           <div class="char-thumb" style="width:96px;height:128px;display:flex;align-items:center;justify-content:center;background:#F2F2F7;color:#8E8E93;font-size:11px;border-radius:10px">ยังไม่มีรูป</div>
         {% endif %}
@@ -47,7 +55,7 @@
           <input id="av-{{ character.id }}" type="file" name="avatar" accept="image/*" style="display:none" onchange="this.form.submit()">
         </form>
       </div>
-      <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/update" style="flex:1;min-width:0">
+      <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/update" style="flex:1 1 220px;min-width:0">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <div class="grid-2">
           <div class="field"><label for="ch-name-{{ character.id }}">ชื่อ</label><input id="ch-name-{{ character.id }}" name="name" value="{{ character.name }}" required></div>
@@ -84,10 +92,10 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label for="vs-{{ character.id }}" class="btn-ios-quiet btn-small" style="cursor:pointer;margin:0">🎙 อัปโหลดเสียงตัวอย่าง (F5-TTS โคลนเสียง)</label>
         <input id="vs-{{ character.id }}" type="file" name="voice_sample" accept="audio/*" style="display:none" onchange="this.form.submit()">
-        <input name="ref_text" value="{{ vs.ref_text if vs else '' }}" placeholder="คำพูดในคลิปเสียงตัวอย่าง (ไม่บังคับ)" maxlength="300" style="flex:1 1 180px;min-width:140px;font-size:12px;padding:5px 8px">
+        <input name="ref_text" value="{{ vs.ref_text if vs else '' }}" placeholder="คำพูดในคลิปเสียงตัวอย่าง (ไม่บังคับ)" maxlength="300" style="flex:1 1 160px;min-width:0;max-width:100%;font-size:12px;padding:5px 8px">
         {% if vs %}
           <span class="badge green" style="font-size:10.5px">✓ พร้อมโคลนเสียง</span>
-          <audio controls preload="none" src="{{ vs.url }}" style="height:28px;max-width:210px"></audio>
+          <audio controls preload="none" src="{{ vs.url }}" style="height:28px;width:min(210px,100%);max-width:100%"></audio>
         {% endif %}
       </form>
     </div>

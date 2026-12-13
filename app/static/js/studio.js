@@ -293,6 +293,11 @@
         if (curTime > 0 && Number.isFinite(video.duration) && video.duration > 0) {
           video.currentTime = Math.min(curTime, Math.max(0, video.duration - 0.05));
         }
+        const speedSel = document.getElementById("preview-speed");
+        if (speedSel) {
+          const rate = Number(speedSel.value);
+          if (Number.isFinite(rate) && rate > 0) video.playbackRate = rate;
+        }
         if (wasPlaying) {
           video.play().catch(() => {});
         }
@@ -475,15 +480,200 @@
     img.decoding = "async";
   });
 
-  /* ── Live Subtitle Overlay Toggle ───────────────────────────────────── */
+  /* ── Live Colab GPU Status Pill (#nav-colab-pill) ────────────────────── */
+  const colabPill = document.getElementById("nav-colab-pill");
+  if (colabPill) {
+    let colabFetching = false;
+    async function refreshColabStatus() {
+      if (colabFetching || document.hidden) return;
+      colabFetching = true;
+      try {
+        const res = await fetch("/api/colab/live-status", {
+          headers: { Accept: "application/json" },
+          credentials: "same-origin",
+        });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (!data || typeof data !== "object") return;
+        if (data.online) {
+          const info = String(data.gpu_info || "");
+          const tier =
+            data.gpu_tier ||
+            (/A100/i.test(info) ? "A100" : /L4/i.test(info) ? "L4" : /T4/i.test(info) ? "T4" : "GPU");
+          colabPill.textContent = `🟢 ${tier}`;
+          colabPill.classList.add("is-online");
+          colabPill.classList.remove("is-offline");
+          const parts = [data.node_name || "Colab GPU"];
+          if (info) parts.push(info);
+          if (data.vram_total_mb) {
+            parts.push(`VRAM ${data.vram_used_mb ?? 0}/${data.vram_total_mb} MB`);
+          }
+          if (data.worker_version) parts.push(`v${data.worker_version}`);
+          colabPill.title = parts.join(" · ");
+        } else {
+          colabPill.textContent = "⚪ Colab";
+          colabPill.classList.remove("is-online");
+          colabPill.classList.add("is-offline");
+          colabPill.title = data.status ? `Colab GPU: ${data.status}` : "Colab GPU ออฟไลน์";
+        }
+      } catch (_err) {
+        // Fail silently when offline or endpoint unavailable.
+      } finally {
+        colabFetching = false;
+      }
+    }
+    refreshColabStatus();
+    setInterval(refreshColabStatus, 30000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refreshColabStatus();
+    });
+  }
+
+  /* ── Pro Preview Player: Timecode, Speed, Fullscreen, Keys & Live Subs ─ */
+  const previewVideo = document.getElementById("preview-video");
+  const timecodeEl = document.getElementById("preview-timecode");
+  const speedEl = document.getElementById("preview-speed");
+  const fsBtn = document.getElementById("preview-fs");
   const liveSubBtn = document.getElementById("toggle-live-sub");
   const liveSubOverlay = document.getElementById("live-sub-overlay");
+
+  function formatTimecode(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return "00:00";
+    const total = Math.floor(sec);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+  }
+
+  let subtitleCues = [];
+  if (frame && frame.dataset.cues) {
+    try {
+      const raw = JSON.parse(frame.dataset.cues);
+      if (Array.isArray(raw)) {
+        let cursor = 0;
+        subtitleCues = raw.map((item) => {
+          const dur = Math.max(0.5, Number(item && item.dur) || 0);
+          const start = cursor;
+          cursor += dur;
+          return { start, end: cursor, text: String((item && item.text) || "").trim() };
+        });
+      }
+    } catch (_err) {
+      subtitleCues = [];
+    }
+  }
+
+  function updateLiveSubtitle() {
+    if (!liveSubOverlay || !subtitleCues.length) return;
+    if (liveSubOverlay.style.display === "none" || !liveSubOverlay.style.display) return;
+    const t = previewVideo ? (previewVideo.currentTime || 0) : 0;
+    let active = subtitleCues.find((c) => t >= c.start && t < c.end);
+    if (!active && t >= subtitleCues[subtitleCues.length - 1].start) {
+      active = subtitleCues[subtitleCues.length - 1];
+    }
+    const target = liveSubOverlay.querySelector("span") || liveSubOverlay;
+    if (active && active.text) {
+      target.textContent = active.text;
+      target.style.visibility = "visible";
+    } else {
+      target.textContent = "";
+      target.style.visibility = "hidden";
+    }
+  }
+
+  function updateTimecode() {
+    if (!timecodeEl || !previewVideo) return;
+    timecodeEl.textContent =
+      formatTimecode(previewVideo.currentTime) + " / " + formatTimecode(previewVideo.duration);
+  }
+
+  function toggleFullscreen() {
+    const target = previewVideo || frame;
+    if (!target) return;
+    try {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      } else if (typeof target.requestFullscreen === "function") {
+        target.requestFullscreen().catch(() => {});
+      } else if (typeof target.webkitEnterFullscreen === "function") {
+        target.webkitEnterFullscreen();
+      } else if (typeof target.webkitRequestFullscreen === "function") {
+        target.webkitRequestFullscreen();
+      }
+    } catch (_err) {
+      // Ignore fullscreen restrictions.
+    }
+  }
+
+  if (previewVideo) {
+    previewVideo.addEventListener("loadedmetadata", () => {
+      updateTimecode();
+      updateLiveSubtitle();
+    });
+    previewVideo.addEventListener("durationchange", updateTimecode);
+    previewVideo.addEventListener("timeupdate", () => {
+      updateTimecode();
+      updateLiveSubtitle();
+    });
+    previewVideo.addEventListener("seeked", () => {
+      updateTimecode();
+      updateLiveSubtitle();
+    });
+    updateTimecode();
+  }
+
+  if (speedEl && previewVideo) {
+    speedEl.addEventListener("change", () => {
+      const rate = Number(speedEl.value);
+      if (Number.isFinite(rate) && rate > 0) {
+        previewVideo.playbackRate = rate;
+      }
+    });
+  }
+
+  if (fsBtn) {
+    fsBtn.addEventListener("click", toggleFullscreen);
+  }
+
   if (liveSubBtn && liveSubOverlay) {
     liveSubBtn.addEventListener("click", () => {
       const show = liveSubOverlay.style.display === "none" || !liveSubOverlay.style.display;
       liveSubOverlay.style.display = show ? "block" : "none";
       liveSubBtn.setAttribute("aria-pressed", show ? "true" : "false");
       liveSubBtn.classList.toggle("active", show);
+      if (show) updateLiveSubtitle();
+    });
+  }
+
+  if (previewVideo) {
+    document.addEventListener("keydown", (event) => {
+      if (modalOpen || event.ctrlKey || event.metaKey || event.altKey) return;
+      const el = document.activeElement;
+      if (
+        el &&
+        (el.tagName === "INPUT" ||
+          el.tagName === "TEXTAREA" ||
+          el.tagName === "SELECT" ||
+          el.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.code === "Space") {
+        event.preventDefault();
+        if (previewVideo.paused) previewVideo.play().catch(() => {});
+        else previewVideo.pause();
+      } else if (event.code === "ArrowLeft") {
+        event.preventDefault();
+        previewVideo.currentTime = Math.max(0, (previewVideo.currentTime || 0) - 5);
+      } else if (event.code === "ArrowRight") {
+        event.preventDefault();
+        const dur = Number.isFinite(previewVideo.duration) ? previewVideo.duration : Infinity;
+        previewVideo.currentTime = Math.min(dur, (previewVideo.currentTime || 0) + 5);
+      } else if (event.code === "KeyM") {
+        previewVideo.muted = !previewVideo.muted;
+      } else if (event.code === "KeyF") {
+        toggleFullscreen();
+      }
     });
   }
 

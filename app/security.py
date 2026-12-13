@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from collections import deque
 import secrets
+import threading
+import time
 from datetime import datetime, timedelta
 
 import bcrypt
@@ -60,8 +63,58 @@ def ensure_csrf(request: Request) -> str:
 
 
 def check_csrf(request: Request, token: str) -> None:
-    if not token or token != request.session.get("csrf"):
+    expected = str(request.session.get("csrf") or "")
+    if not token or not expected or not secrets.compare_digest(token, expected):
         raise HTTPException(status_code=400, detail="คำขอไม่ถูกต้อง ลองใหม่อีกครั้ง")
+
+
+_RL_LOCK = threading.Lock()
+_RL_BUCKETS: dict[str, deque[float]] = {}
+
+
+def check_rate_limit(key: str, max_hits: int, window_sec: int) -> bool:
+    """Thread-safe in-memory sliding-window rate limiter.
+
+    Returns True if allowed (recording the hit) or False if limit is exceeded.
+    """
+    if max_hits <= 0 or window_sec <= 0:
+        return True
+    now = time.monotonic()
+    cutoff = now - float(window_sec)
+    with _RL_LOCK:
+        bucket = _RL_BUCKETS.get(key)
+        if bucket is None:
+            bucket = deque()
+            _RL_BUCKETS[key] = bucket
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= max_hits:
+            return False
+        bucket.append(now)
+        if len(_RL_BUCKETS) > 4096:
+            stale = [k for k, dq in _RL_BUCKETS.items() if not dq or dq[-1] <= cutoff]
+            for k in stale:
+                _RL_BUCKETS.pop(k, None)
+        return True
+
+
+def client_ip(request: Request) -> str:
+    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if xff:
+        return xff[:64]
+    return (request.client.host if request.client else "unknown")[:64]
+
+
+def enforce_rate_limit(
+    request: Request,
+    key: str,
+    max_hits: int,
+    window_sec: int,
+    message: str = "ส่งคำขอถี่เกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้ง",
+) -> None:
+    if not check_rate_limit(key, max_hits, window_sec):
+        flash(request, message, "warn")
+        raise HTTPException(status_code=429, detail=message)
 
 
 def current_user(request: Request, db: Session) -> User | None:

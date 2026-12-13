@@ -47,7 +47,64 @@ def _clamp_pitch(val: str) -> str:
     return f"{n:+d}Hz"
 
 
+VOICE_PERSONAS: dict[str, dict[str, object]] = {
+    "th-female-lead": {
+        "base_voice": "th-TH-PremwadeeNeural",
+        "rate_delta": 0,
+        "pitch_delta": 0,
+        "timbre_ratio": 1.00,
+        "eq_filter": "equalizer=f=260:t=q:w=1.2:g=1.4,equalizer=f=3400:t=q:w=1.4:g=2.0",
+        "label": "นางเอกอบอุ่น-คมชัด",
+    },
+    "th-female-rival": {
+        "base_voice": "th-TH-PremwadeeNeural",
+        "rate_delta": 4,
+        "pitch_delta": -3,
+        "timbre_ratio": 0.95,
+        "eq_filter": "equalizer=f=220:t=q:w=1.2:g=-1.2,equalizer=f=4200:t=q:w=1.3:g=3.0",
+        "label": "ตัวร้ายเฉียบคม-เยือกเย็น",
+    },
+    "th-female-soft": {
+        "base_voice": "th-TH-PremwadeeNeural",
+        "rate_delta": -5,
+        "pitch_delta": 3,
+        "timbre_ratio": 1.05,
+        "eq_filter": "equalizer=f=420:t=q:w=1.3:g=1.8,equalizer=f=5500:t=q:w=1.5:g=1.5",
+        "label": "อ่อนหวาน-นุ่มนวล",
+    },
+    "th-male-lead": {
+        "base_voice": "th-TH-NiwatNeural",
+        "rate_delta": -2,
+        "pitch_delta": 1,
+        "timbre_ratio": 1.01,
+        "eq_filter": "equalizer=f=190:t=q:w=1.2:g=1.8,equalizer=f=2800:t=q:w=1.4:g=1.8",
+        "label": "พระเอกสุขุม-อบอุ่น",
+    },
+    "th-male-patriarch": {
+        "base_voice": "th-TH-NiwatNeural",
+        "rate_delta": -8,
+        "pitch_delta": -5,
+        "timbre_ratio": 0.93,
+        "eq_filter": "equalizer=f=135:t=q:w=1.1:g=3.2,equalizer=f=2400:t=q:w=1.5:g=1.2",
+        "label": "ผู้อาวุโสทุ้ม-ทรงอำนาจ",
+    },
+    "th-male-rival": {
+        "base_voice": "th-TH-NiwatNeural",
+        "rate_delta": 5,
+        "pitch_delta": 3,
+        "timbre_ratio": 1.05,
+        "eq_filter": "equalizer=f=260:t=q:w=1.2:g=-1.8,equalizer=f=3600:t=q:w=1.3:g=2.8",
+        "label": "ตัวร้ายเจ้าเล่ห์-คม",
+    },
+}
+
 VOICE_OPTIONS = [
+    ("th-female-lead", "ไทย หญิง · นางเอกอบอุ่น-คมชัด (Persona)", "th"),
+    ("th-female-rival", "ไทย หญิง · ตัวร้ายเฉียบคม-เยือกเย็น (Persona)", "th"),
+    ("th-female-soft", "ไทย หญิง · อ่อนหวาน-นุ่มนวล (Persona)", "th"),
+    ("th-male-lead", "ไทย ชาย · พระเอกสุขุม-อบอุ่น (Persona)", "th"),
+    ("th-male-patriarch", "ไทย ชาย · ผู้อาวุโสทุ้ม-ทรงอำนาจ (Persona)", "th"),
+    ("th-male-rival", "ไทย ชาย · ตัวร้ายเจ้าเล่ห์-คม (Persona)", "th"),
     ("th-TH-PremwadeeNeural", "ไทย หญิง · Premwadee (ค่าเริ่มต้น)", "th"),
     ("th-TH-NiwatNeural", "ไทย ชาย · Niwat", "th"),
     ("en-US-JennyNeural", "English Female · Jenny", "en"),
@@ -56,12 +113,138 @@ VOICE_OPTIONS = [
     ("en-US-AndrewNeural", "English Male · Andrew (Warm)", "en"),
     ("google-kore", "ไทย หญิง · Google Gemini Kore (น่าเชื่อถือ)", "th"),
     ("google-leda", "ไทย หญิง · Google Gemini Leda (อ่อนโยน)", "th"),
+    ("google-aoede", "ไทย หญิง · Google Gemini Aoede (สดใส-มีพลัง)", "th"),
+    ("google-zephyr", "ไทย หญิง · Google Gemini Zephyr (นุ่มละมุน)", "th"),
     ("google-puck", "ไทย ชาย · Google Gemini Puck (สดใส)", "th"),
     ("google-charon", "ไทย ชาย · Google Gemini Charon (ทุ้มนุ่ม)", "th"),
+    ("google-fenrir", "ไทย ชาย · Google Gemini Fenrir (เข้มแข็ง-ดุดัน)", "th"),
+    ("google-orus", "ไทย ชาย · Google Gemini Orus (สุขุม-น่าเกรงขาม)", "th"),
     ("gateway-clone", "ไทย · Colab F5-TTS-Thai (โคลนเสียงตัวละคร 24kHz)", "th"),
     ("gateway-th", "ไทย · Colab GPU (MMS-TTS ผ่าน AI Gateway)", "th"),
     ("gateway-en", "English · Colab GPU (MMS-TTS via AI Gateway)", "en"),
 ]
+
+_MALE_HINTS = re.compile(
+    r"\b(male|man|men|boy|gentleman|husband|father|dad|brother|uncle|grandfather|patriarch|mr\.?|sir|king|prince|handsome)\b"
+    r"|(ผู้ชาย|ชายหนุ่ม|ชายวัย|คุณพ่อ|พ่อ|พี่ชาย|น้องชาย|สามี|ลุง|ปู่|ตา|พระเอก|เจ้าสัว|นายใหญ่)",
+    re.I,
+)
+_FEMALE_HINTS = re.compile(
+    r"\b(female|woman|women|girl|lady|wife|mother|mom|sister|aunt|grandmother|matriarch|ms\.?|mrs\.?|miss|queen|princess|beautiful|gown|dress|blouse)\b"
+    r"|(ผู้หญิง|หญิงสาว|หญิงวัย|คุณแม่|แม่|พี่สาว|น้องสาว|ภรรยา|ป้า|ย่า|ยาย|นางเอก|คุณหญิง)",
+    re.I,
+)
+_OLDER_HINTS = re.compile(
+    r"\b(5\d|6\d|7\d|8\d|older|elder|elderly|senior|patriarch|father|dad|uncle|grandfather|chairman|tycoon|mature|grey hair|gray hair|silver hair)\b"
+    r"|(อาวุโส|สูงวัย|วัยกลางคน|คุณพ่อ|พ่อ|เจ้าสัว|ประธาน|ผู้ใหญ่|ผมหงอก|ผมสีดอกเลา)",
+    re.I,
+)
+
+
+def _infer_gender(character) -> str:
+    text = " ".join(
+        str(getattr(character, attr, "") or "")
+        for attr in ("appearance_prompt", "name", "role_type")
+    )
+    female_hits = len(_FEMALE_HINTS.findall(text))
+    male_hits = len(_MALE_HINTS.findall(text))
+    if male_hits > female_hits:
+        return "male"
+    if female_hits > male_hits:
+        return "female"
+    voice = str(getattr(character, "voice_id", "") or "").lower()
+    if any(tok in voice for tok in ("niwat", "male", "guy", "andrew", "puck", "charon", "fenrir", "orus")):
+        return "male"
+    return "female"
+
+
+def _has_uploaded_voice_sample(character) -> bool:
+    if getattr(character, "has_voice_sample", False):
+        return True
+    series_id = getattr(character, "series_id", None)
+    char_id = getattr(character, "id", None)
+    if series_id and char_id:
+        try:
+            return voice_sample_path_for(int(series_id), int(char_id)).is_file()
+        except Exception:
+            return False
+    return False
+
+
+def assign_distinct_voices(characters) -> int:
+    """Assign a unique, non-overlapping human voice persona to every character in a series.
+
+    Preserves `gateway-clone` if the character already has an uploaded voice sample.
+    Returns the number of characters whose `voice_id` was updated.
+    """
+    female_pool = ["th-female-lead", "th-female-rival", "th-female-soft"]
+    male_pool = ["th-male-lead", "th-male-patriarch", "th-male-rival"]
+    used: set[str] = set()
+    updated = 0
+
+    for ch in characters:
+        cur_voice = str(getattr(ch, "voice_id", "") or "").strip()
+        if cur_voice == "gateway-clone" and _has_uploaded_voice_sample(ch):
+            used.add(cur_voice)
+            continue
+
+        gender = _infer_gender(ch)
+        role = str(getattr(ch, "role_type", "") or "").lower()
+        text = " ".join(
+            str(getattr(ch, attr, "") or "")
+            for attr in ("appearance_prompt", "name", "role_type")
+        )
+        is_older = bool(_OLDER_HINTS.search(text))
+
+        if gender == "male":
+            if is_older:
+                order = ["th-male-patriarch", "th-male-lead", "th-male-rival"]
+            elif "antag" in role or "rival" in role or "villain" in role:
+                order = ["th-male-rival", "th-male-patriarch", "th-male-lead"]
+            elif "protag" in role or "lead" in role:
+                order = ["th-male-lead", "th-male-rival", "th-male-patriarch"]
+            else:
+                order = list(male_pool)
+            fallback_pool = male_pool
+        else:
+            if "antag" in role or "rival" in role or "villain" in role:
+                order = ["th-female-rival", "th-female-soft", "th-female-lead"]
+            elif "protag" in role or "lead" in role:
+                order = ["th-female-lead", "th-female-soft", "th-female-rival"]
+            else:
+                order = ["th-female-soft", "th-female-lead", "th-female-rival"]
+            fallback_pool = female_pool
+
+        chosen = next((v for v in order if v not in used), None)
+        if chosen is None:
+            # All personas in this gender pool used; pick least-recently used deterministically
+            chosen = fallback_pool[len(used) % len(fallback_pool)]
+        used.add(chosen)
+        if cur_voice != chosen:
+            ch.voice_id = chosen
+            updated += 1
+    return updated
+
+
+def voice_display_label(spoken: str, voice_id: str = "") -> str:
+    """Friendly Thai voice label for scene.render_note."""
+    if spoken.startswith("edge-tts-persona:"):
+        parts = spoken.split(":")
+        pid = parts[1] if len(parts) > 1 else voice_id
+        emo = parts[2] if len(parts) > 2 else ""
+        persona = VOICE_PERSONAS.get(pid)
+        plabel = str(persona["label"]) if persona else pid
+        return f"พากย์เสียง AI · {plabel} ({emo})" if emo else f"พากย์เสียง · {plabel}"
+    if spoken.startswith("edge-tts:"):
+        return f"พากย์เสียง AI ({spoken.split(':', 1)[1]})"
+    return {
+        "elevenlabs": "พากย์ ElevenLabs",
+        "google-gemini": "พากย์ Google Gemini TTS",
+        "gateway-f5": "พากย์ Colab F5-TTS-Thai โคลนเสียง",
+        "gateway-mms": "พากย์ Colab GPU",
+        "edge-tts": "พากย์เสียงในเครื่อง",
+        "silent": "ไม่มีเสียงพากย์",
+    }.get(spoken, "")
 
 
 def _lang_for_voice(voice: str) -> str:
@@ -265,9 +448,9 @@ def direct_voice_with_llm(
 
 
 def _eleven_voice(voice: str) -> str:
-    if voice and "Neural" not in voice:
+    if voice and "Neural" not in voice and voice not in VOICE_PERSONAS:
         return voice
-    if any(token in voice for token in ("Niwat", "Guy", "Andrew")):
+    if any(token in voice for token in ("Niwat", "Guy", "Andrew", "-male-")):
         return _ELEVEN_MALE
     return _ELEVEN_FEMALE
 
@@ -304,20 +487,34 @@ async def _edge_save(text: str, voice: str, destination: Path, rate: str = "+0%"
     await communicate.save(str(destination))
 
 
-def _master_voice(destination: Path) -> None:
-    """ปรับแต่งเสียงด้วย FFmpeg ให้ฟังอบอุ่น เป็นธรรมชาติ และดังพอดีระดับ Broadcast (-16 LUFS)."""
+def _master_voice(destination: Path, persona: dict[str, object] | None = None) -> None:
+    """ปรับแต่งเสียงด้วย FFmpeg ให้ฟังอบอุ่น เป็นธรรมชาติ แยกคาแรคเตอร์ด้วย timbre/EQ และดังพอดีระดับ Broadcast (-16 LUFS)."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg or not destination.is_file():
         return
     tmp = destination.with_suffix(".master.mp3")
-    af = (
-        "adelay=120|120,"
-        "highpass=f=85,"
-        "equalizer=f=320:t=q:w=1.2:g=-1.5,"
-        "equalizer=f=3200:t=q:w=1.5:g=2.2,"
-        "acompressor=threshold=-20dB:ratio=3:attack=15:release=180,"
-        "loudnorm=I=-16:TP=-1.5:LRA=11"
-    )
+    filters: list[str] = []
+    if persona:
+        ratio = float(persona.get("timbre_ratio", 1.0) or 1.0)
+        ratio = max(0.93, min(1.06, ratio))
+        if abs(ratio - 1.0) >= 0.005:
+            shifted_rate = int(round(24000 * ratio))
+            inv_tempo = 1.0 / ratio
+            filters.append(
+                f"aresample=24000,asetrate={shifted_rate},aresample=24000,atempo={inv_tempo:.5f}"
+            )
+        eq_filter = str(persona.get("eq_filter") or "").strip()
+        if eq_filter:
+            filters.append(eq_filter)
+    filters.extend([
+        "adelay=120|120",
+        "highpass=f=85",
+        "equalizer=f=320:t=q:w=1.2:g=-1.5",
+        "equalizer=f=3200:t=q:w=1.5:g=2.2",
+        "acompressor=threshold=-20dB:ratio=3:attack=15:release=180",
+        "loudnorm=I=-16:TP=-1.5:LRA=11",
+    ])
+    af = ",".join(filters)
     try:
         subprocess.run(
             [ffmpeg, "-y", "-i", str(destination), "-af", af, "-c:a", "libmp3lame", "-b:a", "192k", str(tmp)],
@@ -451,16 +648,24 @@ def synthesize(
         _master_voice(destination)
         return "elevenlabs"
 
+    persona_id = str(voice or "").strip()
+    persona = VOICE_PERSONAS.get(persona_id)
+    edge_voice = str(persona["base_voice"]) if persona else (persona_id or "th-TH-PremwadeeNeural")
+    eff_rate = _clamp_rate(f"{_num(rate) + int(persona['rate_delta']):+d}%") if persona else rate
+    eff_pitch = _clamp_pitch(f"{_num(pitch) + int(persona['pitch_delta']):+d}Hz") if persona else pitch
+
     for attempt in range(3):
         try:
             if destination.exists():
                 destination.unlink()
-            if not _synth_expressive(spoken, voice, destination, rate, pitch):
+            if not _synth_expressive(spoken, edge_voice, destination, eff_rate, eff_pitch):
                 if destination.exists():
                     destination.unlink()
-                asyncio.run(_edge_save(spoken, voice, destination, rate=rate, pitch=pitch))
+                asyncio.run(_edge_save(spoken, edge_voice, destination, rate=eff_rate, pitch=eff_pitch))
             if destination.exists() and destination.stat().st_size > 0:
-                _master_voice(destination)
+                _master_voice(destination, persona=persona)
+                if persona:
+                    return f"edge-tts-persona:{persona_id}:{emotion}" if ai_gateway_key.strip() else f"edge-tts-persona:{persona_id}"
                 return f"edge-tts:{emotion}" if ai_gateway_key.strip() else "edge-tts"
         except Exception:
             pass

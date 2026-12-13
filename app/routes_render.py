@@ -1,19 +1,42 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
+import threading
+import time
+
+import httpx
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from app.models import RenderJob
+from app.config import settings
+from app.models import ApiKey, RenderJob
+from app.security import check_rate_limit, decrypt_secret
 from app.workers.pipeline_tasks import cancel_episode_jobs
 
 router = APIRouter()
 
+_LIVE_CACHE_LOCK = threading.Lock()
+_LIVE_STATUS_CACHE: dict[int, tuple[float, dict]] = {}
+_LIVE_CACHE_TTL_SEC = 5.0
+
 
 def _safe_back(back: str, fallback: str) -> str:
     back = (back or "").strip()
-    if back.startswith("/") and not back.startswith("//"):
+    if back.startswith("/") and not back.startswith("//") and "\\" not in back:
         return back
     return fallback
+
+
+def _infer_gpu_tier(gpu_info: str, vram_total_mb: int) -> str:
+    upper = (gpu_info or "").upper()
+    if vram_total_mb >= 36000 or "A100" in upper:
+        return "A100"
+    if vram_total_mb >= 18000 or "L4" in upper:
+        return "L4"
+    if "T4" in upper:
+        return "T4"
+    if vram_total_mb > 0 or upper:
+        return "GPU"
+    return "CPU"
 
 
 @router.post("/studio/episodes/{episode_id}/cancel-render")
@@ -124,5 +147,154 @@ def episode_render_state(request: Request, episode_id: int):
                 "scene_notes": scene_notes,
             }
         )
+    finally:
+        db.close()
+
+
+@router.get("/api/colab/live-status")
+def colab_live_status(request: Request):
+    from app.main import current_user, db_session
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"error": "login"}, status_code=401)
+
+        now = time.monotonic()
+        with _LIVE_CACHE_LOCK:
+            cached = _LIVE_STATUS_CACHE.get(user.id)
+            if cached and (now - cached[0]) < _LIVE_CACHE_TTL_SEC:
+                return JSONResponse(cached[1])
+
+        empty = {
+            "online": False,
+            "node_name": "colab-video-ads",
+            "gpu_info": "",
+            "gpu_tier": "",
+            "vram_used_mb": 0,
+            "vram_total_mb": 0,
+            "worker_version": "",
+            "status": "MISSING",
+        }
+        row = (
+            db.query(ApiKey)
+            .filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway")
+            .one_or_none()
+        )
+        if row is None:
+            with _LIVE_CACHE_LOCK:
+                _LIVE_STATUS_CACHE[user.id] = (now, empty)
+            return JSONResponse(empty)
+
+        secret = decrypt_secret(row.encrypted_key)
+        info = {**empty, "status": "OFFLINE"}
+        if secret:
+            try:
+                r = httpx.get(
+                    f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/status",
+                    headers={"Authorization": f"Bearer {secret}"},
+                    timeout=5,
+                )
+                if r.status_code == 200:
+                    body = r.json() if r.content else {}
+                    online = bool(body.get("online"))
+                    gpu_info = str(body.get("gpu_info") or "")
+                    vram_used = int(body.get("vram_used_mb") or 0)
+                    vram_total = int(body.get("vram_total_mb") or 0)
+                    gpu_tier = str(body.get("gpu_tier") or "").strip() or (
+                        _infer_gpu_tier(gpu_info, vram_total) if online else ""
+                    )
+                    info = {
+                        "online": online,
+                        "node_name": str(body.get("node_name") or "colab-video-ads"),
+                        "gpu_info": gpu_info,
+                        "gpu_tier": gpu_tier,
+                        "vram_used_mb": vram_used,
+                        "vram_total_mb": vram_total,
+                        "worker_version": str(body.get("worker_version") or ""),
+                        "status": str(body.get("status") or ("ONLINE" if online else "OFFLINE")),
+                    }
+            except httpx.HTTPError:
+                pass
+        with _LIVE_CACHE_LOCK:
+            _LIVE_STATUS_CACHE[user.id] = (now, info)
+        return JSONResponse(info)
+    finally:
+        db.close()
+
+
+@router.post("/api/colab/free-gpu")
+async def colab_free_gpu(request: Request):
+    from app.main import check_csrf, current_user, db_session
+
+    db = db_session()
+    try:
+        csrf_token = (request.headers.get("x-csrf-token") or "").strip()
+        if not csrf_token:
+            ctype = (request.headers.get("content-type") or "").lower()
+            if "application/json" in ctype:
+                try:
+                    body = await request.json()
+                    if isinstance(body, dict):
+                        csrf_token = str(body.get("csrf") or "").strip()
+                except Exception:
+                    pass
+            elif "form" in ctype or "multipart" in ctype:
+                try:
+                    form = await request.form()
+                    csrf_token = str(form.get("csrf") or "").strip()
+                except Exception:
+                    pass
+        check_csrf(request, csrf_token)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "login"}, status_code=401)
+        if not check_rate_limit(f"colab:freegpu:{user.id}", 10, 60):
+            return JSONResponse({"ok": False, "error": "ส่งคำขอถี่เกินไป กรุณารอสักครู่"}, status_code=429)
+
+        row = (
+            db.query(ApiKey)
+            .filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway")
+            .one_or_none()
+        )
+        if row is None:
+            return JSONResponse({"ok": False, "error": "ยังไม่ได้ใส่คีย์ AI Gateway"}, status_code=400)
+        secret = decrypt_secret(row.encrypted_key)
+        if not secret:
+            return JSONResponse({"ok": False, "error": "คีย์ AI Gateway ไม่ถูกต้อง"}, status_code=400)
+
+        with _LIVE_CACHE_LOCK:
+            _LIVE_STATUS_CACHE.pop(user.id, None)
+        try:
+            r = httpx.post(
+                f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/node/free-gpu",
+                headers={"Authorization": f"Bearer {secret}"},
+                timeout=25,
+            )
+            payload = r.json() if r.content else {}
+            if r.status_code == 200:
+                return JSONResponse(
+                    {
+                        "ok": bool(payload.get("ok", True)),
+                        "vram_used_mb": int(payload.get("vram_used_mb") or 0),
+                        "vram_total_mb": int(payload.get("vram_total_mb") or 0),
+                        "detail": str(payload.get("detail") or payload.get("message") or "ล้างหน่วยความจำ GPU แล้ว"),
+                    }
+                )
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "vram_used_mb": 0,
+                    "vram_total_mb": 0,
+                    "error": str(payload.get("detail") or payload.get("message") or f"HTTP {r.status_code}"),
+                },
+                status_code=503 if r.status_code == 503 else r.status_code,
+            )
+        except httpx.HTTPError as exc:
+            return JSONResponse(
+                {"ok": False, "vram_used_mb": 0, "vram_total_mb": 0, "error": f"เชื่อมต่อ AI Gateway ไม่สำเร็จ ({exc.__class__.__name__})"},
+                status_code=503,
+            )
     finally:
         db.close()

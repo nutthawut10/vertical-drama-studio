@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/ios-theme.css?v={{ asset_v }}-ui4">
+  <link rel="stylesheet" href="/static/css/ios-theme.css?v={{ asset_v }}-ui5">
   <script>document.documentElement.className=document.documentElement.className.replace("no-js","js");</script>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 </head>
@@ -35,6 +35,7 @@
         {% endif %}
       </nav>
       <div class="nav-actions">
+        <a href="/settings/vault" class="colab-pill is-offline" id="nav-colab-pill" title="สถานะ Colab GPU">⚪ Colab</a>
         <form method="post" action="/logout" class="nav-logout-form">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <button class="btn-ios-quiet btn-small nav-logout-btn" type="submit">ออก</button>
@@ -90,7 +91,7 @@
     </div>
   </footer>
 
-  <script src="/static/js/studio.js?v={{ asset_v }}-ui4" defer></script>
+  <script src="/static/js/studio.js?v={{ asset_v }}-ui5" defer></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

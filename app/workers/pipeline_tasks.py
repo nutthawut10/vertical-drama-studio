@@ -32,7 +32,7 @@ from app.services.llm_scriptwriter import (
 )
 from app.services.remote_video import try_download_remote
 from app.services.social_publisher import build_caption, key_name_for, publish
-from app.services.tts_engine import synthesize, voice_sample_path_for, voice_sample_ref_text
+from app.services.tts_engine import synthesize, voice_display_label, voice_sample_path_for, voice_sample_ref_text
 from app.services.video_providers import VIDEO_PROVIDERS
 
 _stop = threading.Event()
@@ -509,7 +509,8 @@ def _render_scenes(job_id: int) -> None:
             sub_style = load_episode_subtitle_style(series.id, episode.id)
             voice_id = voices.get(resolved_cid) or "th-TH-PremwadeeNeural"
             if sub_style.get("language") == "en" and voice_id.lower().startswith("th-"):
-                voice_id = "en-US-GuyNeural" if "Niwat" in voice_id else "en-US-JennyNeural"
+                is_male_th = "Niwat" in voice_id or "-male-" in voice_id.lower()
+                voice_id = "en-US-GuyNeural" if is_male_th else "en-US-JennyNeural"
             sample_p = voice_sample_path_for(series.id, resolved_cid) if resolved_cid else None
             sample_txt = voice_sample_ref_text(series.id, resolved_cid) if resolved_cid else ""
             spoken = synthesize(
@@ -582,10 +583,7 @@ def _render_scenes(job_id: int) -> None:
             mix_voice(raw, audio if voiced_ok else None, voiced)
             scene.clip_path = str(voiced)
             scene.audio_path = str(audio) if voiced_ok else None
-            if spoken.startswith("edge-tts:"):
-                voice_label = f"พากย์เสียง AI ({spoken.split(':', 1)[1]})"
-            else:
-                voice_label = {"elevenlabs": "พากย์ ElevenLabs", "google-gemini": "พากย์ Google Gemini TTS", "gateway-f5": "พากย์ Colab F5-TTS-Thai โคลนเสียง", "gateway-mms": "พากย์ Colab GPU", "edge-tts": "พากย์เสียงในเครื่อง", "silent": "ไม่มีเสียงพากย์"}.get(spoken, "")
+            voice_label = voice_display_label(spoken, voice_id)
             scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
             scene.status = "completed"
             sigs[str(scene.id)] = sig

@@ -31,7 +31,15 @@
   .wx-qa{background:var(--ios-orange-bg);color:var(--ios-orange);border-radius:8px;padding:6px 10px;font-size:12px;margin:0 0 10px}
   .wx-kill{background:var(--ios-red);color:#fff;border:0;border-radius:9px;padding:7px 14px;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit}
   .wx-kill:hover{background:#b91c1c}
+  .wx-player-bar{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:8px;padding:6px 10px;background:var(--ios-card,#fff);border:1px solid var(--ios-line);border-radius:10px}
+  .wx-player-bar select{width:auto;min-width:0;padding:3px 8px;font-size:12px;border-radius:7px}
+  #preview-timecode{font-variant-numeric:tabular-nums;white-space:nowrap}
   button[disabled].btn-ios-primary,button[disabled].btn-ios-quiet{opacity:.5;cursor:not-allowed}
+  @media (max-width:420px){
+    .studio-header,.wx-toolbar{gap:8px}
+    .studio-header > .row,.wx-toolbar > .row{width:100%}
+    .studio-header select,.wx-player-bar select{max-width:100%}
+  }
 </style>
 <nav aria-label="เส้นทางนำทาง" style="margin:0 0 6px">
   <p class="tiny" style="margin:0"><a href="/studio/series/{{ episode.series.id }}">← กลับไปที่ {{ episode.series.title }}</a></p>
@@ -49,10 +57,10 @@
       {% endif %}
       <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}" id="status-badge">{{ status_labels.get(episode.status, episode.status) }}</span>
       <span class="badge gray">{{ scenes|length }} ฉาก</span>
-      {% if episode.cliffhanger_hook %}<span class="tiny" style="overflow:hidden;text-overflow:ellipsis;max-width:44ch;white-space:nowrap" title="{{ episode.cliffhanger_hook }}">ปม: {{ episode.cliffhanger_hook }}</span>{% endif %}
+      {% if episode.cliffhanger_hook %}<span class="tiny" style="overflow:hidden;text-overflow:ellipsis;max-width:min(44ch,100%);white-space:nowrap" title="{{ episode.cliffhanger_hook }}">ปม: {{ episode.cliffhanger_hook }}</span>{% endif %}
     </div>
   </div>
-  <div class="row" style="gap:6px">
+  <div class="row" style="gap:6px;flex-wrap:wrap;min-width:0">
     <form method="post" action="/studio/episodes/{{ episode.id }}/rewrite" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn-ios-quiet btn-small" type="submit">เขียนบท AI</button>
@@ -61,9 +69,9 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn-ios-quiet btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>พรีวิวในเครื่อง</button>
     </form>
-    <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" class="row" style="margin:0;gap:6px;flex-wrap:nowrap">
+    <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" class="row" style="margin:0;gap:6px;flex-wrap:wrap;max-width:100%;min-width:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <select name="quality" aria-label="คุณภาพการเรนเดอร์" style="width:auto;padding:5px 8px;font-size:12px">
+      <select name="quality" aria-label="คุณภาพการเรนเดอร์" style="width:auto;max-width:100%;min-width:0;padding:5px 8px;font-size:12px">
         <option value="a100_cinema" selected>A100 Cinema 14B (720P→1080P · 45 steps)</option>
         <option value="ss_cinema">SS Cinema (40 steps)</option>
         <option value="production">Production (28 steps)</option>
@@ -173,7 +181,11 @@
   </aside>
 
   <section class="studio-preview-col" aria-label="ตัวอย่างวิดีโอ">
-    <div class="phone" id="preview-frame" data-videos='{{ {"9:16": ("/media/" ~ videos["9:16"] ~ vq) if videos["9:16"] else "", "4:5": ("/media/" ~ videos["4:5"] ~ vq) if videos["4:5"] else "", "16:9": ("/media/" ~ videos["16:9"] ~ vq) if videos["16:9"] else ""}|tojson }}'>
+    {% set cue_ns = namespace(items=[]) %}
+    {% for sc in scenes %}
+      {% set cue_ns.items = cue_ns.items + [{"dur": sc.duration_sec or 0, "text": sc.dialogue_text or ""}] %}
+    {% endfor %}
+    <div class="phone" id="preview-frame" data-videos='{{ {"9:16": ("/media/" ~ videos["9:16"] ~ vq) if videos["9:16"] else "", "4:5": ("/media/" ~ videos["4:5"] ~ vq) if videos["4:5"] else "", "16:9": ("/media/" ~ videos["16:9"] ~ vq) if videos["16:9"] else ""}|tojson }}' data-cues='{{ cue_ns.items|tojson }}'>
       {% if video_rel %}
         <video id="preview-video" controls playsinline preload="metadata" aria-label="วิดีโอตัวอย่างตอน {{ episode.title }}" src="/media/{{ video_rel }}{{ vq }}"></video>
       {% else %}
@@ -194,6 +206,16 @@
       <button type="button" class="aspect-btn" data-ratio="16:9" aria-label="สัดส่วน 16 ต่อ 9">16:9</button>
       <button type="button" class="aspect-btn" id="toggle-safe-zone" aria-pressed="true" aria-label="สลับการแสดงกรอบ safe zone">ซ่อนกรอบ</button>
       <button type="button" class="aspect-btn" id="toggle-live-sub" aria-pressed="false" aria-label="แสดงตัวอย่างซับบนวิดีโอ">ซับตัวอย่าง</button>
+    </div>
+    <div class="wx-player-bar" role="group" aria-label="ควบคุมการเล่นวิดีโอ">
+      <span id="preview-timecode" class="tiny">00:00 / 00:00</span>
+      <select id="preview-speed" aria-label="ความเร็วการเล่น">
+        <option value="0.75">0.75x</option>
+        <option value="1" selected>1x</option>
+        <option value="1.25">1.25x</option>
+        <option value="1.5">1.5x</option>
+      </select>
+      <button type="button" id="preview-fs" class="aspect-btn" aria-label="เต็มหน้าจอ">⛶ เต็มจอ</button>
     </div>
     <div class="row mt-8" style="justify-content:center" aria-label="ดาวน์โหลดไฟล์">
       {% if videos["9:16"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['9:16'] }}{{ vq }}" download>9:16</a>{% endif %}
@@ -367,14 +389,14 @@
       {% set aud_rel = (scene_audios|default({})).get(scene.id) %}
       <div class="row" style="gap:6px;margin:0 0 8px;flex-wrap:wrap;align-items:center">
         <button type="button" class="btn-ios-quiet btn-small btn-voice-preview" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/preview-voice" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">🎧 ฟังเสียงพากย์ฉากนี้</button>
-        <audio id="voice-audio-{{ scene.id }}" controls preload="none" {% if aud_rel %}src="/media/{{ aud_rel }}"{% else %}style="display:none"{% endif %} style="height:28px;max-width:240px"></audio>
+        <audio id="voice-audio-{{ scene.id }}" controls preload="none" {% if aud_rel %}src="/media/{{ aud_rel }}"{% else %}style="display:none"{% endif %} style="height:28px;width:min(240px,100%);max-width:100%"></audio>
         <span id="voice-meta-{{ scene.id }}" class="tiny"></span>
       </div>
       {% set vers = (scene_versions|default({})).get(scene.id) %}
       {% if vers %}
-        <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/restore-version" class="row" style="gap:6px;margin:0 0 8px;align-items:center">
+        <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/restore-version" class="row" style="gap:6px;margin:0 0 8px;align-items:center;flex-wrap:wrap">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <select name="version_name" aria-label="เวอร์ชันคลิปเดิม ฉาก {{ scene.scene_order }}" style="width:auto;padding:4px 8px;font-size:11.5px">
+          <select name="version_name" aria-label="เวอร์ชันคลิปเดิม ฉาก {{ scene.scene_order }}" style="width:auto;max-width:100%;min-width:0;padding:4px 8px;font-size:11.5px">
             {% for v in vers %}
               <option value="{{ v.name }}">เวอร์ชัน {{ v.label }} ({{ v.size_mb }} MB)</option>
             {% endfor %}

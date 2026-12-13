@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.config import settings
 from app.models import ApiKey, EpisodeScene, SeriesCharacter
-from app.security import decrypt_secret
+from app.security import check_rate_limit, decrypt_secret, enforce_rate_limit
 from app.services.bgm_engine import BGM_MOODS, save_episode_audio_settings
 from app.services.clip_versions import restore_clip_version
 from app.services.ffmpeg_composer import probe_duration
@@ -66,6 +66,8 @@ def preview_scene_voice(request: Request, episode_id: int, scene_id: int, csrf: 
         user = current_user(request, db)
         if user is None:
             return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+        if not check_rate_limit(f"ai:gen:{user.id}", 30, 60):
+            return JSONResponse({"ok": False, "error": "ส่งคำขอถี่เกินไป กรุณารอสักครู่แล้วลองใหม่"}, status_code=429)
         episode = _own_episode(db, user, episode_id)
         scene = db.get(EpisodeScene, scene_id) if episode else None
         if episode is None or scene is None or scene.episode_id != episode.id:
@@ -275,6 +277,7 @@ def score_episode_hook(request: Request, episode_id: int, csrf: str = Form("")):
         user = current_user(request, db)
         if user is None:
             return go_login()
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 30, 60)
         episode = _own_episode(db, user, episode_id)
         if episode is None:
             return RedirectResponse("/studio", status_code=303)
@@ -363,6 +366,43 @@ async def upload_character_voice(
         finally:
             tmp_in.unlink(missing_ok=True)
             tmp_wav.unlink(missing_ok=True)
+        return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/characters/auto-voices")
+def auto_assign_character_voices(
+    request: Request,
+    series_id: int,
+    csrf: str = Form(""),
+):
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        try:
+            from app.services import tts_engine
+
+            assign_fn = getattr(tts_engine, "assign_distinct_voices", None)
+        except Exception:
+            assign_fn = None
+        if not callable(assign_fn):
+            flash(request, "ระบบแยกเสียงอัตโนมัติยังไม่พร้อมใช้งาน", "warn")
+            return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+        updated = int(assign_fn(list(series.characters)) or 0)
+        db.commit()
+        if updated > 0:
+            flash(request, f"แยกเสียงให้ตัวละคร {updated} คนเรียบร้อยแล้ว — แต่ละคนมีโทนเสียงเฉพาะตัว", "ok")
+        else:
+            flash(request, "ตัวละครทุกตัวมีเสียงที่แตกต่างกันอยู่แล้ว", "info")
         return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
     finally:
         db.close()
