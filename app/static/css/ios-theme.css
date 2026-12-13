@@ -1593,6 +1593,8 @@ html[data-theme="dark"] .ios-sheet-logout { background: #2c2c2e; color: #ff453a;
   .brand-text { font-size: 14px; }
 }
 
+.table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
 /* ── Reduced Motion ─────────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

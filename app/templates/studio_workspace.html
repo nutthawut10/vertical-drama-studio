@@ -18,15 +18,15 @@
 {% set render_tip = 'ต้องอนุมัติอย่างน้อย 1 ฉากก่อนเรนเดอร์ (กด "อนุมัติทั้งหมด" หรืออนุมัติทีละฉาก)' if n_approved == 0 else ('กำลังเรนเดอร์อยู่' if is_busy else '') %}
 <style>
   .wx-stepper{display:flex;gap:6px;flex-wrap:wrap;margin:0;padding:0;list-style:none}
-  .wx-step{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;background:#f1f5f9;color:var(--ios-subtle);font-size:12px;font-weight:600}
-  .wx-step .n{width:18px;height:18px;border-radius:50%;background:#e2e8f0;display:grid;place-items:center;font-size:10.5px}
-  .wx-step.is-done{background:var(--ios-green-bg);color:var(--ios-green)}
+  .wx-step{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;background:var(--ios-input-bg);color:var(--ios-subtle);font-size:12px;font-weight:600;border:1px solid var(--ios-line)}
+  .wx-step .n{width:18px;height:18px;border-radius:50%;background:var(--ios-line-strong);color:var(--ios-text);display:grid;place-items:center;font-size:10.5px}
+  .wx-step.is-done{background:var(--ios-green-bg);color:var(--ios-green);border-color:transparent}
   .wx-step.is-done .n{background:var(--ios-green);color:#fff}
-  .wx-step.is-active{background:var(--ios-blue-soft);color:var(--ios-blue-dark);box-shadow:inset 0 0 0 1px rgba(37,99,235,.3)}
+  .wx-step.is-active{background:var(--ios-blue-soft);color:var(--ios-blue);box-shadow:inset 0 0 0 1px rgba(0,122,255,.35)}
   .wx-step.is-active .n{background:var(--ios-blue);color:#fff}
   .wx-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-  .wx-chip{display:inline-block;padding:1px 8px;border-radius:6px;background:#f1f5f9;color:var(--ios-muted);font-size:11px;margin:2px 4px 2px 0}
-  .wx-plan{background:#f8fafc;border:1px solid var(--ios-line);border-radius:10px;padding:8px 10px;margin:0 0 10px;font-size:12px}
+  .wx-chip{display:inline-block;padding:1px 8px;border-radius:6px;background:var(--ios-input-bg);color:var(--ios-muted);font-size:11px;margin:2px 4px 2px 0;border:1px solid var(--ios-line)}
+  .wx-plan{background:var(--ios-input-bg);border:1px solid var(--ios-line);border-radius:12px;padding:8px 10px;margin:0 0 10px;font-size:12px}
   .wx-plan ol{margin:4px 0 0;padding-left:18px}
   .wx-qa{background:var(--ios-orange-bg);color:var(--ios-orange);border-radius:8px;padding:6px 10px;font-size:12px;margin:0 0 10px}
   .wx-kill{background:var(--ios-red);color:#fff;border:0;border-radius:9px;padding:7px 14px;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit}
@@ -109,7 +109,7 @@
       <span class="badge gray">ร่าง {{ n_draft }}</span>
       <span class="badge {% if n_rejected %}red{% else %}gray{% endif %}">ไม่ผ่าน {{ n_rejected }}</span>
       {% if pending_shots is defined and pending_shots > 0 %}
-        <span class="badge" style="background:#EFF6FF;color:#1D4ED8" title="ประมาณการเวลาเรนเดอร์ GPU เฉพาะฉากที่อนุมัติแล้วและยังไม่เสร็จ">⏱ ~{{ render_eta_min }} นาที ({{ pending_shots }} ช็อต)</span>
+        <span class="badge" style="background:var(--ios-blue-soft);color:var(--ios-blue)" title="ประมาณการเวลาเรนเดอร์ GPU เฉพาะฉากที่อนุมัติแล้วและยังไม่เสร็จ">⏱ ~{{ render_eta_min }} นาที ({{ pending_shots }} ช็อต)</span>
       {% endif %}
     </div>
     <div class="row" style="gap:6px">

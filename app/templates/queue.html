@@ -4,6 +4,7 @@
 <h1 style="margin-top:0">คิวงาน</h1>
 <p class="muted">งานหนักเดินอยู่เบื้องหลัง หน้านี้รีเฟรชอัตโนมัติเมื่อมีงานกำลังรัน</p>
 <article class="ios-card mt-16">
+  <div class="table-wrap">
   <table>
     <thead><tr><th>งาน</th><th>ตอน</th><th>ขั้นตอน</th><th>ความคืบหน้า</th><th>ลองใหม่ / รายละเอียด</th><th>จัดการ</th></tr></thead>
     <tbody>
@@ -14,7 +15,12 @@
         <td><a href="/studio/episodes/{{ job.episode_id }}">ตอน {{ job.episode.episode_number }} · {{ job.episode.title }}</a></td>
         <td>
           <span class="badge {% if job.current_step == 'ready' %}green{% elif job.current_step == 'failed' %}red{% elif job.current_step == 'cancelled' %}gray{% elif job.completed_at is none %}orange{% else %}gray{% endif %}">{{ step_label }}</span>
-          {% if job.celery_task_id == 'local-preview' %}<div class="tiny">พรีวิวในเครื่อง</div>{% elif job.celery_task_id == 'colab-gpu' %}<div class="tiny">Colab L4 (ฟรี)</div>{% endif %}
+          {% if job.celery_task_id == 'local-preview' %}
+            <div class="tiny">พรีวิวในเครื่อง</div>
+          {% elif job.celery_task_id and job.celery_task_id.startswith('colab-gpu') %}
+            {% set qmode = job.celery_task_id.split(':', 1)[1] if ':' in job.celery_task_id else 'ss_cinema' %}
+            <div class="tiny">Colab GPU · {{ {'a100_cinema':'A100 14B','ss_cinema':'SS Cinema','production':'Production','fast':'Fast'}.get(qmode, qmode) }}</div>
+          {% endif %}
         </td>
         <td>
           <strong>{{ job.progress_percent }}%</strong>
@@ -35,6 +41,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </article>
 {% endblock %}
 {% block scripts %}

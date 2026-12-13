@@ -42,10 +42,10 @@
         {% if sheets.get(character.id) %}
           <img class="char-thumb" src="/media/{{ sheets[character.id] }}?v={{ sheet_versions.get(character.id, 0) }}" alt="{{ character.name }}" loading="lazy" style="width:96px;height:128px;object-fit:cover">
         {% else %}
-          <div class="char-thumb" style="width:96px;height:128px;display:flex;align-items:center;justify-content:center;background:#F2F2F7;color:#8E8E93;font-size:11px;border-radius:10px">ยังไม่มีรูป</div>
+          <div class="char-thumb" style="width:96px;height:128px;display:flex;align-items:center;justify-content:center;background:var(--ios-input-bg);color:var(--ios-subtle);font-size:11px;border-radius:10px">ยังไม่มีรูป</div>
         {% endif %}
         {% if portrait_flags and portrait_flags.get(character.id) %}
-          <span class="badge" style="margin-top:4px;font-size:10px;background:#E8F8EE;color:#147A3E;display:inline-block">✓ I2V พร้อมใช้</span>
+          <span class="badge green" style="margin-top:4px;font-size:10px;display:inline-block">✓ I2V พร้อมใช้</span>
         {% else %}
           <span class="badge gray" style="margin-top:4px;font-size:10px;display:inline-block">ภาพร่าง (T2V)</span>
         {% endif %}

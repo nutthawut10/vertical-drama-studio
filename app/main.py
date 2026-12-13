@@ -1259,6 +1259,12 @@ def series_detail(request: Request, series_id: int):
         for episode in episodes:
             _align_episode_costs(db, episode)
         sheets = {character.id: _ensure_character_sheet(character) for character in series.characters}
+        sheet_versions = {
+            c.id: int(Path(c.reference_image_path).stat().st_mtime)
+            if (c.reference_image_path and Path(c.reference_image_path).is_file())
+            else 1
+            for c in series.characters
+        }
         db.commit()
         return render_page(
             request,
@@ -1267,6 +1273,7 @@ def series_detail(request: Request, series_id: int):
             series=series,
             episodes=episodes,
             sheets=sheets,
+            sheet_versions=sheet_versions,
             role_labels=_ROLE_LABELS,
             locations=list_locations(series.id),
         )

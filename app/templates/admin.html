@@ -18,6 +18,7 @@
   <button class="btn-ios-quiet" type="submit">กรอง</button>
 </form>
 <article class="ios-card mt-16">
+  <div class="table-wrap">
   <table>
     <thead><tr><th>สมาชิก</th><th>แพ็กเกจ &amp; งบรายเดือน (USD)</th><th>สถานะ</th><th>จัดการ</th></tr></thead>
     <tbody>
@@ -61,9 +62,11 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </article>
 <article class="ios-card mt-16">
   <h2 style="margin-top:0">คิวทั้งระบบ</h2>
+  <div class="table-wrap">
   <table>
     <thead><tr><th>#</th><th>ขั้นตอน</th><th>%</th><th>ข้อผิดพลาด</th></tr></thead>
     <tbody>
@@ -72,5 +75,6 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </article>
 {% endblock %}
