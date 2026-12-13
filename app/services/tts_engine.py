@@ -127,15 +127,15 @@ def _google_tts(api_key: str, text: str, voice: str, lang: str, emotion: str, de
     return False
 
 
-def _gateway_tts(text: str, lang: str, key: str, origin: str, destination: Path, speed: float = 1.0) -> bool:
-    """เรียก POST /v1/audio/speech บน AI Gateway (ปลายทางคือ Colab GPU) แล้วแปลง WAV -> MP3."""
+def _gateway_tts(text: str, lang: str, key: str, origin: str, destination: Path, speed: float = 1.0, emotion: str = "neutral") -> bool:
+    """เรียก POST /v1/audio/speech บน AI Gateway (ปลายทางคือ Colab GPU: F5-TTS-Thai / MMS-TTS) แล้วแปลง WAV -> MP3."""
     if not key.strip():
         return False
     try:
         r = httpx.post(
             f"{origin.rstrip('/')}/v1/audio/speech",
             headers={"Authorization": f"Bearer {key.strip()}"},
-            json={"input": text, "language": lang, "speed": speed},
+            json={"input": text, "language": lang, "speed": speed, "emotion": emotion},
             timeout=300,
         )
     except httpx.HTTPError:
@@ -400,7 +400,7 @@ def synthesize(
             return "google-gemini"
         voice = "th-TH-PremwadeeNeural" if lang == "th" else "en-US-JennyNeural"  # fallback
     if str(voice or "").startswith("gateway-"):
-        if _gateway_tts(spoken, lang, ai_gateway_key, ai_gateway_url, destination):
+        if _gateway_tts(spoken, lang, ai_gateway_key, ai_gateway_url, destination, emotion=emotion):
             _master_voice(destination)
             return "gateway-mms"
         voice = "th-TH-PremwadeeNeural" if lang == "th" else "en-US-JennyNeural"  # fallback: Colab ออฟไลน์

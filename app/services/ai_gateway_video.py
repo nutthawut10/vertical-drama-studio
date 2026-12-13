@@ -240,6 +240,8 @@ def _generate_single_shot(
         "num_frames": num_frames,
         "num_steps": max(12, min(int(num_steps or 40), 50)),
         "guidance_scale": round(max(2.0, min(float(guidance_scale or 5.5), 9.0)), 2),
+        "decode_timestep": 0.05,
+        "decode_noise_scale": 0.025,
         "negative_prompt": NEGATIVE_PROMPT_DEFAULT,
         "enhance_prompt": False,
     }
