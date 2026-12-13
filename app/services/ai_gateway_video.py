@@ -16,6 +16,7 @@ import httpx
 from app.services import cancel_registry
 from app.services.cancel_registry import JobCancelled
 from app.services.ffmpeg_composer import (
+    extract_last_frame,
     stitch_shots_crossfade,
     target_dimensions,
     upscale_and_match,
@@ -358,6 +359,7 @@ def try_generate_colab_video(
     retries: int = 3,
     on_progress: Callable[[str], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    chain_frames: bool = True,
 ) -> tuple[bool, str]:
     """สร้างวิดีโอระดับ Production ผ่าน ai.nutthawut.dev: I2V, Multi-shot ต่อเนื่อง, Seed lock, Shot resume และ Color grade ครั้งเดียว."""
     api_key = api_key.strip()
@@ -453,8 +455,18 @@ def try_generate_colab_video(
                     on_progress(f"ใช้ช็อต {idx + 1}/{len(shot_durations)} เดิม (checkpoint)")
                 continue
 
+            shot_ref_b64 = ref_b64
+            chained = False
+            if chain_frames and shot_paths:
+                last_png = work_dir / f"shot_{idx:02d}_last.png"
+                if extract_last_frame(shot_paths[-1], last_png):
+                    chained_b64 = _encode_reference_image(last_png, aspect_ratio=aspect_ratio)
+                    if chained_b64:
+                        shot_ref_b64 = chained_b64
+                        chained = True
+            mode_label = "I2V-chain" if chained else ("I2V" if shot_ref_b64 else "T2V")
             if on_progress:
-                on_progress(f"กำลังเรนเดอร์ช็อต {idx + 1}/{len(shot_durations)} ({steps} steps · {'I2V' if is_i2v else 'T2V'})")
+                on_progress(f"กำลังเรนเดอร์ช็อต {idx + 1}/{len(shot_durations)} ({steps} steps · {mode_label})")
             ok, info, job_id, retryable = False, "", "", True
             for attempt in range(max(1, retries)):
                 ok, info, job_id, retryable = _generate_single_shot(
@@ -469,7 +481,7 @@ def try_generate_colab_video(
                     origin=origin,
                     max_wait_sec=max_wait_sec,
                     poll_interval_sec=poll_interval_sec,
-                    reference_image_b64=ref_b64,
+                    reference_image_b64=shot_ref_b64,
                     cancel_check=cancel_check,
                 )
                 if ok or not retryable:

@@ -99,6 +99,9 @@
       <span class="badge green">อนุมัติแล้ว {{ n_approved }}</span>
       <span class="badge gray">ร่าง {{ n_draft }}</span>
       <span class="badge {% if n_rejected %}red{% else %}gray{% endif %}">ไม่ผ่าน {{ n_rejected }}</span>
+      {% if pending_shots is defined and pending_shots > 0 %}
+        <span class="badge" style="background:#EFF6FF;color:#1D4ED8" title="ประมาณการเวลาเรนเดอร์ GPU เฉพาะฉากที่อนุมัติแล้วและยังไม่เสร็จ">⏱ ~{{ render_eta_min }} นาที ({{ pending_shots }} ช็อต)</span>
+      {% endif %}
     </div>
     <div class="row" style="gap:6px">
       <form method="post" action="/studio/episodes/{{ episode.id }}/storyboard" style="margin:0">
@@ -131,14 +134,15 @@
   <aside class="ios-card" aria-label="รายการฉาก" style="padding:12px">
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
       <h2 style="margin:0;font-size:14.5px">ฉาก ({{ scenes|length }})</h2>
-      <span class="tiny">คลิกเพื่อแก้ไข</span>
+      <span class="tiny">ลากเพื่อเรียงลำดับ</span>
     </div>
+    <div id="scene-sortable" data-episode="{{ episode.id }}" data-csrf="{{ csrf }}">
     {% for scene in scenes %}
       {% set has_clip = clip_map.get(scene.id) %}
       {% set needs_rerender = scene.status == 'pending' and has_clip %}
-      <a class="scene-link" href="#scene-{{ scene.id }}" aria-label="ฉาก {{ scene.scene_order }} ความยาว {{ scene.duration_sec }} วินาที">
+      <a class="scene-link" draggable="true" data-scene-id="{{ scene.id }}" href="#scene-{{ scene.id }}" aria-label="ฉาก {{ scene.scene_order }} ความยาว {{ scene.duration_sec }} วินาที" style="cursor:grab">
         <div class="row" style="justify-content:space-between;gap:4px">
-          <strong>ฉาก {{ scene.scene_order }} · {{ scene.duration_sec }}s</strong>
+          <strong>⠿ ฉาก {{ scene.scene_order }} · {{ scene.duration_sec }}s</strong>
           <div class="row" style="gap:4px">
             {% if needs_rerender %}
               <span class="badge orange" title="แก้ไขฉากแล้ว กรุณาเรนเดอร์ใหม่">ต้องเรนเดอร์ใหม่</span>
@@ -152,6 +156,7 @@
     {% else %}
       <p class="tiny" style="margin:6px 0 8px">ยังไม่มีฉาก กด "+ เพิ่มฉากใหม่" หรือให้ AI เขียนบทได้เลย</p>
     {% endfor %}
+    </div>
     <details class="compact-panel mt-8" style="box-shadow:none">
       <summary style="padding:8px 10px;font-size:12.5px">+ เพิ่มฉากใหม่</summary>
       <div class="panel-body" style="padding:10px">
@@ -178,12 +183,16 @@
       {% endif %}
       <div class="safe-zone" id="safe-overlay" aria-hidden="true"></div>
       <div class="safe-label" id="safe-label" aria-hidden="true">safe zone</div>
+      <div id="live-sub-overlay" aria-hidden="true" style="position:absolute;left:8%;right:8%;bottom:16%;text-align:center;pointer-events:none;z-index:5;display:none">
+        <span style="font-family:'Prompt',sans-serif;font-size:{{ (sub_style.font_size * 0.28)|round|int }}px;color:{{ sub_style.primary_hex }};font-weight:{% if sub_style.bold %}700{% else %}500{% endif %};{% if sub_style.box %}background:rgba(0,0,0,0.65);padding:3px 9px;border-radius:6px;{% else %}text-shadow:0 2px 4px rgba(0,0,0,0.95);{% endif %}">{{ (scenes[0].dialogue_text if scenes and scenes[0].dialogue_text else 'ตัวอย่างซับไตเติล')[:42] }}</span>
+      </div>
     </div>
     <div class="toggle-row mt-8" style="justify-content:center" role="group" aria-label="เลือกสัดส่วนวิดีโอ">
       <button type="button" class="aspect-btn active" data-ratio="9:16" aria-label="สัดส่วน 9 ต่อ 16">9:16</button>
       <button type="button" class="aspect-btn" data-ratio="4:5" aria-label="สัดส่วน 4 ต่อ 5">4:5</button>
       <button type="button" class="aspect-btn" data-ratio="16:9" aria-label="สัดส่วน 16 ต่อ 9">16:9</button>
       <button type="button" class="aspect-btn" id="toggle-safe-zone" aria-pressed="true" aria-label="สลับการแสดงกรอบ safe zone">ซ่อนกรอบ</button>
+      <button type="button" class="aspect-btn" id="toggle-live-sub" aria-pressed="false" aria-label="แสดงตัวอย่างซับบนวิดีโอ">ซับตัวอย่าง</button>
     </div>
     <div class="row mt-8" style="justify-content:center" aria-label="ดาวน์โหลดไฟล์">
       {% if videos["9:16"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['9:16'] }}{{ vq }}" download>9:16</a>{% endif %}
@@ -239,6 +248,63 @@
         </form>
       </div>
     </details>
+
+    <details class="compact-panel" id="audio-panel">
+      <summary>🎵 ดนตรีประกอบ (BGM Auto-Duck) &amp; ความต่อเนื่องภาพ</summary>
+      <div class="panel-body">
+        {% set acfg = audio_settings|default({'bgm_mood':'none','bgm_volume':0.16,'auto_duck':True,'chain_frames':True}) %}
+        <form method="post" action="/studio/episodes/{{ episode.id }}/audio-settings">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="grid-2">
+            <div class="field">
+              <label for="bgm-mood">อารมณ์ดนตรีประกอบ</label>
+              <select id="bgm-mood" name="bgm_mood">
+                {% for mk, mv in (bgm_moods|default({})).items() %}
+                  <option value="{{ mk }}" {% if acfg.bgm_mood == mk %}selected{% endif %}>{{ mv.label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label for="bgm-vol">ระดับเสียง BGM ({{ (acfg.bgm_volume * 100)|round|int }}%)</label>
+              <input id="bgm-vol" name="bgm_volume" type="number" step="0.02" min="0" max="0.5" value="{{ acfg.bgm_volume }}">
+            </div>
+          </div>
+          <div class="row" style="gap:16px;margin:4px 0 10px">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
+              <input type="checkbox" name="auto_duck" value="1" {% if acfg.auto_duck %}checked{% endif %} style="width:auto">
+              <span>Auto-Ducking (หรี่เพลงอัตโนมัติเวลาพูด)</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
+              <input type="checkbox" name="chain_frames" value="1" {% if acfg.chain_frames %}checked{% endif %} style="width:auto">
+              <span>Last-Frame Chaining (ต่อเฟรมสุดท้ายไปช็อตถัดไป)</span>
+            </label>
+          </div>
+          <button class="btn-ios-primary btn-small" type="submit">บันทึกเสียง &amp; ความต่อเนื่อง</button>
+        </form>
+      </div>
+    </details>
+
+    <section class="ios-card" id="hook-card" style="padding:12px 16px">
+      <div class="row" style="justify-content:space-between;gap:8px">
+        <div class="row" style="gap:8px">
+          <strong style="font-size:13.5px">🎯 คะแนน Hook &amp; ปมท้ายตอน</strong>
+          {% if hook_score %}
+            <span class="badge {% if hook_score.hook_score >= 75 %}green{% elif hook_score.hook_score >= 50 %}orange{% else %}red{% endif %}">Hook {{ hook_score.hook_score }}/100</span>
+            <span class="badge {% if hook_score.cliffhanger_score >= 75 %}green{% elif hook_score.cliffhanger_score >= 50 %}orange{% else %}red{% endif %}">Cliffhanger {{ hook_score.cliffhanger_score }}/100</span>
+            <span class="badge gray">จังหวะ: {{ hook_score.pacing }}</span>
+          {% endif %}
+        </div>
+        <form method="post" action="/studio/episodes/{{ episode.id }}/hook-score" style="margin:0">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn-ios-quiet btn-small" type="submit" {% if not scenes %}disabled{% endif %}>วิเคราะห์ด้วย AI</button>
+        </form>
+      </div>
+      {% if hook_score and hook_score.tips %}
+        <ul class="tiny" style="margin:8px 0 0;padding-left:18px;display:grid;gap:2px">
+          {% for tip in hook_score.tips %}<li>{{ tip }}</li>{% endfor %}
+        </ul>
+      {% endif %}
+    </section>
 
     <details class="compact-panel">
       <summary>แก้ไขชื่อตอน &amp; ปมท้ายตอน</summary>
@@ -297,6 +363,24 @@
           <video controls preload="none" playsinline aria-label="คลิปฉาก {{ scene.scene_order }}" src="/media/{{ clip_rel }}" style="width:100%;max-height:220px;display:block;object-fit:contain;background:#0f172a"></video>
         </div>
       {% endif %}
+      {% set aud_rel = (scene_audios|default({})).get(scene.id) %}
+      <div class="row" style="gap:6px;margin:0 0 8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn-ios-quiet btn-small btn-voice-preview" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/preview-voice" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">🎧 ฟังเสียงพากย์ฉากนี้</button>
+        <audio id="voice-audio-{{ scene.id }}" controls preload="none" {% if aud_rel %}src="/media/{{ aud_rel }}"{% else %}style="display:none"{% endif %} style="height:28px;max-width:240px"></audio>
+        <span id="voice-meta-{{ scene.id }}" class="tiny"></span>
+      </div>
+      {% set vers = (scene_versions|default({})).get(scene.id) %}
+      {% if vers %}
+        <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/restore-version" class="row" style="gap:6px;margin:0 0 8px;align-items:center">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <select name="version_name" aria-label="เวอร์ชันคลิปเดิม ฉาก {{ scene.scene_order }}" style="width:auto;padding:4px 8px;font-size:11.5px">
+            {% for v in vers %}
+              <option value="{{ v.name }}">เวอร์ชัน {{ v.label }} ({{ v.size_mb }} MB)</option>
+            {% endfor %}
+          </select>
+          <button class="btn-ios-quiet btn-small" type="submit">↩ กู้คืนคลิปเดิม</button>
+        </form>
+      {% endif %}
       <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="video_provider" value="{{ scene.video_provider if openrouter_enabled else 'colab_wan21' }}">
@@ -318,6 +402,7 @@
         <div class="row" style="justify-content:space-between;gap:8px;margin-top:4px">
           <button class="btn-ios-primary btn-small" type="submit">บันทึกฉาก</button>
           <div class="row" style="gap:6px">
+            <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/split" title="แบ่งฉากนี้เป็น 2 ฉาก">✂ แบ่งฉาก</button>
             <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/rerender">ทำใหม่ฉากนี้</button>
             <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/delete" data-confirm="ลบฉาก {{ scene.scene_order }} หรือไม่" data-confirm-tone="danger">ลบ</button>
           </div>

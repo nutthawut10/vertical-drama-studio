@@ -475,6 +475,103 @@
     img.decoding = "async";
   });
 
+  /* ── Live Subtitle Overlay Toggle ───────────────────────────────────── */
+  const liveSubBtn = document.getElementById("toggle-live-sub");
+  const liveSubOverlay = document.getElementById("live-sub-overlay");
+  if (liveSubBtn && liveSubOverlay) {
+    liveSubBtn.addEventListener("click", () => {
+      const show = liveSubOverlay.style.display === "none" || !liveSubOverlay.style.display;
+      liveSubOverlay.style.display = show ? "block" : "none";
+      liveSubBtn.setAttribute("aria-pressed", show ? "true" : "false");
+      liveSubBtn.classList.toggle("active", show);
+    });
+  }
+
+  /* ── Per-Scene Voice Preview ─────────────────────────────────────────── */
+  document.querySelectorAll(".btn-voice-preview").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const url = btn.dataset.url;
+      const csrf = btn.dataset.csrf || "";
+      const sid = btn.dataset.scene;
+      const audio = document.getElementById(`voice-audio-${sid}`);
+      const meta = document.getElementById(`voice-meta-${sid}`);
+      if (!url) return;
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "กำลังสร้างเสียง...";
+      if (meta) meta.textContent = "";
+      try {
+        const fd = new FormData();
+        fd.append("csrf", csrf);
+        const res = await fetch(url, { method: "POST", body: fd, credentials: "same-origin" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          if (meta) meta.textContent = `❌ ${data.error || "สร้างเสียงไม่สำเร็จ"}`;
+          return;
+        }
+        if (audio) {
+          audio.src = data.audio_url;
+          audio.style.display = "inline-block";
+          audio.play().catch(() => {});
+        }
+        if (meta) meta.textContent = `✓ ${data.provider || "tts"} · ${data.duration_s || 0}s`;
+      } catch (_err) {
+        if (meta) meta.textContent = "❌ เชื่อมต่อไม่สำเร็จ";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+  });
+
+  /* ── Drag-and-Drop Scene Reorder ─────────────────────────────────────── */
+  const sortable = document.getElementById("scene-sortable");
+  if (sortable) {
+    let dragged = null;
+    sortable.addEventListener("dragstart", (e) => {
+      const item = e.target.closest(".scene-link[data-scene-id]");
+      if (!item) return;
+      dragged = item;
+      item.style.opacity = "0.5";
+      e.dataTransfer.effectAllowed = "move";
+    });
+    sortable.addEventListener("dragend", () => {
+      if (dragged) dragged.style.opacity = "";
+      dragged = null;
+    });
+    sortable.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      const target = e.target.closest(".scene-link[data-scene-id]");
+      if (!dragged || !target || target === dragged) return;
+      const rect = target.getBoundingClientRect();
+      const after = (e.clientY - rect.top) > rect.height / 2;
+      sortable.insertBefore(dragged, after ? target.nextSibling : target);
+    });
+    sortable.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      const ep = sortable.dataset.episode;
+      const csrf = sortable.dataset.csrf || "";
+      const order = Array.from(sortable.querySelectorAll(".scene-link[data-scene-id]"))
+        .map((el) => Number(el.dataset.sceneId))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      if (!ep || order.length < 2) return;
+      try {
+        const res = await fetch(`/studio/episodes/${ep}/scenes/reorder`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ csrf, order }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          window.location.reload();
+        }
+      } catch (_err) {
+        // Ignore network errors silently
+      }
+    });
+  }
+
   /* ── Copy Buttons ────────────────────────────────────────────────────── */
   document.querySelectorAll("[data-copy-target]").forEach((btn) => {
     btn.addEventListener("click", async () => {

@@ -18,6 +18,8 @@ from app.security import decrypt_secret
 from app.services import cancel_registry
 from app.services.ai_gateway_video import try_generate_colab_video
 from app.services.cancel_registry import JobCancelled
+from app.services.bgm_engine import load_episode_audio_settings, mix_bgm_ducking
+from app.services.clip_versions import archive_clip_version
 from app.services.character_sheet import draw_reference_sheet, is_real_portrait
 from app.services.ffmpeg_composer import burn_master, export_ratios, mix_voice, probe_duration, render_animatic, upscale_and_match
 from app.services.nas_storage import upload_many
@@ -460,6 +462,7 @@ def _render_scenes(job_id: int) -> None:
         run_local = run_mode == "local-preview"
         run_quality = run_mode.split(":", 1)[1] if run_mode.startswith("colab-gpu:") else "ss_cinema"
         run_sub = load_episode_subtitle_style(series.id, episode.id)
+        audio_cfg = load_episode_audio_settings(series.id, episode.id)
         for index, scene in enumerate(scenes, start=1):
             _check_cancel(job_id, force=True)
             if job.target_scene_id and scene.id != job.target_scene_id and scene.clip_path and Path(scene.clip_path).exists():
@@ -540,6 +543,7 @@ def _render_scenes(job_id: int) -> None:
                     quality=quality,
                     seed_key=f"s{series.id}-e{episode.id}-c{scene.id}",
                     on_progress=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
+                    chain_frames=bool(audio_cfg.get("chain_frames", True)),
                 )
             else:
                 key = secrets.get(spec.key_provider if spec else "", "")
@@ -568,6 +572,9 @@ def _render_scenes(job_id: int) -> None:
                 scene.scene_cost_usd = Decimal("0")
             else:
                 actual += scene.scene_cost_usd or 0
+            # Archive previous clip before overwriting so user can roll back
+            if voiced.is_file():
+                archive_clip_version(series.id, episode.id, scene.id, voiced)
             mix_voice(raw, audio if voiced_ok else None, voiced)
             scene.clip_path = str(voiced)
             scene.audio_path = str(audio) if voiced_ok else None
@@ -636,6 +643,16 @@ def _merge(job_id: int) -> None:
             (720, 1280),
             subtitle_style=sub_style,
         )
+        # Mix ambient BGM bed with auto-ducking behind dialogue before exporting ratios
+        audio_cfg = load_episode_audio_settings(episode.series_id, episode.id)
+        if audio_cfg.get("bgm_mood", "none") != "none" and not local_preview:
+            mix_bgm_ducking(
+                master,
+                master,
+                str(audio_cfg["bgm_mood"]),
+                float(audio_cfg.get("bgm_volume", 0.16)),
+                bool(audio_cfg.get("auto_duck", True)),
+            )
         export_ratios(master, out_4_5, out_16_9)
         episode.final_video_9_16 = str(master)
         episode.final_video_4_5 = str(out_4_5)

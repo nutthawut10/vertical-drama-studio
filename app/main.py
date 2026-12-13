@@ -1729,10 +1729,29 @@ def workspace(request: Request, episode_id: int):
             "16:9": _rel(episode.final_video_16_9),
         }
         scene_clips = {}
+        scene_audios = {}
+        scene_versions = {}
+        from app.services.bgm_engine import BGM_MOODS, load_episode_audio_settings
+        from app.services.clip_versions import list_clip_versions
+        from app.services.hook_scorer import load_hook_score
+
         for sc in scenes:
             rel_clip = _rel(sc.clip_path) if sc.clip_path and Path(sc.clip_path).is_file() else ""
             if rel_clip:
                 scene_clips[sc.id] = f"{rel_clip}?v={int(Path(sc.clip_path).stat().st_mtime)}"
+            rel_aud = _rel(sc.audio_path) if sc.audio_path and Path(sc.audio_path).is_file() else ""
+            if rel_aud:
+                scene_audios[sc.id] = f"{rel_aud}?v={int(Path(sc.audio_path).stat().st_mtime)}"
+            vers = list_clip_versions(episode.series_id, episode.id, sc.id)
+            if vers:
+                scene_versions[sc.id] = vers
+        # Estimate GPU render time only for approved scenes needing generation
+        pending_shots = sum(
+            max(1, int((max(2, s.duration_sec or 4) + 4.4) // 4.5))
+            for s in scenes
+            if (s.approval_status or "draft") == "approved" and s.status != "completed"
+        )
+        render_eta_min = round(pending_shots * 2.2, 1) if pending_shots else 0.0
         video_v = max(
             (
                 int(Path(p).stat().st_mtime)
@@ -1764,6 +1783,13 @@ def workspace(request: Request, episode_id: int):
             video_rel=videos["9:16"],
             videos=videos,
             scene_clips=scene_clips,
+            scene_audios=scene_audios,
+            scene_versions=scene_versions,
+            audio_settings=load_episode_audio_settings(episode.series_id, episode.id),
+            bgm_moods=BGM_MOODS,
+            hook_score=load_hook_score(episode.series_id, episode.id),
+            render_eta_min=render_eta_min,
+            pending_shots=pending_shots,
             video_v=video_v,
             gateway=_gateway_status(db, user),
             caption_preview=caption_preview,
@@ -3035,6 +3061,8 @@ def media(request: Request, rel_path: str):
 # --- split routers (render control / workflow) ---
 from app.routes_render import router as _render_router  # noqa: E402
 from app.routes_workflow import router as _workflow_router  # noqa: E402
+from app.routes_studio_pro import router as _studio_pro_router  # noqa: E402
 
 app.include_router(_render_router)
 app.include_router(_workflow_router)
+app.include_router(_studio_pro_router)

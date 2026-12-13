@@ -452,3 +452,26 @@ def stitch_shots_crossfade(shots: list[Path], dest: Path, fade_sec: float = 0.35
             _run([ffmpeg_path(), "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(dest)])
         finally:
             lst.unlink(missing_ok=True)
+
+
+def extract_last_frame(video_path: Path, dest_image: Path) -> bool:
+    """ดึงเฟรมสุดท้ายของคลิปเป็นภาพ PNG สำหรับ Last-Frame -> First-Frame I2V Chaining."""
+    if not video_path.is_file():
+        return False
+    dest_image.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest_image.with_suffix(".last.png")
+    try:
+        _run([
+            ffmpeg_path(), "-y",
+            "-sseof", "-0.18",
+            "-i", str(video_path),
+            "-frames:v", "1",
+            "-q:v", "2",
+            str(tmp),
+        ])
+        if tmp.is_file() and tmp.stat().st_size > 1000:
+            shutil.move(str(tmp), str(dest_image))
+            return True
+    except Exception:
+        tmp.unlink(missing_ok=True)
+    return False
