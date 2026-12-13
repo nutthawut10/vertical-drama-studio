@@ -20,7 +20,7 @@ from app.services.ai_gateway_video import try_generate_colab_video
 from app.services.cancel_registry import JobCancelled
 from app.services.bgm_engine import load_episode_audio_settings, mix_bgm_ducking
 from app.services.clip_versions import archive_clip_version
-from app.services.character_sheet import draw_reference_sheet, is_real_portrait
+from app.services.character_sheet import draw_reference_sheet, is_real_portrait, select_best_character_ref
 from app.services.ffmpeg_composer import burn_master, export_ratios, mix_voice, probe_duration, render_animatic, upscale_and_match
 from app.services.nas_storage import upload_many
 from app.services.subtitle_style import load_episode_subtitle_style
@@ -570,6 +570,18 @@ def _render_scenes(job_id: int) -> None:
         run_quality = run_mode.split(":", 1)[1] if run_mode.startswith("colab-gpu:") else "ss_cinema"
         run_sub = load_episode_subtitle_style(series.id, episode.id)
         audio_cfg = load_episode_audio_settings(series.id, episode.id)
+        try:
+            from app.services.location_bible import list_locations as _list_locs
+            from app.services.workflow_graph import compile_deterministic_prompt as _compile_prompt, load_workflow_graph as _load_wf
+
+            _wf_locs = _list_locs(series.id)
+            _wf_locs_map = {str(l.get("id")): l for l in _wf_locs}
+            _wf_graph = _load_wf(series.id, episode.id, scenes, list(series.characters), _wf_locs)
+            _wf_nodes = {int(n["scene_id"]): n for n in _wf_graph.get("nodes", [])}
+        except Exception:
+            _wf_locs_map = {}
+            _wf_nodes = {}
+        _prev_end_state = ""
         for index, scene in enumerate(scenes, start=1):
             _check_cancel(job_id, force=True)
             if job.target_scene_id and scene.id != job.target_scene_id and scene.clip_path and Path(scene.clip_path).exists():
@@ -648,6 +660,30 @@ def _render_scenes(job_id: int) -> None:
                     if combined_appearance
                     else f"Location set lock: {loc_prompt}"
                 )
+            wf_node = _wf_nodes.get(scene.id, {})
+            wf_loc = _wf_locs_map.get(str(wf_node.get("location_id") or ""))
+            best_ref, ref_slot_used = select_best_character_ref(
+                series.id,
+                resolved_cid,
+                visual_prompt=scene_prompt,
+                camera=scene.camera_movement or "",
+                emotion=spoken.split(":")[-1] if ":" in spoken else "",
+                fallback_path=ref_images.get(resolved_cid),
+                preferred_slot="" if wf_node.get("ref_slot") in (None, "", "auto") else str(wf_node.get("ref_slot")),
+            )
+            if wf_loc or _prev_end_state:
+                try:
+                    compiled = _compile_prompt(
+                        scene,
+                        wf_node,
+                        chars_by_id.get(resolved_cid) if resolved_cid else None,
+                        wf_loc,
+                        prev_end_state=_prev_end_state,
+                    )
+                    scene_prompt = compiled["final_prompt"]
+                except Exception:
+                    pass
+            use_chain = bool(audio_cfg.get("chain_frames", True)) and wf_node.get("transition_to_next", "last_frame_chain") == "last_frame_chain"
             if local_only:
                 ok, note = False, "พรีวิวในเครื่อง ไม่ได้เรียก API"
             elif use_colab:
@@ -658,13 +694,15 @@ def _render_scenes(job_id: int) -> None:
                     duration_sec=target_dur,
                     destination=raw,
                     appearance_notes=combined_appearance,
-                    reference_image_path=ref_images.get(resolved_cid),
+                    reference_image_path=best_ref,
                     aspect_ratio="9:16",
                     quality=quality,
                     seed_key=f"s{series.id}-e{episode.id}-c{scene.id}",
                     on_progress=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
-                    chain_frames=bool(audio_cfg.get("chain_frames", True)),
+                    chain_frames=use_chain,
                 )
+                if ok and ref_slot_used:
+                    note = f"{note} · ref:{ref_slot_used}"
             else:
                 key = secrets.get(spec.key_provider if spec else "", "")
                 ok, note = try_download_remote(
@@ -674,6 +712,7 @@ def _render_scenes(job_id: int) -> None:
                     duration_sec=int(round(target_dur)),
                     destination=raw,
                 )
+            _prev_end_state = str(wf_node.get("end_state") or "") if wf_node.get("transition_to_next") == "last_frame_chain" else ""
             _check_cancel(job_id, force=True)
             if not ok:
                 speaker_name = ""

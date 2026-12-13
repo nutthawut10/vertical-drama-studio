@@ -14,9 +14,115 @@ def _font(size: int) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
+CHARACTER_REF_SLOTS: dict[str, str] = {
+    "front_neutral": "หน้าตรง (หลัก)",
+    "profile_side": "หันข้าง 45°/90°",
+    "full_body": "เต็มตัว (เห็นชุด)",
+    "expr_angry": "โกรธ / ตึงเครียด",
+    "expr_sad": "เศร้า / อ่อนโยน",
+    "outfit_alt": "ชุดรอง / งานพิเศษ",
+}
+
+
 def portrait_path_for(series_id: int, character_id: int) -> Path:
     """Dedicated filename for user-uploaded real portraits (never overwritten by wireframe sheet)."""
     return settings.storage_path / f"series_{series_id}" / "characters" / f"{character_id}_portrait.png"
+
+
+def character_ref_dir(series_id: int, character_id: int) -> Path:
+    return settings.storage_path / f"series_{series_id}" / "characters" / f"{character_id}_refs"
+
+
+def save_character_ref_slot(raw: bytes, series_id: int, character_id: int, slot: str) -> Path:
+    """Validate and save one angle/mood reference image into the character's Visual Pack."""
+    import io
+    from PIL import ImageOps
+
+    if slot not in CHARACTER_REF_SLOTS:
+        raise ValueError("Invalid reference slot")
+    if not raw or len(raw) > 15 * 1024 * 1024:
+        raise ValueError("ไฟล์รูปต้องมีขนาดไม่เกิน 15 MB")
+    with Image.open(io.BytesIO(raw)) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im = ImageOps.fit(im, (720, 960), method=Image.Resampling.LANCZOS, centering=(0.5, 0.2))
+        dest = character_ref_dir(series_id, character_id) / f"{slot}.png"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        im.save(dest, "PNG", optimize=True)
+        if slot == "front_neutral":
+            main_p = portrait_path_for(series_id, character_id)
+            main_p.parent.mkdir(parents=True, exist_ok=True)
+            im.save(main_p, "PNG", optimize=True)
+    return dest
+
+
+def delete_character_ref_slot(series_id: int, character_id: int, slot: str) -> bool:
+    if slot not in CHARACTER_REF_SLOTS:
+        return False
+    p = character_ref_dir(series_id, character_id) / f"{slot}.png"
+    if p.is_file():
+        p.unlink(missing_ok=True)
+        return True
+    return False
+
+
+def list_character_refs(series_id: int, character_id: int) -> dict[str, dict[str, object]]:
+    """Return uploaded slots for a character with cache-busted /media URLs."""
+    rdir = character_ref_dir(series_id, character_id)
+    root = settings.storage_path.resolve()
+    out: dict[str, dict[str, object]] = {}
+    for slot in CHARACTER_REF_SLOTS:
+        p = rdir / f"{slot}.png"
+        if p.is_file():
+            try:
+                st = p.stat()
+                rel = p.resolve().relative_to(root).as_posix()
+                out[slot] = {"path": str(p), "url": f"/media/{rel}?v={int(st.st_mtime)}", "mtime": int(st.st_mtime)}
+            except Exception:
+                continue
+    return out
+
+
+def select_best_character_ref(
+    series_id: int,
+    character_id: int | None,
+    *,
+    visual_prompt: str = "",
+    camera: str = "",
+    emotion: str = "",
+    fallback_path: Path | None = None,
+    preferred_slot: str = "",
+) -> tuple[Path | None, str]:
+    """Smart Auto-Selector: pick the best matching angle/mood image from the character's Visual Pack."""
+    if not character_id:
+        return (fallback_path if is_real_portrait(fallback_path) else None), ""
+    rdir = character_ref_dir(series_id, character_id)
+    if preferred_slot and preferred_slot in CHARACTER_REF_SLOTS:
+        cand = rdir / f"{preferred_slot}.png"
+        if cand.is_file():
+            return cand, preferred_slot
+
+    hay = f"{visual_prompt} {camera}".lower()
+    emo = (emotion or "").lower()
+    order: list[str] = []
+    if any(k in hay for k in ("wide shot", "full body", "walking", "entering", "establishing", "เต็มตัว", "เดิน")):
+        order.append("full_body")
+    if any(k in hay for k in ("side-profile", "profile", "over-the-shoulder", "looking away", "หันข้าง")):
+        order.append("profile_side")
+    if emo in {"angry", "tense", "revenge"} or any(k in hay for k in ("angry", "furious", "glare", "โกรธ", "แค้น")):
+        order.append("expr_angry")
+    if emo in {"sad", "romantic"} or any(k in hay for k in ("cry", "tears", "sad", "tender", "เศร้า", "ร้องไห้")):
+        order.append("expr_sad")
+    if any(k in hay for k in ("gala", "ballroom", "evening gown", "party", "งานเลี้ยง", "กาล่า", "ชุดราตรี")):
+        order.append("outfit_alt")
+    order.extend(["front_neutral", "profile_side", "full_body", "expr_angry", "expr_sad", "outfit_alt"])
+
+    for slot in order:
+        cand = rdir / f"{slot}.png"
+        if cand.is_file():
+            return cand, slot
+    if is_real_portrait(fallback_path):
+        return fallback_path, "portrait"
+    return None, ""
 
 
 def is_real_portrait(path: Path | None) -> bool:

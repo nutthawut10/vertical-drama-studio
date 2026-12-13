@@ -789,3 +789,174 @@ def generate_scene_storyboard_image(
         )
     finally:
         db.close()
+
+
+@router.post("/studio/series/{series_id}/characters/{character_id}/refs/{slot}")
+async def upload_character_ref_slot(
+    request: Request,
+    series_id: int,
+    character_id: int,
+    slot: str,
+    image: UploadFile = File(...),
+    csrf: str = Form(""),
+):
+    """อัปโหลดรูปอ้างอิงเฉพาะมุม/อารมณ์ (6-Slot Visual Pack) ของตัวละคร."""
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+    from app.services.character_sheet import CHARACTER_REF_SLOTS, portrait_path_for, save_character_ref_slot
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        character = db.get(SeriesCharacter, character_id)
+        if series is None or character is None or character.series_id != series.id:
+            return RedirectResponse("/studio", status_code=303)
+        if slot not in CHARACTER_REF_SLOTS:
+            flash(request, "ช่องรูปอ้างอิงไม่ถูกต้อง", "warn")
+            return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+        raw = await image.read()
+        try:
+            dest = save_character_ref_slot(raw, series.id, character.id, slot)
+            if slot == "front_neutral" or not character.reference_image_path:
+                character.reference_image_path = str(portrait_path_for(series.id, character.id) if slot == "front_neutral" else dest)
+                db.commit()
+            flash(request, f"อัปโหลดรูป «{character.name}» ({CHARACTER_REF_SLOTS[slot]}) เรียบร้อยแล้ว", "ok")
+        except Exception as exc:
+            flash(request, f"อัปโหลดรูปไม่สำเร็จ ({exc})", "danger")
+        return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/characters/{character_id}/refs/{slot}/delete")
+def delete_character_ref_slot_route(
+    request: Request,
+    series_id: int,
+    character_id: int,
+    slot: str,
+    csrf: str = Form(""),
+):
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+    from app.services.character_sheet import delete_character_ref_slot
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        character = db.get(SeriesCharacter, character_id)
+        if series is None or character is None or character.series_id != series.id:
+            return RedirectResponse("/studio", status_code=303)
+        delete_character_ref_slot(series.id, character.id, slot)
+        flash(request, "ลบรูปอ้างอิงช่องนี้แล้ว", "ok")
+        return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+    finally:
+        db.close()
+
+
+@router.get("/studio/episodes/{episode_id}/workflow-graph")
+def get_workflow_graph(request: Request, episode_id: int):
+    from app.main import _own_episode, current_user, db_session
+    from app.services.location_bible import list_locations
+    from app.services.workflow_graph import load_workflow_graph
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+        locs = list_locations(episode.series_id)
+        graph = load_workflow_graph(episode.series_id, episode.id, list(episode.scenes), list(episode.series.characters), locs)
+        return JSONResponse({"ok": True, "graph": graph})
+    finally:
+        db.close()
+
+
+@router.post("/studio/episodes/{episode_id}/workflow-graph")
+async def update_workflow_graph(request: Request, episode_id: int):
+    """บันทึก Visual Workflow Canvas: ลำดับซีน, ตัวละคร, ช่องรูปอ้างอิง, สถานที่ และเส้นเชื่อม (transition)."""
+    from app.main import _own_episode, check_csrf, current_user, db_session
+    from app.services.location_bible import list_locations
+    from app.services.workflow_graph import load_workflow_graph, save_workflow_graph
+
+    db = db_session()
+    try:
+        body = await request.json()
+        check_csrf(request, str((body or {}).get("csrf") or ""))
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+
+        nodes_in = (body or {}).get("nodes") or []
+        by_id = {s.id: s for s in episode.scenes}
+        valid_cids = {c.id for c in episode.series.characters}
+        ordered_ids: list[int] = []
+        for item in nodes_in:
+            try:
+                sid = int(item.get("scene_id"))
+            except (TypeError, ValueError):
+                continue
+            sc = by_id.get(sid)
+            if sc is None:
+                continue
+            ordered_ids.append(sid)
+            if "character_id" in item:
+                raw_cid = item.get("character_id")
+                if raw_cid in (None, "", 0, "0"):
+                    sc.speaker_character_id = None
+                else:
+                    try:
+                        cid = int(raw_cid)
+                        if cid in valid_cids:
+                            sc.speaker_character_id = cid
+                    except (TypeError, ValueError):
+                        pass
+        if len(ordered_ids) == len(by_id) and set(ordered_ids) == set(by_id.keys()):
+            for idx, sid in enumerate(ordered_ids, start=1):
+                by_id[sid].scene_order = idx
+        db.commit()
+
+        save_workflow_graph(episode.series_id, episode.id, nodes_in)
+        locs = list_locations(episode.series_id)
+        refreshed = load_workflow_graph(episode.series_id, episode.id, list(episode.scenes), list(episode.series.characters), locs)
+        return JSONResponse({"ok": True, "graph": refreshed})
+    finally:
+        db.close()
+
+
+@router.get("/studio/episodes/{episode_id}/export-dataset.jsonl")
+def download_training_dataset(request: Request, episode_id: int):
+    """ส่งออกซีนที่อนุมัติแล้วเป็นไฟล์ JSONL สำหรับเทรน/ปรับแต่ง AI LLM Director."""
+    from fastapi.responses import PlainTextResponse
+    from app.main import _own_episode, current_user, db_session, go_login
+    from app.services.location_bible import list_locations
+    from app.services.workflow_graph import export_training_jsonl
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        locs = list_locations(episode.series_id)
+        jsonl = export_training_jsonl(episode.series, episode, list(episode.scenes), list(episode.series.characters), locs)
+        return PlainTextResponse(
+            content=jsonl,
+            media_type="application/x-ndjson; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="series_{episode.series_id}_ep_{episode.episode_number}_dataset.jsonl"'},
+        )
+    finally:
+        db.close()

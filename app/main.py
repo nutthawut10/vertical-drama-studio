@@ -1397,10 +1397,13 @@ def characters_page(request: Request, series_id: int):
             else 0
             for c in series.characters
         }
+        from app.services.character_sheet import CHARACTER_REF_SLOTS, list_character_refs
         from app.services.tts_engine import voice_sample_path_for, voice_sample_ref_text
 
         voice_samples = {}
+        char_refs = {}
         for c in series.characters:
+            char_refs[c.id] = list_character_refs(series.id, c.id)
             vp = voice_sample_path_for(series.id, c.id)
             if vp.is_file():
                 rel_v = _rel(str(vp))
@@ -1419,6 +1422,8 @@ def characters_page(request: Request, series_id: int):
             portrait_flags=portrait_flags,
             sheet_versions=sheet_versions,
             voice_samples=voice_samples,
+            char_refs=char_refs,
+            ref_slots=CHARACTER_REF_SLOTS,
             role_labels=_ROLE_LABELS,
             voice_options=VOICE_OPTIONS,
         )
@@ -1781,6 +1786,7 @@ def delete_character(request: Request, series_id: int, character_id: int, csrf: 
         character = db.get(SeriesCharacter, character_id)
         if series is None or character is None or character.series_id != series.id:
             return RedirectResponse("/studio", status_code=303)
+        from app.services.character_sheet import character_ref_dir
         from app.services.tts_engine import voice_sample_path_for
 
         v_wav = voice_sample_path_for(series.id, character.id)
@@ -1791,6 +1797,9 @@ def delete_character(request: Request, series_id: int, character_id: int, csrf: 
             v_wav.with_suffix(".txt"),
         ):
             orphan.unlink(missing_ok=True)
+        rdir = character_ref_dir(series.id, character.id)
+        if rdir.exists():
+            shutil.rmtree(rdir, ignore_errors=True)
         db.delete(character)
         db.commit()
         flash(request, "ลบตัวละครแล้ว", "ok")
@@ -1871,6 +1880,19 @@ def workspace(request: Request, episode_id: int):
         caption_preview, pinned_preview = build_caption(
             episode.title, episode.cliffhanger_hook or "", "tiktok"
         )
+        from app.services.character_sheet import CHARACTER_REF_SLOTS, list_character_refs
+        from app.services.location_bible import list_locations
+        from app.services.workflow_graph import TRANSITION_TYPES, load_workflow_graph
+
+        locations = list_locations(episode.series_id)
+        workflow_graph = load_workflow_graph(episode.series_id, episode.id, scenes, characters, locations)
+        char_thumbs = {}
+        char_ref_counts = {}
+        for c in characters:
+            char_ref_counts[c.id] = len(list_character_refs(episode.series_id, c.id))
+            rel_c = _rel(c.reference_image_path) if c.reference_image_path and Path(c.reference_image_path).is_file() else ""
+            if rel_c:
+                char_thumbs[c.id] = f"/media/{rel_c}?v={int(Path(c.reference_image_path).stat().st_mtime)}"
         return render_page(
             request,
             "studio_workspace.html",
@@ -1878,6 +1900,12 @@ def workspace(request: Request, episode_id: int):
             episode=episode,
             scenes=scenes,
             characters=characters,
+            locations=locations,
+            workflow_graph=workflow_graph,
+            ref_slots=CHARACTER_REF_SLOTS,
+            transition_types=TRANSITION_TYPES,
+            char_thumbs=char_thumbs,
+            char_ref_counts=char_ref_counts,
             approved_count=approved_count,
             draft_count=draft_count,
             rejected_count=rejected_count,

@@ -99,6 +99,37 @@
         {% endif %}
       </form>
     </div>
+    {% if ref_slots %}
+    {% set crefs = (char_refs|default({})).get(character.id, {}) %}
+    <details class="compact-panel mt-12" style="box-shadow:none">
+      <summary style="padding:8px 12px;font-size:12.5px">📸 คลังรูปหลายมุม / อารมณ์ (Multi-Ref {{ crefs|length }}/{{ ref_slots|length }}) — กันหน้าเพี้ยนเวลาเจน I2V</summary>
+      <div class="panel-body" style="padding:10px">
+        <div class="ref-slot-grid">
+          {% for slot_key, slot_label in ref_slots.items() %}
+          {% set sinfo = crefs.get(slot_key) %}
+          <div class="ref-slot-card">
+            <div class="ref-slot-thumb">
+              {% if sinfo %}
+                <img src="{{ sinfo.url }}" alt="{{ character.name }} - {{ slot_label }}" loading="lazy">
+                <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/refs/{{ slot_key }}/delete" class="ref-slot-del">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <button type="submit" aria-label="ลบรูป {{ slot_label }}" title="ลบ">✕</button>
+                </form>
+              {% else %}
+                <span class="tiny">+ เพิ่มรูป</span>
+              {% endif %}
+            </div>
+            <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/refs/{{ slot_key }}" enctype="multipart/form-data" style="margin:0">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <label for="ref-{{ character.id }}-{{ slot_key }}" class="ref-slot-btn">{{ slot_label }}</label>
+              <input id="ref-{{ character.id }}-{{ slot_key }}" type="file" name="image" accept="image/*" style="display:none" onchange="this.form.submit()">
+            </form>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </details>
+    {% endif %}
   </article>
   {% endfor %}
 </div>

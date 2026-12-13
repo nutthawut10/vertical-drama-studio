@@ -124,7 +124,102 @@
     </div>
   </div>
   {% if n_approved == 0 and scenes %}<p class="tiny" style="margin:8px 0 0">ℹ️ {{ render_tip }}</p>{% endif %}
+  {% if workflow_graph is defined %}
+  <div class="wx-toolbar mt-12" style="padding-top:10px;border-top:1px solid var(--ios-line)">
+    <div class="wf-mode-switch" role="tablist" aria-label="สลับมุมมองห้องตัดต่อ">
+      <button type="button" id="wf-view-list" class="active" role="tab" aria-selected="true">📋 ห้องตัดต่อ</button>
+      <button type="button" id="wf-view-canvas" role="tab" aria-selected="false">🧩 Visual Workflow Canvas</button>
+    </div>
+    <div class="row" style="gap:6px;flex-wrap:wrap">
+      {% set avg_c = workflow_graph.avg_consistency|default(0) %}
+      <span class="badge {% if avg_c >= 75 %}green{% elif avg_c >= 50 %}orange{% else %}gray{% endif %}" id="wf-avg-score" title="คะแนนความสอดคล้องของ Workflow (ตัวละคร/รูป/สถานที่/ความต่อเนื่อง)">🎯 Consistency {{ avg_c }}%</span>
+      <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ episode.id }}/export-dataset.jsonl" download title="ส่งออกซีนที่อนุมัติแล้วเป็นไฟล์ JSONL สำหรับเทรน AI LLM">📥 Export JSONL</a>
+    </div>
+  </div>
+  {% endif %}
 </section>
+
+{% if workflow_graph is defined %}
+{% set wf_node_map = {} %}
+{% for n in workflow_graph.nodes %}{% set _ = wf_node_map.update({n.scene_id: n}) %}{% endfor %}
+{% set loc_map = {} %}
+{% for l in (locations|default([])) %}{% set _ = loc_map.update({l.id: l}) %}{% endfor %}
+{% set char_map_wf = {} %}
+{% for c in speaker_chars %}{% set _ = char_map_wf.update({c.id: c}) %}{% endfor %}
+<section id="visual-workflow-panel" class="ios-card mt-12" data-episode="{{ episode.id }}" data-csrf="{{ csrf }}" hidden style="padding:14px 16px">
+  <div class="wx-toolbar" style="margin-bottom:10px">
+    <div>
+      <strong style="font-size:15px">🧩 Visual Scene Workflow Canvas</strong>
+      <p class="tiny" style="margin:2px 0 0">ลากตัวละครหรือสถานที่จากแถบด้านล่างมาวางบนการ์ดซีน · ลากการ์ดเพื่อเรียงลำดับ · คลิกเส้นเชื่อมเพื่อเปลี่ยนโหมดต่อช็อต</p>
+    </div>
+    <span id="wf-save-status" class="badge gray">พร้อมใช้งาน</span>
+  </div>
+
+  <div class="wf-asset-dock" aria-label="คลังตัวละครและสถานที่สำหรับลากวาง">
+    <div class="wf-dock-group">
+      <span class="tiny" style="font-weight:700">👤 ลากตัวละคร:</span>
+      {% for c in speaker_chars %}
+        <div class="wf-asset-pill" draggable="true" data-asset-type="character" data-asset-id="{{ c.id }}" data-asset-name="{{ c.name }}" title="ลากไปวางบนการ์ดซีนเพื่อผูกตัวละคร">
+          {% if (char_thumbs|default({})).get(c.id) %}<img src="{{ char_thumbs[c.id] }}" alt="" loading="lazy">{% endif %}
+          <span>{{ c.name }}</span>
+          <span class="tiny">({{ (char_ref_counts|default({})).get(c.id, 0) }} รูป)</span>
+        </div>
+      {% else %}
+        <span class="tiny">ยังไม่มีตัวละคร</span>
+      {% endfor %}
+    </div>
+    <div class="wf-dock-group">
+      <span class="tiny" style="font-weight:700">🏛 ลากสถานที่:</span>
+      {% for loc in (locations|default([])) %}
+        <div class="wf-asset-pill is-loc" draggable="true" data-asset-type="location" data-asset-id="{{ loc.id }}" data-asset-name="{{ loc.name }}" title="ลากไปวางบนการ์ดซีนเพื่อล็อกสถานที่">
+          <span>🏛 {{ loc.name }}</span>
+        </div>
+      {% else %}
+        <a href="/studio/series/{{ episode.series_id }}#locations-card" class="tiny">+ เพิ่มสถานที่ใน Location Bible</a>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="wf-canvas-track" id="wf-canvas-track">
+    {% for sc in scenes %}
+    {% set nd = wf_node_map.get(sc.id, {}) %}
+    {% set cur_c = char_map_wf.get(sc.speaker_character_id) if sc.speaker_character_id else None %}
+    {% set cur_l = loc_map.get(nd.get('location_id')) if nd.get('location_id') else None %}
+    {% set tr = nd.get('transition_to_next', 'last_frame_chain') %}
+    {% set tr_meta = (transition_types|default({})).get(tr, {'short': '🔗 Chain', 'color': 'blue'}) %}
+    <div class="wf-node-wrap">
+      <div class="wf-node-card" draggable="true" data-scene-id="{{ sc.id }}" data-char-id="{{ sc.speaker_character_id or '' }}" data-loc-id="{{ nd.get('location_id', '') }}" data-transition="{{ tr }}">
+        <div class="row" style="justify-content:space-between;gap:6px">
+          <strong style="font-size:13px">⠿ ซีน {{ sc.scene_order }} · {{ sc.duration_sec }}s</strong>
+          <span class="badge {% if nd.get('consistency_score', 0) >= 75 %}green{% elif nd.get('consistency_score', 0) >= 50 %}orange{% else %}gray{% endif %} wf-node-score">{{ nd.get('consistency_score', 0) }}%</span>
+        </div>
+        {% set sb_src = (storyboard_images|default({})).get(sc.id) %}
+        {% if sb_src %}
+          <img src="{{ sb_src }}" alt="Storyboard ซีน {{ sc.scene_order }}" class="wf-node-thumb" loading="lazy">
+        {% endif %}
+        <p class="tiny wf-node-text">{{ (sc.dialogue_text or sc.visual_prompt)[:95] }}</p>
+        <div class="wf-node-tags">
+          <span class="wf-tag wf-tag-char">👤 <span class="lbl">{{ cur_c.name if cur_c else 'วางตัวละครที่นี่' }}</span></span>
+          <span class="wf-tag wf-tag-loc">🏛 <span class="lbl">{{ cur_l.name if cur_l else 'วางสถานที่ที่นี่' }}</span></span>
+        </div>
+        <select class="wf-ref-select" aria-label="มุมรูปอ้างอิงซีน {{ sc.scene_order }}">
+          <option value="auto" {% if nd.get('ref_slot', 'auto') == 'auto' %}selected{% endif %}>📸 เลือกมุมรูปอัตโนมัติ</option>
+          {% for sk, sl in (ref_slots|default({})).items() %}
+            <option value="{{ sk }}" {% if nd.get('ref_slot') == sk %}selected{% endif %}>📸 {{ sl }}</option>
+          {% endfor %}
+        </select>
+        {% if nd.get('consistency_notes') %}
+          <div class="tiny" style="color:var(--ios-orange);margin-top:4px">⚠️ {{ nd.get('consistency_notes')[0] }}</div>
+        {% endif %}
+      </div>
+      {% if not loop.last %}
+      <button type="button" class="wf-edge-btn is-{{ tr_meta.color }}" data-scene-id="{{ sc.id }}" title="คลิกเพื่อสลับประเภทเส้นเชื่อม (Last-Frame Chain / Crossfade / Hard Cut)">{{ tr_meta.short }} →</button>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 
 <section class="ios-card mt-12" id="progress-card" data-episode="{{ episode.id }}" data-status="{{ episode.status }}" data-waiting="{% if episode.status == 'queued' and not job %}1{% else %}0{% endif %}" style="padding:12px 16px">
   <div class="row" style="justify-content:space-between">

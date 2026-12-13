@@ -881,6 +881,170 @@
     }
   }
 
+  /* ── Visual Workflow Canvas (View Switch, Drag Assets & Edges) ───────── */
+  const wfPanel = document.getElementById("visual-workflow-panel");
+  const wfListBtn = document.getElementById("wf-view-list");
+  const wfCanvasBtn = document.getElementById("wf-view-canvas");
+  const studioGrid = document.querySelector(".studio");
+  if (wfPanel && wfListBtn && wfCanvasBtn) {
+    const setMode = (isCanvas) => {
+      wfPanel.hidden = !isCanvas;
+      if (studioGrid) studioGrid.style.display = isCanvas ? "none" : "";
+      wfListBtn.classList.toggle("active", !isCanvas);
+      wfCanvasBtn.classList.toggle("active", isCanvas);
+      wfListBtn.setAttribute("aria-selected", String(!isCanvas));
+      wfCanvasBtn.setAttribute("aria-selected", String(isCanvas));
+    };
+    wfListBtn.addEventListener("click", () => setMode(false));
+    wfCanvasBtn.addEventListener("click", () => setMode(true));
+
+    const track = document.getElementById("wf-canvas-track");
+    const statusBadge = document.getElementById("wf-save-status");
+    const avgScoreBadge = document.getElementById("wf-avg-score");
+    const TRANS_CYCLE = [
+      { key: "last_frame_chain", label: "🔗 Chain →", cls: "is-blue" },
+      { key: "crossfade", label: "✨ Fade →", cls: "is-purple" },
+      { key: "hard_cut", label: "✂️ Cut →", cls: "is-gray" },
+    ];
+
+    let saveTimer = null;
+    const persistGraph = () => {
+      if (!track) return;
+      clearTimeout(saveTimer);
+      if (statusBadge) statusBadge.textContent = "กำลังบันทึก...";
+      saveTimer = setTimeout(async () => {
+        const ep = wfPanel.dataset.episode;
+        const csrf = wfPanel.dataset.csrf || "";
+        const nodes = Array.from(track.querySelectorAll(".wf-node-card")).map((card) => ({
+          scene_id: Number(card.dataset.sceneId),
+          character_id: card.dataset.charId ? Number(card.dataset.charId) : null,
+          location_id: card.dataset.locId || "",
+          ref_slot: (card.querySelector(".wf-ref-select") || {}).value || "auto",
+          transition_to_next: card.dataset.transition || "last_frame_chain",
+        }));
+        try {
+          const res = await fetch(`/studio/episodes/${ep}/workflow-graph`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ csrf, nodes }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.ok && data.graph) {
+            if (statusBadge) statusBadge.textContent = "บันทึก Workflow แล้ว ✓";
+            if (avgScoreBadge) avgScoreBadge.textContent = `🎯 Consistency ${data.graph.avg_consistency}%`;
+            const scoreMap = {};
+            (data.graph.nodes || []).forEach((n) => { scoreMap[n.scene_id] = n.consistency_score; });
+            track.querySelectorAll(".wf-node-card").forEach((card) => {
+              const sc = scoreMap[Number(card.dataset.sceneId)];
+              const el = card.querySelector(".wf-node-score");
+              if (el && sc !== undefined) el.textContent = `${sc}%`;
+            });
+          } else if (statusBadge) {
+            statusBadge.textContent = "บันทึกไม่สำเร็จ";
+          }
+        } catch (_err) {
+          if (statusBadge) statusBadge.textContent = "เชื่อมต่อไม่สำเร็จ";
+        }
+      }, 280);
+    };
+
+    // Asset dock drag
+    let dragPayload = null;
+    wfPanel.querySelectorAll(".wf-asset-pill").forEach((pill) => {
+      pill.addEventListener("dragstart", (e) => {
+        dragPayload = {
+          kind: "asset",
+          type: pill.dataset.assetType,
+          id: pill.dataset.assetId,
+          name: pill.dataset.assetName,
+        };
+        e.dataTransfer.effectAllowed = "copy";
+      });
+      pill.addEventListener("dragend", () => { dragPayload = null; });
+    });
+
+    // Scene card drag/drop (reorder OR receive character/location drop)
+    if (track) {
+      let dragWrap = null;
+      track.addEventListener("dragstart", (e) => {
+        const card = e.target.closest(".wf-node-card");
+        if (!card) return;
+        dragWrap = card.closest(".wf-node-wrap");
+        dragPayload = { kind: "node" };
+        card.style.opacity = "0.55";
+        e.dataTransfer.effectAllowed = "move";
+      });
+      track.addEventListener("dragend", (e) => {
+        const card = e.target.closest(".wf-node-card");
+        if (card) card.style.opacity = "";
+        track.querySelectorAll(".wf-drop-hot").forEach((el) => el.classList.remove("wf-drop-hot"));
+        dragWrap = null;
+        dragPayload = null;
+      });
+      track.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        const card = e.target.closest(".wf-node-card");
+        if (!card) return;
+        if (dragPayload && dragPayload.kind === "asset") {
+          card.classList.add("wf-drop-hot");
+        } else if (dragPayload && dragPayload.kind === "node" && dragWrap) {
+          const targetWrap = card.closest(".wf-node-wrap");
+          if (targetWrap && targetWrap !== dragWrap) {
+            const rect = targetWrap.getBoundingClientRect();
+            const after = (e.clientX - rect.left) > rect.width / 2;
+            track.insertBefore(dragWrap, after ? targetWrap.nextSibling : targetWrap);
+          }
+        }
+      });
+      track.addEventListener("dragleave", (e) => {
+        const card = e.target.closest(".wf-node-card");
+        if (card) card.classList.remove("wf-drop-hot");
+      });
+      track.addEventListener("drop", (e) => {
+        e.preventDefault();
+        const card = e.target.closest(".wf-node-card");
+        track.querySelectorAll(".wf-drop-hot").forEach((el) => el.classList.remove("wf-drop-hot"));
+        if (dragPayload && dragPayload.kind === "asset" && card) {
+          if (dragPayload.type === "character") {
+            card.dataset.charId = dragPayload.id;
+            const lbl = card.querySelector(".wf-tag-char .lbl");
+            if (lbl) lbl.textContent = dragPayload.name;
+          } else if (dragPayload.type === "location") {
+            card.dataset.locId = dragPayload.id;
+            const lbl = card.querySelector(".wf-tag-loc .lbl");
+            if (lbl) lbl.textContent = dragPayload.name;
+          }
+          persistGraph();
+        } else if (dragPayload && dragPayload.kind === "node") {
+          persistGraph();
+        }
+      });
+
+      // Connector transition cycle
+      track.addEventListener("click", (e) => {
+        const btn = e.target.closest(".wf-edge-btn");
+        if (!btn) return;
+        const wrap = btn.closest(".wf-node-wrap");
+        const card = wrap && wrap.querySelector(".wf-node-card");
+        if (!card) return;
+        const cur = card.dataset.transition || "last_frame_chain";
+        const idx = TRANS_CYCLE.findIndex((t) => t.key === cur);
+        const nxt = TRANS_CYCLE[(idx + 1) % TRANS_CYCLE.length];
+        card.dataset.transition = nxt.key;
+        btn.classList.remove("is-blue", "is-purple", "is-gray");
+        btn.classList.add(nxt.cls);
+        btn.textContent = nxt.label;
+        persistGraph();
+      });
+
+      // Ref-slot select change
+      track.addEventListener("change", (e) => {
+        if (e.target.classList.contains("wf-ref-select")) persistGraph();
+      });
+    }
+  }
+
   /* ── Copy Buttons ────────────────────────────────────────────────────── */
   document.querySelectorAll("[data-copy-target]").forEach((btn) => {
     btn.addEventListener("click", async () => {
