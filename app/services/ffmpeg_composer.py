@@ -110,6 +110,7 @@ def has_audio(path: Path) -> bool:
             check=True,
             capture_output=True,
             text=True,
+            timeout=25,
         )
         return "audio" in (out.stdout or "")
     except Exception:
@@ -323,6 +324,7 @@ def probe_duration(path: Path) -> float:
             check=True,
             capture_output=True,
             text=True,
+            timeout=25,
         )
         return max(0.0, float((out.stdout or "").strip()))
     except Exception:

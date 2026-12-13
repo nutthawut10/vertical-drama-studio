@@ -192,9 +192,12 @@ async def reorder_scenes(request: Request, episode_id: int):
     try:
         ctype = (request.headers.get("content-type") or "").lower()
         if "application/json" in ctype:
-            body = await request.json()
-            csrf = str(body.get("csrf") or "")
-            raw_order = body.get("order") or []
+            try:
+                body = await request.json()
+            except Exception:
+                return JSONResponse({"ok": False, "error": "invalid_json"}, status_code=400)
+            csrf = str((body or {}).get("csrf") or "")
+            raw_order = (body or {}).get("order") or []
         else:
             form = await request.form()
             csrf = str(form.get("csrf") or "")
@@ -818,6 +821,9 @@ async def upload_character_ref_slot(
             flash(request, "ช่องรูปอ้างอิงไม่ถูกต้อง", "warn")
             return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
         raw = await image.read()
+        if not raw or len(raw) > 12 * 1024 * 1024:
+            flash(request, "ไฟล์รูปต้องมีขนาดไม่เกิน 12 MB", "warn")
+            return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
         try:
             dest = save_character_ref_slot(raw, series.id, character.id, slot)
             if slot == "front_neutral" or not character.reference_image_path:
@@ -889,7 +895,10 @@ async def update_workflow_graph(request: Request, episode_id: int):
 
     db = db_session()
     try:
-        body = await request.json()
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"ok": False, "error": "invalid_json"}, status_code=400)
         check_csrf(request, str((body or {}).get("csrf") or ""))
         user = current_user(request, db)
         if user is None:
@@ -958,5 +967,149 @@ def download_training_dataset(request: Request, episode_id: int):
             media_type="application/x-ndjson; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="series_{episode.series_id}_ep_{episode.episode_number}_dataset.jsonl"'},
         )
+    finally:
+        db.close()
+
+
+@router.get("/studio/series/{series_id}/trailer")
+def series_trailer_studio_page(request: Request, series_id: int):
+    """หน้า Trailer Studio สำหรับสร้างเทรลเลอร์หนัง / เทรลเลอร์ซีรีส์ (ล็อกจนกว่าข้อมูลซีรีส์จะครบ)."""
+    from app.main import _own_series, current_user, db_session, go_login, render_page
+    from app.services.trailer_studio import (
+        TRAILER_TYPES,
+        check_series_trailer_readiness,
+        read_trailer_meta,
+        read_trailer_status,
+    )
+    from app.services.tts_engine import VOICE_OPTIONS
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        readiness = check_series_trailer_readiness(series)
+        return render_page(
+            request,
+            "trailer_studio.html",
+            db,
+            series=series,
+            readiness=readiness,
+            trailer_types=TRAILER_TYPES,
+            bgm_moods=BGM_MOODS,
+            voice_options=VOICE_OPTIONS,
+            trailer_meta=read_trailer_meta(series.id),
+            trailer_status=read_trailer_status(series.id),
+        )
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/trailer/generate")
+def generate_series_trailer_route(
+    request: Request,
+    series_id: int,
+    trailer_type: str = Form("series"),
+    bgm_mood: str = Form("revenge"),
+    narrator_voice: str = Form("google-orus"),
+    custom_tagline: str = Form(""),
+    release_label: str = Form("เร็วๆ นี้ · COMING SOON"),
+    csrf: str = Form(""),
+):
+    """เริ่มสร้างเทรลเลอร์หนัง/ซีรีส์ — บล็อกทันทีหากข้อมูลซีรีส์ยังไม่ครบตามเกณฑ์."""
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+    from app.services.trailer_studio import (
+        TRAILER_TYPES,
+        check_series_trailer_readiness,
+        start_trailer_job,
+    )
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 15, 60)
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+
+        readiness = check_series_trailer_readiness(series)
+        if not readiness["ready"]:
+            missing_txt = " · ".join(readiness["missing"][:3])
+            flash(
+                request,
+                f"ยังไม่สามารถสร้างเทรลเลอร์ได้ กรุณากรอกข้อมูลซีรีส์ให้ครบก่อน ({readiness['passed_count']}/{readiness['total_count']}): {missing_txt}",
+                "warn",
+            )
+            return RedirectResponse(f"/studio/series/{series.id}/trailer", status_code=303)
+
+        ttype = trailer_type if trailer_type in TRAILER_TYPES else "series"
+        started = start_trailer_job(
+            series_id=series.id,
+            trailer_type=ttype,
+            bgm_mood=bgm_mood,
+            narrator_voice=narrator_voice,
+            custom_tagline=custom_tagline.strip()[:120],
+            release_label=(release_label.strip() or "เร็วๆ นี้ · COMING SOON")[:60],
+        )
+        if started:
+            flash(request, f"เริ่มสร้าง {TRAILER_TYPES[ttype]['label']} แล้ว — กำลังประมวลผลเบื้องหลัง", "ok")
+        else:
+            flash(request, "กำลังสร้างเทรลเลอร์ของเรื่องนี้อยู่แล้ว กรุณารอสักครู่", "warn")
+        return RedirectResponse(f"/studio/series/{series.id}/trailer", status_code=303)
+    finally:
+        db.close()
+
+
+@router.get("/studio/series/{series_id}/trailer/status")
+def series_trailer_status_route(request: Request, series_id: int):
+    """Polling สถานะการสร้างเทรลเลอร์แบบเรียลไทม์."""
+    from app.main import _own_series, current_user, db_session
+    from app.services.trailer_studio import read_trailer_meta, read_trailer_status
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+        st = read_trailer_status(series.id)
+        return JSONResponse({
+            "ok": True,
+            "status": st.get("status", "idle"),
+            "progress": st.get("progress", 0),
+            "step": st.get("step", ""),
+            "error": st.get("error", ""),
+            "meta": read_trailer_meta(series.id) if st.get("status") == "ready" else None,
+        })
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/trailer/delete")
+def delete_series_trailer_route(request: Request, series_id: int, csrf: str = Form("")):
+    """ลบไฟล์เทรลเลอร์และโปสเตอร์ของซีรีส์."""
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+    from app.services.trailer_studio import delete_series_trailer
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        delete_series_trailer(series.id)
+        flash(request, "ลบไฟล์เทรลเลอร์และโปสเตอร์แล้ว", "ok")
+        return RedirectResponse(f"/studio/series/{series.id}/trailer", status_code=303)
     finally:
         db.close()

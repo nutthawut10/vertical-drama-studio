@@ -312,7 +312,7 @@ def _google_tts(api_key: str, text: str, voice: str, lang: str, emotion: str, de
                 subprocess.run(
                     [ffmpeg, "-y", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(pcm),
                      "-c:a", "libmp3lame", "-b:a", "160k", str(destination)],
-                    check=True, capture_output=True,
+                    check=True, capture_output=True, timeout=90,
                 )
             finally:
                 pcm.unlink(missing_ok=True)
@@ -386,7 +386,7 @@ def _gateway_tts(
     try:
         if ffmpeg:
             subprocess.run([ffmpeg, "-y", "-i", str(wav), "-ar", "24000", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "160k", str(destination)],
-                           check=True, capture_output=True)
+                           check=True, capture_output=True, timeout=90)
         else:
             return False
     except Exception:
@@ -558,6 +558,7 @@ def _master_voice(
             check=True,
             capture_output=True,
             text=True,
+            timeout=90,
         )
         if tmp.is_file() and tmp.stat().st_size > 0:
             shutil.move(str(tmp), str(destination))
@@ -654,7 +655,7 @@ def _synth_expressive(spoken: str, voice: str, destination: Path, rate: str, pit
                         "-af", f"lowpass=f=850,afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={max(0.0, dur_s-fade_d):.3f}:d={fade_d:.3f}",
                         "-ac", "1", "-c:a", "libmp3lame", str(sil),
                     ],
-                    check=True, capture_output=True,
+                    check=True, capture_output=True, timeout=45,
                 )
                 inputs.append(str(sil))
         lst = tmpdir / "list.txt"
@@ -662,7 +663,7 @@ def _synth_expressive(spoken: str, voice: str, destination: Path, rate: str, pit
         subprocess.run(
             [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-ar", "24000", "-ac", "1",
              "-c:a", "libmp3lame", "-b:a", "160k", str(destination)],
-            check=True, capture_output=True,
+            check=True, capture_output=True, timeout=90,
         )
         return destination.exists() and destination.stat().st_size > 0
     except Exception:

@@ -1265,6 +1265,8 @@ def series_detail(request: Request, series_id: int):
             else 1
             for c in series.characters
         }
+        from app.services.trailer_studio import check_series_trailer_readiness, read_trailer_meta
+
         db.commit()
         return render_page(
             request,
@@ -1276,6 +1278,9 @@ def series_detail(request: Request, series_id: int):
             sheet_versions=sheet_versions,
             role_labels=_ROLE_LABELS,
             locations=list_locations(series.id),
+            voice_options=VOICE_OPTIONS,
+            trailer_readiness=check_series_trailer_readiness(series),
+            trailer_meta=read_trailer_meta(series.id),
         )
     finally:
         db.close()

@@ -26,6 +26,7 @@
       <button class="btn-ios-danger btn-small" type="submit">■ หยุดเรนเดอร์ทั้งซีรีส์</button>
     </form>
     {% endif %}
+    <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/trailer">🎬 เทรลเลอร์{% if trailer_readiness and trailer_readiness.ready %} ✓{% endif %}</a>
     <form method="post" action="/studio/series/{{ series.id }}/episodes" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn-ios-primary btn-small" type="submit">+ เพิ่มตอนใหม่</button>
@@ -84,15 +85,52 @@
           <div class="field"><label for="c-app">ลักษณะใบหน้าและชุด</label><textarea id="c-app" name="appearance" required style="min-height:64px"></textarea></div>
           <div class="field"><label for="c-voice">เสียงพากย์</label>
             <select id="c-voice" name="voice_id">
-              <option value="th-TH-PremwadeeNeural">ไทย หญิง · Premwadee</option>
-              <option value="th-TH-NiwatNeural">ไทย ชาย · Niwat</option>
-              <option value="en-US-JennyNeural">English · Jenny</option>
+              {% for vid, vlabel, _vlang in voice_options|default([]) %}
+                <option value="{{ vid }}">{{ vlabel }}</option>
+              {% else %}
+                <option value="google-kore">Google Gemini TTS · หญิง (Kore)</option>
+                <option value="google-orus">Google Gemini TTS · ชาย (Orus)</option>
+                <option value="th-TH-PremwadeeNeural">ไทย หญิง · Premwadee</option>
+                <option value="th-TH-NiwatNeural">ไทย ชาย · Niwat</option>
+              {% endfor %}
             </select>
           </div>
           <button class="btn-ios-primary btn-small" type="submit">เพิ่มตัวละคร</button>
         </form>
       </div>
     </details>
+
+    {% if trailer_readiness %}
+    <article class="ios-card trailer-gate-card" aria-label="สถานะความพร้อมสร้างเทรลเลอร์">
+      <div class="row" style="justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+        <h2 style="margin:0">🎬 เทรลเลอร์หนัง / เทรลเลอร์ซีรีส์</h2>
+        <span class="badge {% if trailer_readiness.ready %}green{% else %}orange{% endif %}">
+          {% if trailer_readiness.ready %}พร้อมสร้าง ({{ trailer_readiness.score_pct }}%){% else %}ข้อมูลครบ {{ trailer_readiness.passed_count }}/{{ trailer_readiness.total_count }}{% endif %}
+        </span>
+      </div>
+      <div class="trailer-progress-bar" aria-hidden="true"><span style="width:{{ trailer_readiness.score_pct }}%"></span></div>
+      <ul class="trailer-check-list">
+        {% for chk in trailer_readiness.checks %}
+          <li class="{% if chk.ok %}is-ok{% else %}is-miss{% endif %}">
+            <span>{{ '✓' if chk.ok else '○' }} {{ chk.label }}</span>
+            {% if not chk.ok %}<a class="tiny" href="{{ chk.fix_url }}">{{ chk.fix_label }} →</a>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+      <div class="row mt-12" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+        {% if trailer_meta %}
+          <span class="tiny">มี{{ trailer_meta.trailer_label }}แล้ว ({{ trailer_meta.duration_s }}s)</span>
+        {% elif not trailer_readiness.ready %}
+          <span class="tiny">กรอกข้อมูลให้ครบทั้ง {{ trailer_readiness.total_count }} ข้อเพื่อปลดล็อก</span>
+        {% else %}
+          <span class="tiny">ปลดล็อกแล้ว! สร้างได้ทั้ง Movie Trailer และ Series Trailer</span>
+        {% endif %}
+        <a class="btn-ios-primary btn-small" href="/studio/series/{{ series.id }}/trailer">
+          {% if trailer_meta %}เปิดดู / สร้างเทรลเลอร์ใหม่{% elif trailer_readiness.ready %}เปิด Trailer Studio →{% else %}ดูรายการที่ขาด{% endif %}
+        </a>
+      </div>
+    </article>
+    {% endif %}
 
     {% set locs = locations|default([]) %}
     <article class="ios-card" id="locations-card" aria-label="คลังสถานที่ประจำเรื่อง">

@@ -212,9 +212,7 @@
           <div class="tiny" style="color:var(--ios-orange);margin-top:4px">⚠️ {{ nd.get('consistency_notes')[0] }}</div>
         {% endif %}
       </div>
-      {% if not loop.last %}
       <button type="button" class="wf-edge-btn is-{{ tr_meta.color }}" data-scene-id="{{ sc.id }}" title="คลิกเพื่อสลับประเภทเส้นเชื่อม (Last-Frame Chain / Crossfade / Hard Cut)">{{ tr_meta.short }} →</button>
-      {% endif %}
     </div>
     {% endfor %}
   </div>

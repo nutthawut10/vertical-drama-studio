@@ -1055,9 +1055,21 @@
         await navigator.clipboard.writeText(el.value || el.textContent || "");
         btn.textContent = "คัดลอกแล้ว ✓";
       } catch (_err) {
-        el.select();
-        document.execCommand("copy");
-        btn.textContent = "คัดลอกแล้ว ✓";
+        if (typeof el.select === "function") {
+          el.select();
+          document.execCommand("copy");
+          btn.textContent = "คัดลอกแล้ว ✓";
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = el.textContent || "";
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+          btn.textContent = "คัดลอกแล้ว ✓";
+        }
       }
       setTimeout(() => { btn.textContent = orig; }, 1600);
     });
