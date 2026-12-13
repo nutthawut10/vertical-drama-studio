@@ -1,26 +1,26 @@
 {% extends "base.html" %}
-{% block title %}ผู้ดูแล — Vertical Drama Studio{% endblock %}
+{% block title %}{{ t('nav.admin') }} — Drama Studio{% endblock %}
 {% block content %}
-<h1 style="margin-top:0">ผู้ดูแลระบบ</h1>
+<h1 style="margin-top:0">{{ t('nav.admin') }}</h1>
 <div class="grid-3 mt-16">
-  <article class="ios-card"><div class="tiny">พื้นที่ว่างทั้งเครื่อง</div><div class="price">{{ (disk_free / 1024 / 1024 / 1024)|round(1) }} GB</div><p class="tiny" style="margin-bottom:0">จาก {{ (disk_total / 1024 / 1024 / 1024)|round(1) }} GB</p></article>
-  <article class="ios-card"><div class="tiny">ไฟล์วิดีโอในสตูดิโอ</div><div class="price">{{ (storage_bytes / 1024 / 1024)|round(1) }} MB</div></article>
-  <article class="ios-card"><div class="tiny">งานล่าสุด</div><div class="price">{{ jobs|length }}</div></article>
+  <article class="ios-card"><div class="tiny">{{ L('Disk Free', 'พื้นที่ว่างทั้งเครื่อง') }}</div><div class="price">{{ (disk_free / 1024 / 1024 / 1024)|round(1) }} GB</div><p class="tiny" style="margin-bottom:0">{{ L('of', 'จาก') }} {{ (disk_total / 1024 / 1024 / 1024)|round(1) }} GB</p></article>
+  <article class="ios-card"><div class="tiny">{{ L('Studio Media', 'ไฟล์วิดีโอในสตูดิโอ') }}</div><div class="price">{{ (storage_bytes / 1024 / 1024)|round(1) }} MB</div></article>
+  <article class="ios-card"><div class="tiny">{{ L('Recent Jobs', 'งานล่าสุด') }}</div><div class="price">{{ jobs|length }}</div></article>
 </div>
 <form class="row mt-16" method="get" action="/admin">
-  <input name="q" value="{{ q }}" placeholder="ค้นชื่อ ผู้ใช้ หรืออีเมล" aria-label="ค้นหาสมาชิก" style="max-width:280px">
-  <select name="plan" aria-label="กรองตามแพ็กเกจ" style="max-width:180px">
-    <option value="">ทุกแพ็กเกจ</option>
+  <input name="q" value="{{ q }}" placeholder="{{ L('Search name, username, or email', 'ค้นชื่อ ผู้ใช้ หรืออีเมล') }}" aria-label="Search users" style="max-width:280px">
+  <select name="plan" aria-label="Filter plan" style="max-width:180px">
+    <option value="">{{ L('All Plans', 'ทุกแพ็กเกจ') }}</option>
     <option value="free" {% if plan == 'free' %}selected{% endif %}>Free</option>
     <option value="creator" {% if plan == 'creator' %}selected{% endif %}>Creator</option>
     <option value="studio" {% if plan == 'studio' %}selected{% endif %}>Studio</option>
   </select>
-  <button class="btn-ios-quiet" type="submit">กรอง</button>
+  <button class="btn-ios-quiet" type="submit">{{ L('Filter', 'กรอง') }}</button>
 </form>
 <article class="ios-card mt-16">
   <div class="table-wrap">
   <table>
-    <thead><tr><th>สมาชิก</th><th>แพ็กเกจ &amp; งบรายเดือน (USD)</th><th>สถานะ</th><th>จัดการ</th></tr></thead>
+    <thead><tr><th>{{ L('Member', 'สมาชิก') }}</th><th>{{ L('Plan & Monthly Budget (USD)', 'แพ็กเกจ & งบรายเดือน') }}</th><th>{{ L('Status', 'สถานะ') }}</th><th>{{ L('Actions', 'จัดการ') }}</th></tr></thead>
     <tbody>
       {% for member in users %}
       <tr>
@@ -29,32 +29,32 @@
           <form method="post" action="/admin/users/{{ member.id }}">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="action" value="plan">
-            <select name="plan_tier" aria-label="แพ็กเกจของ {{ member.email }}">
+            <select name="plan_tier" aria-label="Plan for {{ member.email }}">
               {% for tier in ['free', 'creator', 'studio'] %}
                 <option value="{{ tier }}" {% if member.plan_tier == tier %}selected{% endif %}>{{ tier|capitalize }}</option>
               {% endfor %}
             </select>
-            <input name="monthly_budget_usd" type="number" min="0" step="0.01" value="{{ member.monthly_budget_usd }}" aria-label="งบรายเดือนของ {{ member.email }}" style="margin-top:6px">
-            <button class="btn-ios-quiet btn-small mt-8" type="submit">บันทึกโควตา</button>
+            <input name="monthly_budget_usd" type="number" min="0" step="0.01" value="{{ member.monthly_budget_usd }}" aria-label="Budget for {{ member.email }}" style="margin-top:6px">
+            <button class="btn-ios-quiet btn-small mt-8" type="submit">{{ t('common.save') }}</button>
           </form>
         </td>
         <td>
-          <span class="badge {% if member.is_active %}green{% else %}red{% endif %}">{% if member.is_active %}ใช้งาน{% else %}ระงับ{% endif %}</span>
-          {% if not member.email_verified %}<div class="tiny mt-8">ยังไม่ยืนยันอีเมล</div>{% endif %}
+          <span class="badge {% if member.is_active %}green{% else %}red{% endif %}">{{ L('Active', 'ใช้งาน') if member.is_active else L('Suspended', 'ระงับ') }}</span>
+          {% if not member.email_verified %}<div class="tiny mt-8">{{ L('Unverified', 'ยังไม่ยืนยันอีเมล') }}</div>{% endif %}
         </td>
         <td>
           <div style="display:grid;gap:6px">
             <form method="post" action="/admin/users/{{ member.id }}">
               <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="suspend">
-              <button class="btn-ios-quiet btn-small btn-block" type="submit">{% if member.is_active %}ระงับ{% else %}เปิดใช้{% endif %}</button>
+              <button class="btn-ios-quiet btn-small btn-block" type="submit">{{ L('Suspend', 'ระงับ') if member.is_active else L('Activate', 'เปิดใช้') }}</button>
             </form>
             <form method="post" action="/admin/users/{{ member.id }}">
               <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="reset">
-              <button class="btn-ios-quiet btn-small btn-block" type="submit">รีเซ็ตรหัส</button>
+              <button class="btn-ios-quiet btn-small btn-block" type="submit">{{ L('Reset Password', 'รีเซ็ตรหัส') }}</button>
             </form>
             <form method="post" action="/admin/users/{{ member.id }}">
               <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="verify">
-              <button class="btn-ios-quiet btn-small btn-block" type="submit">ยืนยันอีเมล</button>
+              <button class="btn-ios-quiet btn-small btn-block" type="submit">{{ L('Verify Email', 'ยืนยันอีเมล') }}</button>
             </form>
           </div>
         </td>
@@ -65,10 +65,10 @@
   </div>
 </article>
 <article class="ios-card mt-16">
-  <h2 style="margin-top:0">คิวทั้งระบบ</h2>
+  <h2 style="margin-top:0">{{ L('System Queue', 'คิวทั้งระบบ') }}</h2>
   <div class="table-wrap">
   <table>
-    <thead><tr><th>#</th><th>ขั้นตอน</th><th>%</th><th>ข้อผิดพลาด</th></tr></thead>
+    <thead><tr><th>#</th><th>{{ L('Stage', 'ขั้นตอน') }}</th><th>%</th><th>{{ L('Error', 'ข้อผิดพลาด') }}</th></tr></thead>
     <tbody>
       {% for job in jobs %}
       <tr><td>{{ job.id }}</td><td>{{ status_labels.get(job.current_step, job.current_step) }}</td><td>{{ job.progress_percent }}%</td><td class="tiny">{{ job.error_log or '' }}</td></tr>

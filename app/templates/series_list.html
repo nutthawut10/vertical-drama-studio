@@ -1,78 +1,78 @@
 {% extends "base.html" %}
-{% block title %}ซีรีส์ — Vertical Drama Studio{% endblock %}
+{% block title %}{{ t('nav.series') }} — Drama Studio{% endblock %}
 {% block content %}
 {% set remaining = [series_limit - series_list|length, 0]|max %}
 <div class="studio-header">
   <div style="min-width:0">
-    <h1 style="margin:0;word-break:break-word">ซีรีส์</h1>
-    <p class="muted" style="margin:4px 0 0">เปิดได้อีก <strong>{{ remaining }}</strong> เรื่องจากโควตา {{ series_limit }} เรื่อง</p>
+    <h1 style="margin:0;word-break:break-word">{{ t('nav.series') }}</h1>
+    <p class="muted" style="margin:4px 0 0">{{ L('You can create', 'เปิดได้อีก') }} <strong>{{ remaining }}</strong> {{ L('more series out of', 'เรื่องจากโควตา') }} {{ series_limit }}</p>
   </div>
   <div class="row" style="gap:6px;flex-wrap:wrap">
-    <span class="badge {% if remaining > 0 %}green{% else %}orange{% endif %}">ใช้แล้ว {{ series_list|length }} / {{ series_limit }}</span>
-    <a class="btn-ios-quiet btn-small" href="/videos">คลังวิดีโอ</a>
+    <span class="badge {% if remaining > 0 %}green{% else %}orange{% endif %}">{{ series_list|length }} / {{ series_limit }}</span>
+    <a class="btn-ios-quiet btn-small" href="/videos">{{ t('nav.videos') }}</a>
   </div>
 </div>
 
 <div class="grid-2 mt-16 align-start">
   <article class="ios-card">
-    <h2 style="margin-bottom:4px">สร้างเรื่องใหม่</h2>
-    <p class="tiny" style="margin:0 0 12px">กรอกไอเดียสั้น ๆ เพื่อให้ระบบร่างโครงเรื่อง ตัวละคร และบททุกตอนให้อัตโนมัติ</p>
+    <h2 style="margin-bottom:4px">{{ L('New Series', 'สร้างเรื่องใหม่') }}</h2>
+    <p class="tiny" style="margin:0 0 12px">{{ L('Enter a brief premise to generate the synopsis, cast, and episode outlines.', 'กรอกไอเดียสั้น ๆ เพื่อให้ระบบร่างโครงเรื่อง ตัวละคร และบททุกตอนให้อัตโนมัติ') }}</p>
     <form method="post" action="/studio/series">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <div class="field"><label for="s-title">ชื่อเรื่อง</label><input id="s-title" name="title" required maxlength="255" placeholder="ฝนหยุดที่ป้ายรถเมล์"></div>
+      <div class="field"><label for="s-title">{{ L('Title', 'ชื่อเรื่อง') }}</label><input id="s-title" name="title" required maxlength="255" placeholder="{{ L('The Second Chance', 'ฝนหยุดที่ป้ายรถเมล์') }}"></div>
       <div class="grid-2">
-        <div class="field"><label for="s-genre">แนวเรื่อง</label>
+        <div class="field"><label for="s-genre">{{ L('Genre', 'แนวเรื่อง') }}</label>
           <select id="s-genre" name="genre">
             {% for key, label in genres.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
           </select>
         </div>
-        <div class="field"><label for="s-ep">จำนวนตอน</label><input id="s-ep" name="episode_target" type="number" min="1" max="20" value="3"></div>
+        <div class="field"><label for="s-ep">{{ L('Episodes', 'จำนวนตอน') }}</label><input id="s-ep" name="episode_target" type="number" min="1" max="20" value="3"></div>
       </div>
-      <div class="field"><label for="s-idea">ไอเดียหลัก</label><textarea id="s-idea" name="idea" placeholder="สองคนที่เลิกกัน มาเจออีกครั้งตอนฝนหยุด"></textarea></div>
-      <div class="field"><label for="s-aud">กลุ่มคนดู</label><input id="s-aud" name="audience" value="ผู้ชมซีรีส์สั้นอายุ 18-35"></div>
+      <div class="field"><label for="s-idea">{{ L('Premise / Idea', 'ไอเดียหลัก') }}</label><textarea id="s-idea" name="idea" placeholder="{{ L('Describe the core conflict, protagonist, and hook...', 'สองคนที่เลิกกัน มาเจออีกครั้งตอนฝนหยุด') }}"></textarea></div>
+      <div class="field"><label for="s-aud">{{ L('Target Audience', 'กลุ่มคนดู') }}</label><input id="s-aud" name="audience" value="{{ L('Short-form drama viewers, ages 18-35', 'ผู้ชมซีรีส์สั้นอายุ 18-35') }}"></div>
       <div class="grid-2">
-        <div class="field"><label for="s-mode">โหมดสร้างวิดีโอ</label>
+        <div class="field"><label for="s-mode">{{ L('Render Routing', 'โหมดสร้างวิดีโอ') }}</label>
           <select id="s-mode" name="routing_mode">
-            <option value="auto_cost_optimizer">Colab Pro+ L4 (Wan2.1 · ฟรี)</option>
-            <option value="manual">เลือกเองทีละฉาก</option>
+            <option value="auto_cost_optimizer">Colab Pro+ GPU (Wan2.1)</option>
+            <option value="manual">{{ L('Manual per scene', 'เลือกเองทีละฉาก') }}</option>
           </select>
         </div>
-        <div class="field"><label for="s-aspect">สัดส่วนหลัก</label>
+        <div class="field"><label for="s-aspect">{{ L('Primary Aspect', 'สัดส่วนหลัก') }}</label>
           <select id="s-aspect" name="aspect"><option>9:16</option><option>4:5</option><option>16:9</option></select>
         </div>
       </div>
       <div class="field">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--ios-text)">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500;color:var(--ios-text)">
           <input type="checkbox" name="use_llm" value="1" checked style="width:auto">
-          <span>ใช้ LLM (<code>ai.nutthawut.dev</code>) ช่วยเขียนเรื่องย่อ ตัวละคร และบททุกตอน</span>
+          <span>{{ L('Generate synopsis, cast, and episode drafts with LLM', 'ใช้ LLM (ai.nutthawut.dev) ช่วยเขียนเรื่องย่อ ตัวละคร และบททุกตอน') }}</span>
         </label>
       </div>
-      <button class="btn-ios-primary btn-block" type="submit">สร้างซีรีส์ &amp; เขียนบททั้งซีซัน</button>
+      <button class="btn-ios-primary btn-block" type="submit">{{ L('Create Series', 'สร้างซีรีส์ & เขียนบททั้งซีซัน') }}</button>
     </form>
   </article>
-  <section aria-label="รายการซีรีส์ของคุณ" style="display:grid;gap:12px">
+  <section aria-label="Your series" style="display:grid;gap:12px">
     {% for series in series_list %}
       <article class="ios-card">
         <a href="/studio/series/{{ series.id }}" style="color:inherit;text-decoration:none;display:block">
           <div class="row" style="justify-content:space-between;gap:6px">
             <span class="badge">{{ genres.get(series.genre, series.genre) }}</span>
-            <span class="tiny">{{ series.episodes|length }} ตอน · {{ series.default_aspect_ratio }}</span>
+            <span class="tiny">{{ series.episodes|length }} {{ L('episodes', 'ตอน') }} · {{ series.default_aspect_ratio }}</span>
           </div>
           <h3 style="margin:8px 0 4px;word-break:break-word">{{ series.title }}</h3>
           <p class="muted" style="margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">{{ series.synopsis }}</p>
         </a>
         <div class="row mt-12" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <a class="btn-ios-primary btn-small" href="/studio/series/{{ series.id }}">เปิดซีรีส์</a>
-          <form method="post" action="/studio/series/{{ series.id }}/delete" style="margin:0" data-confirm="ลบทั้งซีรีส์ «{{ series.title }}» รวมทุกตอน ตัวละคร และไฟล์วิดีโอทั้งหมดหรือไม่?" data-confirm-tone="danger">
+          <a class="btn-ios-primary btn-small" href="/studio/series/{{ series.id }}">{{ L('Open', 'เปิดซีรีส์') }}</a>
+          <form method="post" action="/studio/series/{{ series.id }}/delete" style="margin:0" data-confirm="{{ L('Delete entire series and all episodes, cast, and media files?', 'ลบทั้งซีรีส์รวมทุกตอน ตัวละคร และไฟล์วิดีโอทั้งหมดหรือไม่?') }}" data-confirm-tone="danger">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button class="btn-ios-danger btn-small" type="submit">ลบทั้งซีรีส์</button>
+            <button class="btn-ios-danger btn-small" type="submit">{{ t('common.delete') }}</button>
           </form>
         </div>
       </article>
     {% else %}
       <article class="ios-card" style="text-align:center;padding:34px 20px">
-        <h3 style="margin-top:0">ยังไม่มีเรื่องในห้องนี้</h3>
-        <p class="muted" style="margin:4px 0 0">กรอกไอเดียด้านซ้ายเพื่อร่างทั้งซีซันได้เลย</p>
+        <h3 style="margin-top:0">{{ L('No series created', 'ยังไม่มีเรื่องในห้องนี้') }}</h3>
+        <p class="muted" style="margin:4px 0 0">{{ L('Fill out the form on the left to draft your first season.', 'กรอกไอเดียด้านซ้ายเพื่อร่างทั้งซีซันได้เลย') }}</p>
       </article>
     {% endfor %}
   </section>

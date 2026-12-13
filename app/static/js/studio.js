@@ -486,13 +486,16 @@
 
   function syncThemeUI() {
     const isDark = document.documentElement.dataset.theme === "dark";
+    const isTh = document.documentElement.lang === "th";
     if (themeBtn) {
-      themeBtn.textContent = isDark ? "☀️" : "🌙";
+      themeBtn.innerHTML = isDark
+        ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>'
+        : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
       themeBtn.setAttribute("aria-pressed", String(isDark));
-      themeBtn.title = isDark ? "สลับเป็นโหมดสว่าง" : "สลับเป็นโหมดมืด";
+      themeBtn.title = isTh ? (isDark ? "สลับเป็นโหมดสว่าง" : "สลับเป็นโหมดมืด") : (isDark ? "Switch to light mode" : "Switch to dark mode");
     }
     if (themeMeta) {
-      themeMeta.setAttribute("content", isDark ? "#0b0f17" : "#f6f7f9");
+      themeMeta.setAttribute("content", isDark ? "#09090b" : "#fafafa");
     }
   }
   syncThemeUI();
@@ -529,7 +532,7 @@
           const tier =
             data.gpu_tier ||
             (/A100/i.test(info) ? "A100" : /L4/i.test(info) ? "L4" : /T4/i.test(info) ? "T4" : "GPU");
-          colabPill.textContent = `🟢 ${tier}`;
+          colabPill.innerHTML = `<span class="status-dot" aria-hidden="true"></span>${tier}`;
           colabPill.classList.add("is-online");
           colabPill.classList.remove("is-offline");
           const parts = [data.node_name || "Colab GPU"];
@@ -540,10 +543,10 @@
           if (data.worker_version) parts.push(`v${data.worker_version}`);
           colabPill.title = parts.join(" · ");
         } else {
-          colabPill.textContent = "⚪ Colab";
+          colabPill.innerHTML = '<span class="status-dot" aria-hidden="true"></span>Colab';
           colabPill.classList.remove("is-online");
           colabPill.classList.add("is-offline");
-          colabPill.title = data.status ? `Colab GPU: ${data.status}` : "Colab GPU ออฟไลน์";
+          colabPill.title = data.status ? `Colab GPU: ${data.status}` : "Colab GPU Offline";
         }
       } catch (_err) {
         // Fail silently when offline or endpoint unavailable.
@@ -902,16 +905,17 @@
     const statusBadge = document.getElementById("wf-save-status");
     const avgScoreBadge = document.getElementById("wf-avg-score");
     const TRANS_CYCLE = [
-      { key: "last_frame_chain", label: "🔗 Chain →", cls: "is-blue" },
-      { key: "crossfade", label: "✨ Fade →", cls: "is-purple" },
-      { key: "hard_cut", label: "✂️ Cut →", cls: "is-gray" },
+      { key: "last_frame_chain", label: "Chain →", cls: "is-blue" },
+      { key: "crossfade", label: "Fade →", cls: "is-purple" },
+      { key: "hard_cut", label: "Cut →", cls: "is-gray" },
     ];
 
     let saveTimer = null;
+    const isThLang = () => document.documentElement.lang === "th";
     const persistGraph = () => {
       if (!track) return;
       clearTimeout(saveTimer);
-      if (statusBadge) statusBadge.textContent = "กำลังบันทึก...";
+      if (statusBadge) statusBadge.textContent = isThLang() ? "กำลังบันทึก..." : "Saving...";
       saveTimer = setTimeout(async () => {
         const ep = wfPanel.dataset.episode;
         const csrf = wfPanel.dataset.csrf || "";
@@ -931,8 +935,8 @@
           });
           const data = await res.json().catch(() => ({}));
           if (res.ok && data.ok && data.graph) {
-            if (statusBadge) statusBadge.textContent = "บันทึก Workflow แล้ว ✓";
-            if (avgScoreBadge) avgScoreBadge.textContent = `🎯 Consistency ${data.graph.avg_consistency}%`;
+            if (statusBadge) statusBadge.textContent = isThLang() ? "บันทึกแล้ว" : "Saved";
+            if (avgScoreBadge) avgScoreBadge.textContent = `Consistency ${data.graph.avg_consistency}%`;
             const scoreMap = {};
             (data.graph.nodes || []).forEach((n) => { scoreMap[n.scene_id] = n.consistency_score; });
             track.querySelectorAll(".wf-node-card").forEach((card) => {
@@ -941,10 +945,10 @@
               if (el && sc !== undefined) el.textContent = `${sc}%`;
             });
           } else if (statusBadge) {
-            statusBadge.textContent = "บันทึกไม่สำเร็จ";
+            statusBadge.textContent = isThLang() ? "บันทึกไม่สำเร็จ" : "Save failed";
           }
         } catch (_err) {
-          if (statusBadge) statusBadge.textContent = "เชื่อมต่อไม่สำเร็จ";
+          if (statusBadge) statusBadge.textContent = isThLang() ? "เชื่อมต่อไม่สำเร็จ" : "Connection error";
         }
       }, 280);
     };
@@ -1051,14 +1055,15 @@
       const el = document.getElementById(btn.dataset.copyTarget);
       if (!el) return;
       const orig = btn.textContent;
+      const doneLbl = document.documentElement.lang === "th" ? "คัดลอกแล้ว" : "Copied";
       try {
         await navigator.clipboard.writeText(el.value || el.textContent || "");
-        btn.textContent = "คัดลอกแล้ว ✓";
+        btn.textContent = doneLbl;
       } catch (_err) {
         if (typeof el.select === "function") {
           el.select();
           document.execCommand("copy");
-          btn.textContent = "คัดลอกแล้ว ✓";
+          btn.textContent = doneLbl;
         } else {
           const ta = document.createElement("textarea");
           ta.value = el.textContent || "";
@@ -1068,7 +1073,7 @@
           ta.select();
           document.execCommand("copy");
           ta.remove();
-          btn.textContent = "คัดลอกแล้ว ✓";
+          btn.textContent = doneLbl;
         }
       }
       setTimeout(() => { btn.textContent = orig; }, 1600);

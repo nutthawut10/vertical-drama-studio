@@ -8,9 +8,9 @@ from app.config import settings
 from app.services.character_sheet import CHARACTER_REF_SLOTS, is_real_portrait, list_character_refs
 
 TRANSITION_TYPES: dict[str, dict[str, str]] = {
-    "last_frame_chain": {"label": "ต่อเฟรมสุดท้าย (I2V Chain)", "short": "🔗 Chain", "color": "blue"},
-    "crossfade": {"label": "ซ้อนจาง (Crossfade)", "short": "✨ Fade", "color": "purple"},
-    "hard_cut": {"label": "ตัดฉับ (Hard Cut)", "short": "✂️ Cut", "color": "gray"},
+    "last_frame_chain": {"label": "I2V Last-Frame Chain", "short": "Chain", "color": "blue"},
+    "crossfade": {"label": "Crossfade", "short": "Fade", "color": "purple"},
+    "hard_cut": {"label": "Hard Cut", "short": "Cut", "color": "gray"},
 }
 
 _BANNED_STYLE_RE = re.compile(r"\b(cartoon|anime|3d render|cgi|watermark|subtitle|text overlay|logo)\b", re.I)

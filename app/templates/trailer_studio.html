@@ -1,27 +1,29 @@
 {% extends "base.html" %}
 {% block title %}Trailer Studio · {{ series.title }} — Drama Studio{% endblock %}
 {% block content %}
-<p class="tiny" style="margin:0 0 4px"><a href="/studio/series/{{ series.id }}">← กลับไปหน้าซีรีส์ «{{ series.title }}»</a></p>
+<p class="tiny" style="margin:0 0 4px"><a href="/studio/series/{{ series.id }}">← {{ series.title }}</a></p>
 <div class="studio-header">
   <div style="min-width:0">
     <div class="row" style="gap:8px;flex-wrap:wrap">
-      <h1 style="margin:0;word-break:break-word">🎬 Trailer Studio</h1>
+      <h1 style="margin:0;word-break:break-word">{{ L('Trailer Studio', 'สตูดิโอสร้างเทรลเลอร์') }}</h1>
       <span class="badge {% if readiness.ready %}green{% else %}orange{% endif %}">
-        {% if readiness.ready %}✓ ข้อมูลครบ พร้อมสร้างเทรลเลอร์{% else %}ล็อกอยู่ · ครบ {{ readiness.passed_count }}/{{ readiness.total_count }} ข้อ{% endif %}
+        {% if readiness.ready %}{{ L('Ready to generate', 'พร้อมสร้างเทรลเลอร์') }}{% else %}{{ L('Locked', 'ล็อกอยู่') }} · {{ readiness.passed_count }}/{{ readiness.total_count }}{% endif %}
       </span>
     </div>
     <p class="muted" style="margin:4px 0 0;max-width:70ch">
-      สร้าง<strong>เทรลเลอร์หนัง (Movie Trailer 60–90 วิ)</strong> หรือ<strong>เทรลเลอร์ซีรีส์ (Series Trailer 30–45 วิ)</strong> สำหรับ «{{ series.title }}» พร้อมสคริปต์ AI Director, เสียงบรรยาย, Title Cards ภาษาไทย, BGM Auto-Ducking, ไฟล์ 9:16 + 16:9 และโปสเตอร์ Key-Art
+      {{ L(
+        'Generate an official Movie Trailer (60–90s) or Series Trailer (30–45s) with AI pacing, narrator voiceover, title cards, auto-ducked BGM, 9:16 & 16:9 masters, and key-art poster.',
+        'สร้างเทรลเลอร์หนัง (60–90 วิ) หรือเทรลเลอร์ซีรีส์ (30–45 วิ) พร้อมสคริปต์ AI, เสียงบรรยาย, Title Cards, BGM Auto-Ducking, ไฟล์ 9:16 + 16:9 และโปสเตอร์ Key-Art'
+      ) }}
     </p>
   </div>
 </div>
 
-<!-- 1. Strict Completeness Gate -->
 <article class="ios-card mt-16 trailer-gate-card">
   <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-    <h2 style="margin:0">เช็กลิสต์ความครบถ้วนของซีรีส์ ({{ readiness.score_pct }}%)</h2>
+    <h2 style="margin:0">{{ L('Series Readiness', 'ความครบถ้วนของข้อมูลซีรีส์') }} ({{ readiness.score_pct }}%)</h2>
     <span class="tiny">
-      {{ readiness.stats.characters }} ตัวละคร · {{ readiness.stats.portraits }} รูปจริง · {{ readiness.stats.episodes }} ตอน · {{ readiness.stats.valid_scenes }} ซีนพร้อมบท · {{ readiness.stats.rendered_clips }} คลิปเรนเดอร์แล้ว
+      {{ readiness.stats.characters }} {{ L('cast', 'ตัวละคร') }} · {{ readiness.stats.portraits }} {{ L('portraits', 'รูปจริง') }} · {{ readiness.stats.episodes }} {{ L('episodes', 'ตอน') }} · {{ readiness.stats.valid_scenes }} {{ L('scenes', 'ซีน') }} · {{ readiness.stats.rendered_clips }} {{ L('clips', 'คลิป') }}
     </span>
   </div>
   <div class="trailer-progress-bar" aria-hidden="true"><span style="width:{{ readiness.score_pct }}%"></span></div>
@@ -29,7 +31,7 @@
     {% for chk in readiness.checks %}
       <div class="trailer-check-item {% if chk.ok %}is-ok{% else %}is-miss{% endif %}">
         <div class="row" style="justify-content:space-between;gap:6px">
-          <strong>{{ '✅' if chk.ok else '⚠️' }} {{ chk.label }}</strong>
+          <strong>{{ '✓' if chk.ok else '—' }} {{ chk.label }}</strong>
           {% if not chk.ok %}
             <a class="btn-ios-quiet btn-small" href="{{ chk.fix_url }}" style="padding:3px 9px;font-size:11.5px">{{ chk.fix_label }} →</a>
           {% endif %}
@@ -41,12 +43,11 @@
 </article>
 
 <div class="grid-2 mt-16 align-start">
-  <!-- 2. Generator Controls -->
   <article class="ios-card">
-    <h2 style="margin:0 0 10px">ตั้งค่าการสร้างเทรลเลอร์</h2>
+    <h2 style="margin:0 0 10px">{{ L('Configuration', 'ตั้งค่าเทรลเลอร์') }}</h2>
     {% if not readiness.ready %}
       <div class="flash warn" style="margin:0 0 12px">
-        ระบบล็อกปุ่มสร้างเทรลเลอร์ไว้ชั่วคราว กรุณากรอกข้อมูลซีรีส์ให้ครบทั้ง {{ readiness.total_count }} ข้อด้านบนก่อน เพื่อให้ AI สร้างเทรลเลอร์ได้ตรงเนื้อเรื่องและใช้หน้าตัวละครจริงครับ
+        {{ L('Trailer generation is locked until all series requirements above are complete.', 'ระบบล็อกการสร้างเทรลเลอร์ไว้ชั่วคราว กรุณากรอกข้อมูลซีรีส์ให้ครบทุกข้อด้านบนก่อน') }}
       </div>
     {% endif %}
 
@@ -54,24 +55,30 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
 
       <div class="field">
-        <label>เลือกประเภทเทรลเลอร์</label>
+        <label>{{ L('Format', 'ประเภทเทรลเลอร์') }}</label>
         <div class="trailer-mode-grid">
-          {% for tkey, tspec in trailer_types.items() %}
-            <label class="trailer-mode-card">
-              <input type="radio" name="trailer_type" value="{{ tkey }}" {% if (trailer_meta and trailer_meta.trailer_type == tkey) or (not trailer_meta and tkey == 'series') %}checked{% endif %} {% if not readiness.ready %}disabled{% endif %}>
-              <div class="trailer-mode-body">
-                <strong>{{ '🎥' if tkey == 'movie' else '📱' }} {{ tspec.label }}</strong>
-                <span class="badge gray" style="margin-top:4px;display:inline-block">{{ tspec.badge }}</span>
-                <p class="tiny" style="margin:6px 0 0">{{ tspec.desc }}</p>
-              </div>
-            </label>
-          {% endfor %}
+          <label class="trailer-mode-card">
+            <input type="radio" name="trailer_type" value="movie" {% if trailer_meta and trailer_meta.trailer_type == 'movie' %}checked{% endif %} {% if not readiness.ready %}disabled{% endif %}>
+            <div class="trailer-mode-body">
+              <strong>{{ L('Movie Trailer', 'เทรลเลอร์หนัง (Movie)') }}</strong>
+              <span class="badge gray" style="margin-top:4px;display:inline-block">{{ L('60–90s · 3-Act Arc', '60–90 วิ · 3 องก์') }}</span>
+              <p class="tiny" style="margin:6px 0 0">{{ L('Theatrical 3-act structure with inter-title cards, dramatic pacing, and narrator voiceover.', 'โครงสร้างหนังโรง 3 องก์ พร้อม Title Card คั่นองก์ เสียงบรรยาย และเพลงประกอบ') }}</p>
+            </div>
+          </label>
+          <label class="trailer-mode-card">
+            <input type="radio" name="trailer_type" value="series" {% if (trailer_meta and trailer_meta.trailer_type == 'series') or not trailer_meta %}checked{% endif %} {% if not readiness.ready %}disabled{% endif %}>
+            <div class="trailer-mode-body">
+              <strong>{{ L('Series Trailer', 'เทรลเลอร์ซีรีส์ (Series)') }}</strong>
+              <span class="badge gray" style="margin-top:4px;display:inline-block">{{ L('30–45s · Fast-Cut Hook', '30–45 วิ · กระชับ') }}</span>
+              <p class="tiny" style="margin:6px 0 0">{{ L('Fast-paced vertical hook, cast lower-thirds, and cliffhanger reveal.', 'ตัดต่อกระชับเปิดด้วย Hook แนะนำตัวละครหลัก และทิ้งท้ายชวนติดตามตอนแรก') }}</p>
+            </div>
+          </label>
         </div>
       </div>
 
       <div class="grid-2">
         <div class="field">
-          <label for="tr-voice">เสียงพากย์ผู้บรรยาย (Narrator Voice)</label>
+          <label for="tr-voice">{{ L('Narrator Voice', 'เสียงผู้บรรยาย') }}</label>
           <select id="tr-voice" name="narrator_voice" {% if not readiness.ready %}disabled{% endif %}>
             {% for vid, vlabel, _vlang in voice_options %}
               <option value="{{ vid }}" {% if (trailer_meta and trailer_meta.narrator_voice == vid) or (not trailer_meta and vid == 'google-orus') %}selected{% endif %}>{{ vlabel }}</option>
@@ -79,7 +86,7 @@
           </select>
         </div>
         <div class="field">
-          <label for="tr-bgm">อารมณ์เพลงประกอบ (BGM + Auto-Ducking)</label>
+          <label for="tr-bgm">{{ L('Music Mood (Auto-Ducking)', 'เพลงประกอบ (Auto-Ducking)') }}</label>
           <select id="tr-bgm" name="bgm_mood" {% if not readiness.ready %}disabled{% endif %}>
             {% for mkey, mspec in bgm_moods.items() %}
               {% if mkey != 'custom' %}
@@ -91,54 +98,52 @@
       </div>
 
       <div class="field">
-        <label for="tr-tagline">คำโปรย / สโลแกน (Tagline — เว้นว่างให้ AI คิดให้)</label>
-        <input id="tr-tagline" name="custom_tagline" maxlength="120" value="{{ trailer_meta.tagline if trailer_meta else '' }}" placeholder="เช่น ทุกความลับมีราคาที่ต้องจ่าย..." {% if not readiness.ready %}disabled{% endif %}>
+        <label for="tr-tagline">{{ L('Tagline (optional — auto-written if blank)', 'คำโปรย / สโลแกน (เว้นว่างให้ AI คิดให้)') }}</label>
+        <input id="tr-tagline" name="custom_tagline" maxlength="120" value="{{ trailer_meta.tagline if trailer_meta else '' }}" placeholder="{{ L('Every secret has a price.', 'เช่น ทุกความลับมีราคาที่ต้องจ่าย...') }}" {% if not readiness.ready %}disabled{% endif %}>
       </div>
 
       <div class="field">
-        <label for="tr-release">ข้อความฉากปิดท้าย (Release Date / Coming Soon)</label>
-        <input id="tr-release" name="release_label" maxlength="60" value="{{ trailer_meta.release_label if trailer_meta else 'เร็วๆ นี้ · COMING SOON' }}" placeholder="เร็วๆ นี้ · COMING SOON" {% if not readiness.ready %}disabled{% endif %}>
+        <label for="tr-release">{{ L('Release Label', 'ข้อความฉากปิดท้าย') }}</label>
+        <input id="tr-release" name="release_label" maxlength="60" value="{{ trailer_meta.release_label if trailer_meta else L('COMING SOON', 'เร็วๆ นี้ · COMING SOON') }}" {% if not readiness.ready %}disabled{% endif %}>
       </div>
 
       <div class="row" style="gap:8px;flex-wrap:wrap">
         <button class="btn-ios-primary" type="submit" {% if not readiness.ready or trailer_status.status == 'running' %}disabled{% endif %}>
-          {% if trailer_status.status == 'running' %}⏳ กำลังสร้างเทรลเลอร์...{% elif not readiness.ready %}🔒 กรอกข้อมูลซีรีส์ให้ครบก่อน{% else %}🎬 สร้างเทรลเลอร์เลย{% endif %}
+          {% if trailer_status.status == 'running' %}{{ L('Generating...', 'กำลังสร้างเทรลเลอร์...') }}{% elif not readiness.ready %}{{ L('Complete Series First', 'กรอกข้อมูลซีรีส์ให้ครบก่อน') }}{% else %}{{ L('Generate Trailer', 'สร้างเทรลเลอร์') }}{% endif %}
         </button>
         {% if trailer_meta %}
-          <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/series/{{ series.id }}/trailer/delete" data-confirm="ลบไฟล์เทรลเลอร์และโปสเตอร์ทั้งหมดของเรื่องนี้หรือไม่?" data-confirm-tone="danger">ลบเทรลเลอร์เดิม</button>
+          <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/series/{{ series.id }}/trailer/delete" data-confirm="{{ L('Delete existing trailer and poster files?', 'ลบไฟล์เทรลเลอร์และโปสเตอร์ทั้งหมดของเรื่องนี้หรือไม่?') }}" data-confirm-tone="danger">{{ L('Delete Existing', 'ลบเทรลเลอร์เดิม') }}</button>
         {% endif %}
       </div>
     </form>
 
-    <!-- Live Job Progress -->
     <div id="trailer-live-box" class="mt-16" data-series="{{ series.id }}" data-status="{{ trailer_status.status }}" {% if trailer_status.status not in ['running', 'failed'] %}hidden{% endif %}>
       <div class="row" style="justify-content:space-between;gap:8px">
-        <strong id="trailer-live-step">{{ trailer_status.step or 'กำลังประมวลผล...' }}</strong>
+        <strong id="trailer-live-step">{{ trailer_status.step or L('Processing...', 'กำลังประมวลผล...') }}</strong>
         <span class="badge orange" id="trailer-live-pct">{{ trailer_status.progress or 0 }}%</span>
       </div>
       <div class="trailer-progress-bar mt-8"><span id="trailer-live-bar" style="width:{{ trailer_status.progress or 0 }}%"></span></div>
       {% if trailer_status.error %}
-        <p class="tiny" id="trailer-live-err" style="color:var(--ios-danger);margin-top:6px">❌ {{ trailer_status.error }}</p>
+        <p class="tiny" id="trailer-live-err" style="color:var(--ios-red);margin-top:6px">{{ trailer_status.error }}</p>
       {% else %}
-        <p class="tiny" id="trailer-live-err" style="color:var(--ios-danger);margin-top:6px" hidden></p>
+        <p class="tiny" id="trailer-live-err" style="color:var(--ios-red);margin-top:6px" hidden></p>
       {% endif %}
     </div>
   </article>
 
-  <!-- 3. Output Preview, Dual-Ratio Download, Poster & Social Copy -->
   <article class="ios-card">
     <div class="row" style="justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap">
-      <h2 style="margin:0">ผลงานเทรลเลอร์ล่าสุด</h2>
+      <h2 style="margin:0">{{ L('Output', 'ผลงานเทรลเลอร์ล่าสุด') }}</h2>
       {% if trailer_meta %}
-        <span class="badge green">{{ trailer_meta.trailer_label }} · {{ trailer_meta.duration_s }}s</span>
+        <span class="badge green">{{ trailer_meta.duration_s }}s</span>
       {% endif %}
     </div>
 
     {% if trailer_meta %}
-      <div class="row" style="gap:6px;margin-bottom:10px;flex-wrap:wrap" role="tablist" aria-label="สลับสัดส่วนวิดีโอ">
-        <button type="button" class="btn-ios-quiet btn-small trailer-ratio-btn active" data-src="{{ trailer_meta.url_9x16 }}" data-ratio="9x16">📱 แนวตั้ง 9:16 (TikTok/Reels)</button>
+      <div class="row" style="gap:6px;margin-bottom:10px;flex-wrap:wrap" role="tablist" aria-label="Aspect ratio">
+        <button type="button" class="btn-ios-quiet btn-small trailer-ratio-btn active" data-src="{{ trailer_meta.url_9x16 }}" data-ratio="9x16">{{ L('Vertical 9:16', 'แนวตั้ง 9:16') }}</button>
         {% if trailer_meta.url_16x9 %}
-          <button type="button" class="btn-ios-quiet btn-small trailer-ratio-btn" data-src="{{ trailer_meta.url_16x9 }}" data-ratio="16x9">🎬 จอกว้าง 16:9 (YouTube/Movie)</button>
+          <button type="button" class="btn-ios-quiet btn-small trailer-ratio-btn" data-src="{{ trailer_meta.url_16x9 }}" data-ratio="16x9">{{ L('Widescreen 16:9', 'จอกว้าง 16:9') }}</button>
         {% endif %}
       </div>
 
@@ -147,28 +152,28 @@
       </div>
 
       <div class="row mt-12" style="gap:8px;flex-wrap:wrap">
-        <a class="btn-ios-primary btn-small" href="{{ trailer_meta.url_9x16 }}" download="trailer_9x16_series_{{ series.id }}.mp4">⬇ ดาวน์โหลด 9:16 MP4</a>
+        <a class="btn-ios-primary btn-small" href="{{ trailer_meta.url_9x16 }}" download="trailer_9x16_series_{{ series.id }}.mp4">{{ L('Download 9:16', 'ดาวน์โหลด 9:16') }}</a>
         {% if trailer_meta.url_16x9 %}
-          <a class="btn-ios-quiet btn-small" href="{{ trailer_meta.url_16x9 }}" download="trailer_16x9_series_{{ series.id }}.mp4">⬇ ดาวน์โหลด 16:9 MP4</a>
+          <a class="btn-ios-quiet btn-small" href="{{ trailer_meta.url_16x9 }}" download="trailer_16x9_series_{{ series.id }}.mp4">{{ L('Download 16:9', 'ดาวน์โหลด 16:9') }}</a>
         {% endif %}
         {% if trailer_meta.poster_url %}
-          <a class="btn-ios-quiet btn-small" href="{{ trailer_meta.poster_url }}" download="poster_series_{{ series.id }}.jpg">🖼 ดาวน์โหลดโปสเตอร์</a>
+          <a class="btn-ios-quiet btn-small" href="{{ trailer_meta.poster_url }}" download="poster_series_{{ series.id }}.jpg">{{ L('Poster JPG', 'ดาวน์โหลดโปสเตอร์') }}</a>
         {% endif %}
       </div>
 
       {% if trailer_meta.poster_url %}
         <details class="compact-panel mt-12" style="box-shadow:none">
-          <summary style="padding:8px 10px;font-size:12.5px">🖼 ดูโปสเตอร์โปรโมต (Key-Art Poster 1080×1600)</summary>
+          <summary style="padding:8px 10px;font-size:12.5px">{{ L('Key-Art Poster (1080×1600)', 'ดูโปสเตอร์โปรโมต (1080×1600)') }}</summary>
           <div class="panel-body" style="padding:10px;text-align:center">
-            <img src="{{ trailer_meta.poster_url }}" alt="Poster {{ series.title }}" style="max-width:260px;width:100%;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.22)">
+            <img src="{{ trailer_meta.poster_url }}" alt="Poster {{ series.title }}" style="max-width:260px;width:100%;border-radius:10px">
           </div>
         </details>
       {% endif %}
 
       <div class="mt-12" style="padding-top:10px;border-top:1px solid var(--ios-line)">
         <div class="row" style="justify-content:space-between;gap:8px;margin-bottom:6px">
-          <strong style="font-size:13px">📋 แคปชัน &amp; แฮชแท็กพร้อมโพสต์</strong>
-          <button type="button" class="btn-ios-quiet btn-small" data-copy-target="trailer-social-box">คัดลอกทั้งหมด</button>
+          <strong style="font-size:13px">{{ L('Caption & Hashtags', 'แคปชันและแฮชแท็ก') }}</strong>
+          <button type="button" class="btn-ios-quiet btn-small" data-copy-target="trailer-social-box">{{ t('common.copy') }}</button>
         </div>
         <textarea id="trailer-social-box" readonly style="min-height:92px;font-size:12.5px">{{ trailer_meta.social_caption }}
 
@@ -177,10 +182,10 @@
 
       {% if trailer_meta.beats %}
         <details class="compact-panel mt-12" style="box-shadow:none">
-          <summary style="padding:8px 10px;font-size:12.5px">🎞 ลำดับฉากและบทบรรยายในเทรลเลอร์ ({{ trailer_meta.beats|length }} ช่วง)</summary>
+          <summary style="padding:8px 10px;font-size:12.5px">{{ L('Trailer Script Breakdown', 'ลำดับฉากและบทบรรยาย') }} ({{ trailer_meta.beats|length }})</summary>
           <div class="panel-body" style="padding:10px;display:grid;gap:6px">
             {% for b in trailer_meta.beats %}
-              <div style="padding:7px 9px;border-radius:9px;background:var(--ios-input-bg);font-size:12.5px">
+              <div style="padding:7px 9px;border-radius:8px;background:var(--ios-input-bg);font-size:12.5px">
                 <div class="row" style="justify-content:space-between;gap:6px">
                   <strong>{{ loop.index }}. {{ b.act }}</strong>
                   {% if b.character_name %}<span class="badge gray">{{ b.character_name }}</span>{% endif %}
@@ -192,11 +197,10 @@
         </details>
       {% endif %}
     {% else %}
-      <div style="padding:28px 16px;text-align:center;border:1px dashed var(--ios-line);border-radius:14px">
-        <div style="font-size:32px;margin-bottom:6px">🎬</div>
-        <strong>ยังไม่มีเทรลเลอร์สำหรับเรื่องนี้</strong>
+      <div style="padding:36px 16px;text-align:center;border:1px dashed var(--ios-line-strong);border-radius:12px">
+        <strong>{{ L('No trailer generated yet', 'ยังไม่มีเทรลเลอร์สำหรับเรื่องนี้') }}</strong>
         <p class="tiny" style="margin:6px auto 0;max-width:40ch">
-          {% if readiness.ready %}เลือกโหมด Movie Trailer หรือ Series Trailer ด้านซ้ายแล้วกด «สร้างเทรลเลอร์เลย» ระบบจะสร้างไฟล์ 9:16 + 16:9 + โปสเตอร์ให้ครบในครั้งเดียว{% else %}กรอกข้อมูลซีรีส์ให้ครบตามเช็กลิสต์ด้านบนก่อนเพื่อปลดล็อกการสร้างเทรลเลอร์{% endif %}
+          {% if readiness.ready %}{{ L('Choose Movie or Series format on the left and click Generate Trailer.', 'เลือกประเภทเทรลเลอร์ด้านซ้ายแล้วกดสร้างเทรลเลอร์ได้เลย') }}{% else %}{{ L('Complete the checklist above to unlock trailer generation.', 'กรอกข้อมูลซีรีส์ให้ครบตามเช็กลิสต์ด้านบนก่อนเพื่อปลดล็อก') }}{% endif %}
         </p>
       </div>
     {% endif %}
@@ -205,7 +209,6 @@
 
 <script>
 (function(){
-  // Ratio switcher
   const video = document.getElementById("trailer-video");
   const shell = document.getElementById("trailer-player-shell");
   document.querySelectorAll(".trailer-ratio-btn").forEach((btn) => {
@@ -224,7 +227,6 @@
     });
   });
 
-  // Live polling when running
   const box = document.getElementById("trailer-live-box");
   if (box && box.dataset.status === "running") {
     const sid = box.dataset.series;
@@ -240,15 +242,9 @@
         if (stepEl && d.step) stepEl.textContent = d.step;
         if (pctEl) pctEl.textContent = `${d.progress || 0}%`;
         if (barEl) barEl.style.width = `${d.progress || 0}%`;
-        if (d.status === "ready") {
-          window.location.reload();
-          return;
-        }
+        if (d.status === "ready") { window.location.reload(); return; }
         if (d.status === "failed") {
-          if (errEl) {
-            errEl.textContent = `❌ ${d.error || "สร้างเทรลเลอร์ไม่สำเร็จ"}`;
-            errEl.hidden = false;
-          }
+          if (errEl) { errEl.textContent = d.error || "Generation failed"; errEl.hidden = false; }
           if (pctEl) pctEl.className = "badge red";
           return;
         }

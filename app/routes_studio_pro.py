@@ -991,7 +991,9 @@ def series_trailer_studio_page(request: Request, series_id: int):
         series = _own_series(db, user, series_id)
         if series is None:
             return RedirectResponse("/studio", status_code=303)
-        readiness = check_series_trailer_readiness(series)
+        from app.i18n import get_lang
+
+        readiness = check_series_trailer_readiness(series, lang=get_lang(request))
         return render_page(
             request,
             "trailer_studio.html",
@@ -1038,7 +1040,9 @@ def generate_series_trailer_route(
         if series is None:
             return RedirectResponse("/studio", status_code=303)
 
-        readiness = check_series_trailer_readiness(series)
+        from app.i18n import get_lang
+
+        readiness = check_series_trailer_readiness(series, lang=get_lang(request))
         if not readiness["ready"]:
             missing_txt = " · ".join(readiness["missing"][:3])
             flash(

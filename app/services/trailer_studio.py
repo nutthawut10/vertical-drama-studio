@@ -153,8 +153,9 @@ def _character_has_real_image(series_id: int, char: Any) -> Path | None:
     return None
 
 
-def check_series_trailer_readiness(series: Any) -> dict[str, Any]:
+def check_series_trailer_readiness(series: Any, lang: str = "en") -> dict[str, Any]:
     """Strict completeness gate required before generating a Movie/Series Trailer."""
+    is_th = lang == "th"
     title = (getattr(series, "title", "") or "").strip()
     synopsis = (getattr(series, "synopsis", "") or "").strip()
     genre = (getattr(series, "genre", "") or "").strip()
@@ -183,43 +184,43 @@ def check_series_trailer_readiness(series: Any) -> dict[str, Any]:
     checks = [
         {
             "key": "series_meta",
-            "label": "ข้อมูลเรื่องครบ (ชื่อเรื่อง + เรื่องย่อ ≥ 20 ตัวอักษร + แนวเรื่อง)",
+            "label": "ข้อมูลเรื่องครบ (ชื่อเรื่อง + เรื่องย่อ ≥ 20 ตัวอักษร + แนวเรื่อง)" if is_th else "Series overview complete (title, genre, synopsis ≥ 20 chars)",
             "ok": meta_ok,
-            "detail": f"เรื่องย่อ {len(synopsis)} ตัวอักษร · แนว {genre or '-'}",
+            "detail": (f"เรื่องย่อ {len(synopsis)} ตัวอักษร · แนว {genre or '-'}" if is_th else f"Synopsis {len(synopsis)} chars · Genre {genre or '-'}"),
             "fix_url": f"/studio/series/{series.id}",
-            "fix_label": "ดูหน้าซีรีส์",
+            "fix_label": "ดูหน้าซีรีส์" if is_th else "Edit series",
         },
         {
             "key": "characters_profile",
-            "label": "มีตัวละครพร้อมคำบรรยายลักษณะอย่างน้อย 1 คน",
+            "label": "มีตัวละครพร้อมคำบรรยายลักษณะอย่างน้อย 1 คน" if is_th else "At least 1 character with visual description",
             "ok": len(chars_with_prompt) >= 1,
-            "detail": f"ครบ {len(chars_with_prompt)}/{len(chars)} ตัวละคร",
+            "detail": (f"ครบ {len(chars_with_prompt)}/{len(chars)} ตัวละคร" if is_th else f"{len(chars_with_prompt)}/{len(chars)} characters described"),
             "fix_url": f"/studio/series/{series.id}/characters",
-            "fix_label": "จัดการตัวละคร",
+            "fix_label": "จัดการตัวละคร" if is_th else "Manage cast",
         },
         {
             "key": "character_portrait",
-            "label": "อัปโหลดรูปหน้าตัวละครจริง (Portrait / Multi-Ref) อย่างน้อย 1 คน",
+            "label": "อัปโหลดรูปหน้าตัวละครจริง (Portrait / Multi-Ref) อย่างน้อย 1 คน" if is_th else "At least 1 character with real portrait photo",
             "ok": len(chars_with_portrait) >= 1,
-            "detail": f"มีรูปจริงแล้ว {len(chars_with_portrait)}/{len(chars)} ตัวละคร",
+            "detail": (f"มีรูปจริงแล้ว {len(chars_with_portrait)}/{len(chars)} ตัวละคร" if is_th else f"{len(chars_with_portrait)}/{len(chars)} portraits uploaded"),
             "fix_url": f"/studio/series/{series.id}/characters",
-            "fix_label": "อัปโหลดรูปตัวละคร",
+            "fix_label": "อัปโหลดรูปตัวละคร" if is_th else "Upload portrait",
         },
         {
             "key": "episodes_exist",
-            "label": "มีตอนในซีรีส์อย่างน้อย 1 ตอน",
+            "label": "มีตอนในซีรีส์อย่างน้อย 1 ตอน" if is_th else "At least 1 episode created",
             "ok": len(episodes) >= 1,
-            "detail": f"มีทั้งหมด {len(episodes)} ตอน",
+            "detail": (f"มีทั้งหมด {len(episodes)} ตอน" if is_th else f"{len(episodes)} episodes"),
             "fix_url": f"/studio/series/{series.id}",
-            "fix_label": "เพิ่มตอนใหม่",
+            "fix_label": "เพิ่มตอนใหม่" if is_th else "Add episode",
         },
         {
             "key": "scenes_script",
-            "label": "มีซีนที่มีบทพูดและพรอมป์ภาพครบอย่างน้อย 2 ซีน",
+            "label": "มีซีนที่มีบทพูดและพรอมป์ภาพครบอย่างน้อย 2 ซีน" if is_th else "At least 2 scenes with dialogue and visual prompt",
             "ok": len(valid_script_scenes) >= 2,
-            "detail": f"พร้อมใช้งาน {len(valid_script_scenes)} ซีน (มีคลิปเรนเดอร์แล้ว {rendered_clips} คลิป)",
+            "detail": (f"พร้อมใช้งาน {len(valid_script_scenes)} ซีน (มีคลิปเรนเดอร์แล้ว {rendered_clips} คลิป)" if is_th else f"{len(valid_script_scenes)} scripted scenes ({rendered_clips} rendered clips)"),
             "fix_url": f"/studio/episodes/{episodes[0].id}" if episodes else f"/studio/series/{series.id}",
-            "fix_label": "เขียนบท/แก้ซีน",
+            "fix_label": "เขียนบท/แก้ซีน" if is_th else "Edit scenes",
         },
     ]
 

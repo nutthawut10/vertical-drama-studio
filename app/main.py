@@ -202,25 +202,64 @@ def db_session() -> Session:
 
 
 def render_page(request: Request, name: str, db: Session, **extra):
+    from app.i18n import (
+        GENRE_LABELS_EN,
+        ROLE_LABELS_EN,
+        ROLE_LABELS_TH,
+        STATUS_LABELS_EN,
+        STATUS_LABELS_TH,
+        get_lang,
+        make_inline_l,
+        make_translator,
+    )
+
     user = current_user(request, db)
+    lang = get_lang(request)
+    is_th = lang == "th"
     context = {
         "request": request,
         "user": user,
+        "lang": lang,
+        "t": make_translator(lang),
+        "L": make_inline_l(lang),
         "csrf": ensure_csrf(request),
         "flash_messages": pop_flash(request),
         "app_name": settings.app_name,
-        "genres": GENRE_LABELS,
+        "genres": GENRE_LABELS if is_th else GENRE_LABELS_EN,
         "providers": provider_choices(),
         "asset_v": _ASSET_V,
         "active_path": request.url.path,
         "base_url": settings.base_url.rstrip("/"),
-        "status_labels": _STATUS_LABELS,
+        "status_labels": STATUS_LABELS_TH if is_th else STATUS_LABELS_EN,
+        "role_labels": ROLE_LABELS_TH if is_th else ROLE_LABELS_EN,
         "openrouter_enabled": settings.openrouter_enabled,
         "ai_gateway_url": settings.ai_gateway_url.rstrip("/"),
         "nas_info": nas_config_summary(),
     }
     context.update(extra)
+    if "role_labels" in extra and not is_th:
+        context["role_labels"] = ROLE_LABELS_EN
     return templates.TemplateResponse(request, name, context)
+
+
+@app.get("/set-lang")
+def set_language(request: Request, lang: str = "en", next: str = "/"):
+    from app.i18n import DEFAULT_LANG, SUPPORTED_LANGS, safe_redirect_target
+
+    chosen = lang.strip().lower() if lang else DEFAULT_LANG
+    if chosen not in SUPPORTED_LANGS:
+        chosen = DEFAULT_LANG
+    dest = safe_redirect_target(next)
+    resp = RedirectResponse(dest, status_code=303)
+    resp.set_cookie(
+        "lang",
+        chosen,
+        max_age=31536000,
+        path="/",
+        samesite="lax",
+        secure=settings.base_url.startswith("https://"),
+    )
+    return resp
 
 
 _GW_CACHE: dict[int, tuple[float, dict]] = {}
@@ -1265,6 +1304,7 @@ def series_detail(request: Request, series_id: int):
             else 1
             for c in series.characters
         }
+        from app.i18n import get_lang
         from app.services.trailer_studio import check_series_trailer_readiness, read_trailer_meta
 
         db.commit()
@@ -1279,7 +1319,7 @@ def series_detail(request: Request, series_id: int):
             role_labels=_ROLE_LABELS,
             locations=list_locations(series.id),
             voice_options=VOICE_OPTIONS,
-            trailer_readiness=check_series_trailer_readiness(series),
+            trailer_readiness=check_series_trailer_readiness(series, lang=get_lang(request)),
             trailer_meta=read_trailer_meta(series.id),
         )
     finally:

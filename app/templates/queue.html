@@ -1,22 +1,23 @@
 {% extends "base.html" %}
-{% block title %}คิวงาน — Vertical Drama Studio{% endblock %}
+{% block title %}{{ t('nav.queue') }} — Drama Studio{% endblock %}
 {% block content %}
-<h1 style="margin-top:0">คิวงาน</h1>
-<p class="muted">งานหนักเดินอยู่เบื้องหลัง หน้านี้รีเฟรชอัตโนมัติเมื่อมีงานกำลังรัน</p>
+<h1 style="margin-top:0">{{ t('nav.queue') }}</h1>
+<p class="muted">{{ L('Background render jobs. This page refreshes automatically while jobs are active.', 'งานเรนเดอร์ทำงานอยู่เบื้องหลัง หน้านี้รีเฟรชอัตโนมัติเมื่อมีงานกำลังรัน') }}</p>
 <article class="ios-card mt-16">
   <div class="table-wrap">
   <table>
-    <thead><tr><th>งาน</th><th>ตอน</th><th>ขั้นตอน</th><th>ความคืบหน้า</th><th>ลองใหม่ / รายละเอียด</th><th>จัดการ</th></tr></thead>
+    <thead><tr><th>{{ L('Job', 'งาน') }}</th><th>{{ L('Episode', 'ตอน') }}</th><th>{{ L('Stage', 'ขั้นตอน') }}</th><th>{{ L('Progress', 'ความคืบหน้า') }}</th><th>{{ L('Retries / Details', 'ลองใหม่ / รายละเอียด') }}</th><th>{{ L('Action', 'จัดการ') }}</th></tr></thead>
     <tbody>
       {% for job in jobs %}
-      {% set step_label = {'queued':'รอคิว','running':'กำลังทำ','script':'เขียนบท','character_ref':'ภาพตัวละคร','video_scenes':'เจนวิดีโอ','tts_audio':'พากย์เสียง','ffmpeg_merge':'ตัดต่อ','ready':'พร้อมโพสต์','failed':'ไม่สำเร็จ','cancelled':'ยกเลิกแล้ว'}.get(job.current_step, job.current_step) %}
+      {% set step_en = {'queued':'Queued','running':'Running','script':'Scripting','character_ref':'Character Ref','video_scenes':'Video Gen','tts_audio':'Voiceover','ffmpeg_merge':'Assembly','ready':'Ready','failed':'Failed','cancelled':'Cancelled'}.get(job.current_step, job.current_step) %}
+      {% set step_th = {'queued':'รอคิว','running':'กำลังทำ','script':'เขียนบท','character_ref':'ภาพตัวละคร','video_scenes':'เจนวิดีโอ','tts_audio':'พากย์เสียง','ffmpeg_merge':'ตัดต่อ','ready':'พร้อมโพสต์','failed':'ไม่สำเร็จ','cancelled':'ยกเลิกแล้ว'}.get(job.current_step, job.current_step) %}
       <tr>
         <td>#{{ job.id }}</td>
-        <td><a href="/studio/episodes/{{ job.episode_id }}">ตอน {{ job.episode.episode_number }} · {{ job.episode.title }}</a></td>
+        <td><a href="/studio/episodes/{{ job.episode_id }}">{{ L('Ep.', 'ตอน') }} {{ job.episode.episode_number }} · {{ job.episode.title }}</a></td>
         <td>
-          <span class="badge {% if job.current_step == 'ready' %}green{% elif job.current_step == 'failed' %}red{% elif job.current_step == 'cancelled' %}gray{% elif job.completed_at is none %}orange{% else %}gray{% endif %}">{{ step_label }}</span>
+          <span class="badge {% if job.current_step == 'ready' %}green{% elif job.current_step == 'failed' %}red{% elif job.current_step == 'cancelled' %}gray{% elif job.completed_at is none %}orange{% else %}gray{% endif %}">{{ L(step_en, step_th) }}</span>
           {% if job.celery_task_id == 'local-preview' %}
-            <div class="tiny">พรีวิวในเครื่อง</div>
+            <div class="tiny">{{ L('Local preview', 'พรีวิวในเครื่อง') }}</div>
           {% elif job.celery_task_id and job.celery_task_id.startswith('colab-gpu') %}
             {% set qmode = job.celery_task_id.split(':', 1)[1] if ':' in job.celery_task_id else 'ss_cinema' %}
             <div class="tiny">Colab GPU · {{ {'a100_cinema':'A100 14B','ss_cinema':'SS Cinema','production':'Production','fast':'Fast'}.get(qmode, qmode) }}</div>
@@ -29,15 +30,15 @@
         <td>{{ job.retry_count }}{% if job.error_log %}<div class="tiny" style="color:var(--ios-red)">{{ job.error_log }}</div>{% endif %}</td>
         <td>
           {% if job.completed_at is none and job.current_step not in ['ready', 'failed', 'cancelled'] %}
-          <form method="post" action="/studio/episodes/{{ job.episode_id }}/cancel-render" style="margin:0" data-confirm="หยุดการเรนเดอร์ทั้งหมดของตอนนี้?" data-confirm-tone="danger">
+          <form method="post" action="/studio/episodes/{{ job.episode_id }}/cancel-render" style="margin:0" data-confirm="{{ L('Stop rendering this episode?', 'หยุดการเรนเดอร์ทั้งหมดของตอนนี้?') }}" data-confirm-tone="danger">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button class="btn-ios-danger btn-small" type="submit" aria-label="หยุดงาน #{{ job.id }}">■ หยุด</button>
+            <button class="btn-ios-danger btn-small" type="submit">{{ L('Stop', 'หยุด') }}</button>
           </form>
           {% endif %}
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="6" class="muted" style="text-align:center;padding:24px">ยังไม่มีงานในคิว · เปิดตอนแล้วกดเรนเดอร์เพื่อเริ่ม</td></tr>
+      <tr><td colspan="6" class="muted" style="text-align:center;padding:24px">{{ L('No jobs in queue. Open an episode and start a render.', 'ยังไม่มีงานในคิว · เปิดตอนแล้วกดเรนเดอร์เพื่อเริ่ม') }}</td></tr>
       {% endfor %}
     </tbody>
   </table>

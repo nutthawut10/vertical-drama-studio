@@ -1,77 +1,78 @@
 {% extends "base.html" %}
-{% block title %}เชื่อมต่อ API — Drama Studio{% endblock %}
+{% block title %}{{ t('nav.vault') }} — Drama Studio{% endblock %}
 {% block content %}
-<h1 style="margin-top:0">เชื่อมต่อ API</h1>
-<p class="muted">ใช้คีย์ <code>sk-gw-...</code> จาก <strong>ai.nutthawut.dev</strong> ตัวเดียวทั้งเขียนบท LLM, แปลพรอมป์ และสร้างวิดีโอบน Colab Pro+ L4 (OpenRouter ปิดใช้งานชั่วคราว)</p>
+<h1 style="margin-top:0">{{ t('nav.vault') }}</h1>
+<p class="muted">{{ L('Use a single gateway key (sk-gw-...) from ai.nutthawut.dev for LLM scripting, Google Gemini TTS, and Colab GPU rendering.', 'ใช้คีย์ sk-gw-... จาก ai.nutthawut.dev ตัวเดียวทั้งเขียนบท LLM, พากย์เสียง และสร้างวิดีโอบน Colab GPU') }}</p>
 <div class="status-strip mt-16">
   <div class="row" style="gap:8px">
-    <strong>Colab Video Node (<code>{{ gateway.node_name }}</code>)</strong>
+    <strong>Colab GPU Node (<code>{{ gateway.node_name }}</code>)</strong>
     {% if not gateway.configured %}
-      <span class="badge orange">ยังไม่ได้ใส่คีย์</span>
+      <span class="badge orange">{{ L('Key missing', 'ยังไม่ได้ใส่คีย์') }}</span>
     {% elif gateway.online %}
-      <span class="badge green">ONLINE</span>
+      <span class="badge green">Online</span>
       {% if gateway.gpu_info %}<span class="tiny">{{ gateway.gpu_info }}</span>{% endif %}
       {% if gateway.vram_total_mb %}<span class="tiny">VRAM {{ gateway.vram_used_mb }} / {{ gateway.vram_total_mb }} MB</span>{% endif %}
     {% else %}
-      <span class="badge gray">OFFLINE</span>
+      <span class="badge gray">Offline</span>
     {% endif %}
   </div>
   <div class="row" style="gap:6px">
     {% if gateway.configured %}
       <form method="post" action="/settings/colab/refresh" style="margin:0">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/settings/vault">
-        <button class="btn-ios-quiet btn-small" type="submit">เช็กสถานะ</button>
+        <button class="btn-ios-quiet btn-small" type="submit">{{ L('Refresh', 'เช็กสถานะ') }}</button>
       </form>
       {% if gateway.online %}
-        <form method="post" action="/settings/colab/stop" style="margin:0" data-confirm="หยุดพักเครื่อง Colab ตอนนี้หรือไม่?" data-confirm-tone="danger">
+        <form method="post" action="/settings/colab/stop" style="margin:0" data-confirm="{{ L('Put Colab worker to sleep?', 'หยุดพักเครื่อง Colab ตอนนี้หรือไม่?') }}" data-confirm-tone="danger">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/settings/vault">
-          <button class="btn-ios-danger btn-small" type="submit">หยุดพักเครื่อง</button>
+          <button class="btn-ios-danger btn-small" type="submit">{{ L('Sleep', 'หยุดพักเครื่อง') }}</button>
         </form>
       {% else %}
         <form method="post" action="/settings/colab/start" style="margin:0">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="/settings/vault">
-          <button class="btn-ios-primary btn-small" type="submit">Start / ปลุกเครื่อง</button>
+          <button class="btn-ios-primary btn-small" type="submit">{{ L('Wake GPU', 'ปลุกเครื่อง') }}</button>
         </form>
       {% endif %}
     {% endif %}
-    <a class="tiny" href="{{ ai_gateway_url }}/#nodes" target="_blank" rel="noopener">เปิด ai.nutthawut.dev ↗</a>
+    <a class="tiny" href="{{ ai_gateway_url }}/#nodes" target="_blank" rel="noopener">ai.nutthawut.dev ↗</a>
   </div>
 </div>
+
 <div class="ios-card mt-16" style="padding:14px 18px">
   <div class="row" style="justify-content:space-between">
     <div class="row">
       <strong>Synology NAS (<code>{{ nas_info.host }}</code>)</strong>
       {% if nas_info.enabled and nas_info.configured %}
-        <span class="badge green">เปิดใช้งาน · {{ nas_info.base_path }}</span>
+        <span class="badge green">{{ L('Active', 'เปิดใช้งาน') }} · {{ nas_info.base_path }}</span>
       {% else %}
-        <span class="badge gray">รอตั้งค่า NAS_USER / NAS_PASSWORD / NAS_ENABLED=true ใน .env</span>
+        <span class="badge gray">{{ L('Not configured', 'ยังไม่ได้ตั้งค่า') }}</span>
       {% endif %}
     </div>
     <div class="row">
-      <a class="btn-ios-quiet btn-small" href="/settings/nas">ตั้งค่า NAS</a>
+      <a class="btn-ios-quiet btn-small" href="/settings/nas">{{ L('Configure NAS', 'ตั้งค่า NAS') }}</a>
       <form method="post" action="/settings/nas/test" style="margin:0">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="btn-ios-quiet btn-small" type="submit">ทดสอบเชื่อมต่อ NAS</button>
+        <button class="btn-ios-quiet btn-small" type="submit">{{ L('Test Connection', 'ทดสอบเชื่อมต่อ') }}</button>
       </form>
     </div>
   </div>
 </div>
 
 {% set ncfg = notify_cfg|default({}) %}
-<section class="ios-card mt-16" aria-label="แจ้งเตือน Telegram และ Webhook">
+<section class="ios-card mt-16" aria-label="Notifications">
   <div class="row" style="justify-content:space-between;gap:8px;margin-bottom:10px">
     <div>
-      <strong style="font-size:15px">🔔 แจ้งเตือน Telegram / Webhook</strong>
-      <p class="tiny" style="margin:2px 0 0">รับข้อความทันทีเมื่อเรนเดอร์ตอนเสร็จหรือพบข้อผิดพลาด</p>
+      <strong style="font-size:15px">{{ L('Telegram & Webhook Notifications', 'แจ้งเตือน Telegram / Webhook') }}</strong>
+      <p class="tiny" style="margin:2px 0 0">{{ L('Receive alerts when episode renders complete or encounter errors.', 'รับข้อความทันทีเมื่อเรนเดอร์ตอนเสร็จหรือพบข้อผิดพลาด') }}</p>
     </div>
-    <span class="badge {% if ncfg.enabled %}green{% else %}gray{% endif %}">{% if ncfg.enabled %}เปิดใช้งาน{% else %}ปิดอยู่{% endif %}</span>
+    <span class="badge {% if ncfg.enabled %}green{% else %}gray{% endif %}">{{ L('Enabled', 'เปิดใช้งาน') if ncfg.enabled else L('Disabled', 'ปิดอยู่') }}</span>
   </div>
   <form method="post" action="/settings/notifications">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="field">
-      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--ios-text)">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500;color:var(--ios-text)">
         <input type="checkbox" name="enabled" value="1" {% if ncfg.enabled %}checked{% endif %} style="width:auto">
-        <span>เปิดการแจ้งเตือนอัตโนมัติ</span>
+        <span>{{ L('Enable automatic notifications', 'เปิดการแจ้งเตือนอัตโนมัติ') }}</span>
       </label>
     </div>
     <div class="grid-2">
@@ -81,7 +82,7 @@
       </div>
       <div class="field">
         <label for="ntf-tg-chat">Telegram Chat ID</label>
-        <input id="ntf-tg-chat" name="telegram_chat_id" value="{{ ncfg.telegram_chat_id or '' }}" placeholder="เช่น 123456789 หรือ -100...">
+        <input id="ntf-tg-chat" name="telegram_chat_id" value="{{ ncfg.telegram_chat_id or '' }}" placeholder="e.g. 123456789">
       </div>
     </div>
     <div class="field">
@@ -89,28 +90,29 @@
       <input id="ntf-webhook" name="webhook_url" type="url" value="{{ ncfg.webhook_url or '' }}" placeholder="https://example.com/webhook">
     </div>
     <div class="row" style="gap:8px;flex-wrap:wrap">
-      <button class="btn-ios-primary btn-small" type="submit">บันทึกการแจ้งเตือน</button>
-      <button class="btn-ios-quiet btn-small" type="submit" formaction="/settings/notifications/test">ทดสอบส่งแจ้งเตือน</button>
+      <button class="btn-ios-primary btn-small" type="submit">{{ t('common.save') }}</button>
+      <button class="btn-ios-quiet btn-small" type="submit" formaction="/settings/notifications/test">{{ L('Send Test', 'ทดสอบส่งแจ้งเตือน') }}</button>
     </div>
   </form>
 </section>
+
 <div class="grid-2 mt-16">
   {% for card in cards %}
   <article class="ios-card">
     <div class="row" style="justify-content:space-between">
       <strong>{{ card.label }}</strong>
-      {% if card.valid %}<span class="badge green">เชื่อมต่อได้</span>{% elif card.stored %}<span class="badge orange">ยังไม่ผ่านทดสอบ</span>{% else %}<span class="badge gray">ยังว่าง</span>{% endif %}
+      {% if card.valid %}<span class="badge green">{{ L('Connected', 'เชื่อมต่อได้') }}</span>{% elif card.stored %}<span class="badge orange">{{ L('Untested', 'ยังไม่ผ่านทดสอบ') }}</span>{% else %}<span class="badge gray">{{ L('Empty', 'ยังว่าง') }}</span>{% endif %}
     </div>
     {% if card.detail %}<p class="tiny" style="margin:8px 0">{{ card.detail }}</p>{% endif %}
-    {% if card.hint %}<p class="tiny" style="margin:0 0 10px">คีย์ปัจจุบัน: <code>{{ card.hint }}</code></p>{% endif %}
+    {% if card.hint %}<p class="tiny" style="margin:0 0 10px">{{ L('Current key:', 'คีย์ปัจจุบัน:') }} <code>{{ card.hint }}</code></p>{% endif %}
     <form method="post" action="/settings/vault">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="provider" value="{{ card.provider }}">
-      <div class="field"><label for="key-{{ card.provider }}">วางคีย์ใหม่ (เว้นว่างเพื่อลบ)</label><input id="key-{{ card.provider }}" name="secret" type="password" autocomplete="off"></div>
+      <div class="field"><label for="key-{{ card.provider }}">{{ L('New API key (leave blank to clear)', 'วางคีย์ใหม่ (เว้นว่างเพื่อลบ)') }}</label><input id="key-{{ card.provider }}" name="secret" type="password" autocomplete="off"></div>
       <div class="row">
-        <button class="btn-ios-primary btn-small" type="submit">บันทึก</button>
+        <button class="btn-ios-primary btn-small" type="submit">{{ t('common.save') }}</button>
         {% if card.provider == 'youtube' %}
-          <a class="btn-ios-quiet btn-small" href="/auth/youtube">เชื่อมช่อง YouTube</a>
+          <a class="btn-ios-quiet btn-small" href="/auth/youtube">{{ L('Connect YouTube', 'เชื่อมช่อง YouTube') }}</a>
         {% endif %}
       </div>
     </form>
@@ -118,7 +120,7 @@
     <form method="post" action="/settings/vault/test" class="mt-12">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="provider" value="{{ card.provider }}">
-      <button class="btn-ios-quiet btn-small" type="submit">ทดสอบการเชื่อมต่อ</button>
+      <button class="btn-ios-quiet btn-small" type="submit">{{ L('Test Connection', 'ทดสอบการเชื่อมต่อ') }}</button>
     </form>
     {% endif %}
   </article>

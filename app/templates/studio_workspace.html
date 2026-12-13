@@ -67,7 +67,7 @@
     </form>
     <form method="post" action="/studio/episodes/{{ episode.id }}/preview" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-quiet btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>พรีวิวในเครื่อง</button>
+      <button class="btn-ios-quiet btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{{ L('Local Preview', 'พรีวิวในเครื่อง') }}</button>
     </form>
     <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" class="row" style="margin:0;gap:6px;flex-wrap:wrap;max-width:100%;min-width:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -77,7 +77,7 @@
         <option value="production">Production (28 steps)</option>
         <option value="fast">Fast (20 steps)</option>
       </select>
-      <button class="btn-ios-primary btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>เรนเดอร์ Colab GPU</button>
+      <button class="btn-ios-primary btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{{ L('Render Colab', 'เรนเดอร์ Colab') }} GPU</button>
     </form>
     {% if is_busy %}
     <form method="post" action="/studio/episodes/{{ episode.id }}/cancel-render" style="margin:0" data-confirm="หยุดการเรนเดอร์ทั้งหมดของตอนนี้?" data-confirm-tone="danger">
@@ -127,13 +127,13 @@
   {% if workflow_graph is defined %}
   <div class="wx-toolbar mt-12" style="padding-top:10px;border-top:1px solid var(--ios-line)">
     <div class="wf-mode-switch" role="tablist" aria-label="สลับมุมมองห้องตัดต่อ">
-      <button type="button" id="wf-view-list" class="active" role="tab" aria-selected="true">📋 ห้องตัดต่อ</button>
-      <button type="button" id="wf-view-canvas" role="tab" aria-selected="false">🧩 Visual Workflow Canvas</button>
+      <button type="button" id="wf-view-list" class="active" role="tab" aria-selected="true">{{ L('Editor', 'ห้องตัดต่อ') }}</button>
+      <button type="button" id="wf-view-canvas" role="tab" aria-selected="false">{{ L('Workflow Canvas', 'ผัง Workflow') }}</button>
     </div>
     <div class="row" style="gap:6px;flex-wrap:wrap">
       {% set avg_c = workflow_graph.avg_consistency|default(0) %}
-      <span class="badge {% if avg_c >= 75 %}green{% elif avg_c >= 50 %}orange{% else %}gray{% endif %}" id="wf-avg-score" title="คะแนนความสอดคล้องของ Workflow (ตัวละคร/รูป/สถานที่/ความต่อเนื่อง)">🎯 Consistency {{ avg_c }}%</span>
-      <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ episode.id }}/export-dataset.jsonl" download title="ส่งออกซีนที่อนุมัติแล้วเป็นไฟล์ JSONL สำหรับเทรน AI LLM">📥 Export JSONL</a>
+      <span class="badge {% if avg_c >= 75 %}green{% elif avg_c >= 50 %}orange{% else %}gray{% endif %}" id="wf-avg-score" title="คะแนนความสอดคล้องของ Workflow (ตัวละคร/รูป/สถานที่/ความต่อเนื่อง)">Consistency {{ avg_c }}%</span>
+      <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ episode.id }}/export-dataset.jsonl" download title="ส่งออกซีนที่อนุมัติแล้วเป็นไฟล์ JSONL สำหรับเทรน AI LLM">{{ L('Export JSONL', 'ส่งออก JSONL') }}</a>
     </div>
   </div>
   {% endif %}
@@ -149,7 +149,7 @@
 <section id="visual-workflow-panel" class="ios-card mt-12" data-episode="{{ episode.id }}" data-csrf="{{ csrf }}" hidden style="padding:14px 16px">
   <div class="wx-toolbar" style="margin-bottom:10px">
     <div>
-      <strong style="font-size:15px">🧩 Visual Scene Workflow Canvas</strong>
+      <strong style="font-size:15px">{{ L('Visual Scene Workflow Canvas', 'ผังลำดับซีน (Visual Workflow Canvas)') }}</strong>
       <p class="tiny" style="margin:2px 0 0">ลากตัวละครหรือสถานที่จากแถบด้านล่างมาวางบนการ์ดซีน · ลากการ์ดเพื่อเรียงลำดับ · คลิกเส้นเชื่อมเพื่อเปลี่ยนโหมดต่อช็อต</p>
     </div>
     <span id="wf-save-status" class="badge gray">พร้อมใช้งาน</span>
@@ -157,7 +157,7 @@
 
   <div class="wf-asset-dock" aria-label="คลังตัวละครและสถานที่สำหรับลากวาง">
     <div class="wf-dock-group">
-      <span class="tiny" style="font-weight:700">👤 ลากตัวละคร:</span>
+      <span class="tiny" style="font-weight:700">{{ L('Characters:', 'ลากตัวละคร:') }}</span>
       {% for c in speaker_chars %}
         <div class="wf-asset-pill" draggable="true" data-asset-type="character" data-asset-id="{{ c.id }}" data-asset-name="{{ c.name }}" title="ลากไปวางบนการ์ดซีนเพื่อผูกตัวละคร">
           {% if (char_thumbs|default({})).get(c.id) %}<img src="{{ char_thumbs[c.id] }}" alt="" loading="lazy">{% endif %}
@@ -169,10 +169,10 @@
       {% endfor %}
     </div>
     <div class="wf-dock-group">
-      <span class="tiny" style="font-weight:700">🏛 ลากสถานที่:</span>
+      <span class="tiny" style="font-weight:700">{{ L('Locations:', 'ลากสถานที่:') }}</span>
       {% for loc in (locations|default([])) %}
         <div class="wf-asset-pill is-loc" draggable="true" data-asset-type="location" data-asset-id="{{ loc.id }}" data-asset-name="{{ loc.name }}" title="ลากไปวางบนการ์ดซีนเพื่อล็อกสถานที่">
-          <span>🏛 {{ loc.name }}</span>
+          <span>{{ loc.name }}</span>
         </div>
       {% else %}
         <a href="/studio/series/{{ episode.series_id }}#locations-card" class="tiny">+ เพิ่มสถานที่ใน Location Bible</a>
@@ -186,7 +186,7 @@
     {% set cur_c = char_map_wf.get(sc.speaker_character_id) if sc.speaker_character_id else None %}
     {% set cur_l = loc_map.get(nd.get('location_id')) if nd.get('location_id') else None %}
     {% set tr = nd.get('transition_to_next', 'last_frame_chain') %}
-    {% set tr_meta = (transition_types|default({})).get(tr, {'short': '🔗 Chain', 'color': 'blue'}) %}
+    {% set tr_meta = (transition_types|default({})).get(tr, {'short': 'Chain', 'color': 'blue'}) %}
     <div class="wf-node-wrap">
       <div class="wf-node-card" draggable="true" data-scene-id="{{ sc.id }}" data-char-id="{{ sc.speaker_character_id or '' }}" data-loc-id="{{ nd.get('location_id', '') }}" data-transition="{{ tr }}">
         <div class="row" style="justify-content:space-between;gap:6px">
@@ -199,17 +199,17 @@
         {% endif %}
         <p class="tiny wf-node-text">{{ (sc.dialogue_text or sc.visual_prompt)[:95] }}</p>
         <div class="wf-node-tags">
-          <span class="wf-tag wf-tag-char">👤 <span class="lbl">{{ cur_c.name if cur_c else 'วางตัวละครที่นี่' }}</span></span>
-          <span class="wf-tag wf-tag-loc">🏛 <span class="lbl">{{ cur_l.name if cur_l else 'วางสถานที่ที่นี่' }}</span></span>
+          <span class="wf-tag wf-tag-char"><span class="lbl">{{ cur_c.name if cur_c else L('Drop character', 'วางตัวละครที่นี่') }}</span></span>
+          <span class="wf-tag wf-tag-loc"><span class="lbl">{{ cur_l.name if cur_l else L('Drop location', 'วางสถานที่ที่นี่') }}</span></span>
         </div>
         <select class="wf-ref-select" aria-label="มุมรูปอ้างอิงซีน {{ sc.scene_order }}">
-          <option value="auto" {% if nd.get('ref_slot', 'auto') == 'auto' %}selected{% endif %}>📸 เลือกมุมรูปอัตโนมัติ</option>
+          <option value="auto" {% if nd.get('ref_slot', 'auto') == 'auto' %}selected{% endif %}>เลือกมุมรูปอัตโนมัติ</option>
           {% for sk, sl in (ref_slots|default({})).items() %}
-            <option value="{{ sk }}" {% if nd.get('ref_slot') == sk %}selected{% endif %}>📸 {{ sl }}</option>
+            <option value="{{ sk }}" {% if nd.get('ref_slot') == sk %}selected{% endif %}>{{ sl }}</option>
           {% endfor %}
         </select>
         {% if nd.get('consistency_notes') %}
-          <div class="tiny" style="color:var(--ios-orange);margin-top:4px">⚠️ {{ nd.get('consistency_notes')[0] }}</div>
+          <div class="tiny" style="color:var(--ios-orange);margin-top:4px">{{ nd.get('consistency_notes')[0] }}</div>
         {% endif %}
       </div>
       <button type="button" class="wf-edge-btn is-{{ tr_meta.color }}" data-scene-id="{{ sc.id }}" title="คลิกเพื่อสลับประเภทเส้นเชื่อม (Last-Frame Chain / Crossfade / Hard Cut)">{{ tr_meta.short }} →</button>
@@ -256,11 +256,11 @@
         <div class="tiny" style="margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ scene.dialogue_text or scene.visual_prompt }}</div>
       </a>
     {% else %}
-      <p class="tiny" style="margin:6px 0 8px">ยังไม่มีฉาก กด "+ เพิ่มฉากใหม่" หรือให้ AI เขียนบทได้เลย</p>
+      <p class="tiny" style="margin:6px 0 8px">ยังไม่มีฉาก กด "+ {{ L('Add Scene', 'เพิ่มฉากใหม่') }}" หรือให้ AI เขียนบทได้เลย</p>
     {% endfor %}
     </div>
     <details class="compact-panel mt-8" style="box-shadow:none">
-      <summary style="padding:8px 10px;font-size:12.5px">+ เพิ่มฉากใหม่</summary>
+      <summary style="padding:8px 10px;font-size:12.5px">+ {{ L('Add Scene', 'เพิ่มฉากใหม่') }}</summary>
       <div class="panel-body" style="padding:10px">
         <form method="post" action="/studio/episodes/{{ episode.id }}/scenes">
           <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -308,7 +308,7 @@
         <option value="1.25">1.25x</option>
         <option value="1.5">1.5x</option>
       </select>
-      <button type="button" id="preview-fs" class="aspect-btn" aria-label="เต็มหน้าจอ">⛶ เต็มจอ</button>
+      <button type="button" id="preview-fs" class="aspect-btn" aria-label="เต็มหน้าจอ">{{ L('Fullscreen', 'เต็มจอ') }}</button>
     </div>
     <div class="row mt-8" style="justify-content:center" aria-label="ดาวน์โหลดไฟล์">
       {% if videos["9:16"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['9:16'] }}{{ vq }}" download>9:16</a>{% endif %}
@@ -366,7 +366,7 @@
     </details>
 
     <details class="compact-panel" id="audio-panel">
-      <summary>🎵 ดนตรีประกอบ (BGM Auto-Duck) &amp; ความต่อเนื่องภาพ</summary>
+      <summary>{{ L('Music (BGM Auto-Duck) &amp; Continuity', 'ดนตรีประกอบ (BGM Auto-Duck) &amp; ความต่อเนื่องภาพ') }}</summary>
       <div class="panel-body">
         {% set acfg = audio_settings|default({'bgm_mood':'none','bgm_volume':0.16,'auto_duck':True,'chain_frames':True,'sfx_enabled':True,'lip_sync':False}) %}
         <form method="post" action="/studio/episodes/{{ episode.id }}/audio-settings">
@@ -409,7 +409,7 @@
           <div class="row" style="justify-content:space-between;gap:6px;margin-bottom:6px">
             <strong style="font-size:12.5px">อัปโหลดไฟล์ BGM เอง (MP3/WAV)</strong>
             {% if has_custom_bgm|default(False) %}
-              <span class="badge green">✓ มีไฟล์ BGM เองแล้ว</span>
+              <span class="badge green">{{ L('Custom BGM uploaded', 'มีไฟล์ BGM เองแล้ว') }}</span>
             {% endif %}
           </div>
           <form method="post" action="/studio/episodes/{{ episode.id }}/upload-bgm" enctype="multipart/form-data" class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
@@ -424,7 +424,7 @@
     {% set ep_pack = export_pack|default(None) %}
     <section class="ios-card" id="teaser-card" aria-label="Teaser และ Export Pack" style="padding:12px 16px">
       <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <strong style="font-size:13.5px">🎬 Teaser 15–30 วิ &amp; Export Pack</strong>
+        <strong style="font-size:13.5px">{{ L('Episode Teaser &amp; Export Pack', 'Teaser 15–30 วิ &amp; Export Pack') }}</strong>
         <form method="post" action="/studio/episodes/{{ episode.id }}/teaser" style="margin:0">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <button class="btn-ios-primary btn-small" type="submit" {% if not scenes %}disabled{% endif %}>สร้าง Teaser &amp; ชุดโพสต์</button>
@@ -466,7 +466,7 @@
     <section class="ios-card" id="hook-card" style="padding:12px 16px">
       <div class="row" style="justify-content:space-between;gap:8px">
         <div class="row" style="gap:8px">
-          <strong style="font-size:13.5px">🎯 คะแนน Hook &amp; ปมท้ายตอน</strong>
+          <strong style="font-size:13.5px">{{ L('Hook &amp; Cliffhanger Score', 'คะแนน Hook &amp; ปมท้ายตอน') }}</strong>
           {% if hook_score %}
             <span class="badge {% if hook_score.hook_score >= 75 %}green{% elif hook_score.hook_score >= 50 %}orange{% else %}red{% endif %}">Hook {{ hook_score.hook_score }}/100</span>
             <span class="badge {% if hook_score.cliffhanger_score >= 75 %}green{% elif hook_score.cliffhanger_score >= 50 %}orange{% else %}red{% endif %}">Cliffhanger {{ hook_score.cliffhanger_score }}/100</span>
@@ -515,7 +515,7 @@
         </div>
       </div>
       {% if scene.render_note %}<p class="tiny" style="margin:0 0 8px">{{ scene.render_note }}</p>{% endif %}
-      {% if scene.qa_notes %}<div class="wx-qa" role="note">⚠️ {{ scene.qa_notes }}</div>{% endif %}
+      {% if scene.qa_notes %}<div class="wx-qa" role="note">{{ scene.qa_notes }}</div>{% endif %}
       {% set plan = scene.shot_plan_data %}
       {% if plan %}
         <div class="wx-plan" aria-label="แผนช็อตของฉาก {{ scene.scene_order }}">
@@ -545,10 +545,10 @@
       {% set aud_rel = (scene_audios|default({})).get(scene.id) %}
       {% set sb_url = (storyboard_images|default({})).get(scene.id) %}
       <div class="row" style="gap:6px;margin:0 0 8px;flex-wrap:wrap;align-items:center">
-        <button type="button" class="btn-ios-quiet btn-small btn-voice-preview" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/preview-voice" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">🎧 ฟังเสียงพากย์ฉากนี้</button>
+        <button type="button" class="btn-ios-quiet btn-small btn-voice-preview" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/preview-voice" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">ฟังเสียงพากย์ฉากนี้</button>
         <audio id="voice-audio-{{ scene.id }}" controls preload="none" {% if aud_rel %}src="/media/{{ aud_rel }}"{% else %}style="display:none"{% endif %} style="height:28px;width:min(240px,100%);max-width:100%"></audio>
         <span id="voice-meta-{{ scene.id }}" class="tiny"></span>
-        <button type="button" class="btn-ios-quiet btn-small btn-gen-storyboard-img" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-image" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">🖼 เจนภาพ Storyboard</button>
+        <button type="button" class="btn-ios-quiet btn-small btn-gen-storyboard-img" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-image" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">{{ L('Generate Storyboard', 'เจนภาพ Storyboard') }}</button>
         <span id="sb-meta-{{ scene.id }}" class="tiny"></span>
       </div>
       <img id="sb-img-{{ scene.id }}" alt="ภาพ Storyboard ฉาก {{ scene.scene_order }}" loading="lazy" {% if sb_url %}src="{{ sb_url }}" style="width:100%;max-height:220px;object-fit:contain;border-radius:10px;border:1px solid var(--ios-line);margin:0 0 10px;background:#0f172a"{% else %}style="display:none;width:100%;max-height:220px;object-fit:contain;border-radius:10px;border:1px solid var(--ios-line);margin:0 0 10px;background:#0f172a"{% endif %}>
@@ -593,7 +593,7 @@
       </form>
       <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/approve" class="row" style="margin-top:10px;gap:6px;padding-top:10px;border-top:1px solid var(--ios-line)">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="btn-ios-primary btn-small" type="submit" {% if ap == 'approved' %}disabled{% endif %}>✓ อนุมัติฉาก</button>
+        <button class="btn-ios-primary btn-small" type="submit" {% if ap == 'approved' %}disabled{% endif %}>{{ L('Approve', 'อนุมัติฉาก') }}</button>
         <input name="note" aria-label="เหตุผลที่ไม่ผ่าน ฉาก {{ scene.scene_order }}" placeholder="เหตุผลถ้าไม่ผ่าน (ไม่บังคับ)" maxlength="300" style="flex:1 1 160px;min-width:120px">
         <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/reject">✕ ไม่ผ่าน</button>
       </form>
@@ -617,7 +617,7 @@
     </details>
 
     <details class="compact-panel">
-      <summary>ตั้งเวลาโพสต์{% if episode.schedules %} ({{ episode.schedules|length }}){% endif %}</summary>
+      <summary>{{ L('Schedule Post', 'ตั้งเวลาโพสต์') }}{% if episode.schedules %} ({{ episode.schedules|length }}){% endif %}</summary>
       <div class="panel-body">
         <form method="post" action="/studio/episodes/{{ episode.id }}/schedule">
           <input type="hidden" name="csrf" value="{{ csrf }}">

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ series.title }} — Drama Studio{% endblock %}
 {% block content %}
-<p class="tiny" style="margin:0 0 4px"><a href="/studio">← ซีรีส์ทั้งหมด</a></p>
+<p class="tiny" style="margin:0 0 4px"><a href="/studio">← {{ L('All Series', 'ซีรีส์ทั้งหมด') }}</a></p>
 <div class="studio-header">
   <div style="min-width:0">
     <div class="row" style="gap:8px;flex-wrap:wrap">
@@ -11,29 +11,29 @@
     <p class="muted" style="margin:4px 0 0;max-width:68ch">{{ series.synopsis }}</p>
   </div>
   <div class="row" style="gap:6px;flex-wrap:wrap;min-width:0">
-    <form method="post" action="/studio/series/{{ series.id }}/rewrite-all" style="margin:0" data-confirm="ให้ LLM บน ai.nutthawut.dev เขียนบทใหม่ต่อเนื่องทั้ง {{ episodes|length }} ตอนหรือไม่?">
+    <form method="post" action="/studio/series/{{ series.id }}/rewrite-all" style="margin:0" data-confirm="{{ L('Rewrite all episodes continuously using LLM?', 'ให้ LLM บน ai.nutthawut.dev เขียนบทใหม่ต่อเนื่องทั้งซีรีส์หรือไม่?') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-quiet btn-small" type="submit">เขียนบททั้งซีรีส์ด้วย LLM</button>
+      <button class="btn-ios-quiet btn-small" type="submit">{{ L('Rewrite All with LLM', 'เขียนบททั้งซีรีส์ด้วย LLM') }}</button>
     </form>
-    <form method="post" action="/studio/series/{{ series.id }}/render-all" style="margin:0" data-confirm="ส่งทุกตอน ({{ episodes|length }} ตอน) เข้าคิวเรนเดอร์โหมด A100 Cinema บน Colab ปล่อยทิ้งไว้หรือไม่?">
+    <form method="post" action="/studio/series/{{ series.id }}/render-all" style="margin:0" data-confirm="{{ L('Queue all episodes for A100 Cinema rendering on Colab?', 'ส่งทุกตอนเข้าคิวเรนเดอร์โหมด A100 Cinema บน Colab หรือไม่?') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="quality" value="a100_cinema">
-      <button class="btn-ios-quiet btn-small" type="submit">เรนเดอร์ทั้งซีรีส์ (A100)</button>
+      <button class="btn-ios-quiet btn-small" type="submit">{{ L('Render Season (A100)', 'เรนเดอร์ทั้งซีรีส์ (A100)') }}</button>
     </form>
     {% if episodes|selectattr('status', 'in', ['queued', 'rendering'])|list %}
-    <form method="post" action="/studio/series/{{ series.id }}/cancel-all" style="margin:0" data-confirm="หยุดการเรนเดอร์ทุกตอนของซีรีส์นี้?" data-confirm-tone="danger">
+    <form method="post" action="/studio/series/{{ series.id }}/cancel-all" style="margin:0" data-confirm="{{ L('Stop rendering all episodes in this series?', 'หยุดการเรนเดอร์ทุกตอนของซีรีส์นี้?') }}" data-confirm-tone="danger">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-danger btn-small" type="submit">■ หยุดเรนเดอร์ทั้งซีรีส์</button>
+      <button class="btn-ios-danger btn-small" type="submit">{{ L('Stop All Renders', 'หยุดเรนเดอร์ทั้งซีรีส์') }}</button>
     </form>
     {% endif %}
-    <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/trailer">🎬 เทรลเลอร์{% if trailer_readiness and trailer_readiness.ready %} ✓{% endif %}</a>
+    <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/trailer">{{ L('Trailer Studio', 'เทรลเลอร์') }}</a>
     <form method="post" action="/studio/series/{{ series.id }}/episodes" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-primary btn-small" type="submit">+ เพิ่มตอนใหม่</button>
+      <button class="btn-ios-primary btn-small" type="submit">{{ L('New Episode', '+ เพิ่มตอนใหม่') }}</button>
     </form>
-    <form method="post" action="/studio/series/{{ series.id }}/delete" style="margin:0" data-confirm="ลบทั้งซีรีส์ «{{ series.title }}» รวมทุกตอน ({{ episodes|length }} ตอน) ตัวละคร และไฟล์วิดีโอทั้งหมดหรือไม่?" data-confirm-tone="danger">
+    <form method="post" action="/studio/series/{{ series.id }}/delete" style="margin:0" data-confirm="{{ L('Delete this entire series including all episodes, characters, and video files?', 'ลบทั้งซีรีส์รวมทุกตอน ตัวละคร และไฟล์วิดีโอทั้งหมดหรือไม่?') }}" data-confirm-tone="danger">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-danger btn-small" type="submit">ลบทั้งซีรีส์</button>
+      <button class="btn-ios-danger btn-small" type="submit">{{ L('Delete Series', 'ลบทั้งซีรีส์') }}</button>
     </form>
   </div>
 </div>
@@ -42,8 +42,8 @@
   <section style="display:grid;gap:12px">
     <article class="ios-card">
       <div class="row" style="justify-content:space-between;margin-bottom:6px">
-        <h2 style="margin:0">ตัวละคร ({{ series.characters|length }})</h2>
-        <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/characters">จัดการ / ให้ AI สร้าง</a>
+        <h2 style="margin:0">{{ L('Cast', 'ตัวละคร') }} ({{ series.characters|length }})</h2>
+        <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/characters">{{ L('Manage Cast', 'จัดการตัวละคร') }}</a>
       </div>
       {% for character in series.characters %}
         <div class="char-row" style="flex-wrap:wrap">
@@ -56,87 +56,85 @@
               <span class="badge gray">{{ role_labels.get(character.role_type, character.role_type) }}</span>
             </div>
             <p class="tiny" style="margin:4px 0 6px">{{ character.appearance_prompt }}</p>
-            <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/delete" style="margin:0" data-confirm="ลบตัวละคร {{ character.name }} หรือไม่?" data-confirm-tone="danger">
+            <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/delete" style="margin:0" data-confirm="{{ L('Delete character?', 'ลบตัวละครนี้หรือไม่?') }}" data-confirm-tone="danger">
               <input type="hidden" name="csrf" value="{{ csrf }}">
-              <button class="btn-ios-quiet btn-small" type="submit">ลบ</button>
+              <button class="btn-ios-quiet btn-small" type="submit">{{ t('common.delete') }}</button>
             </form>
           </div>
         </div>
       {% else %}
-        <p class="tiny">ยังไม่มีตัวละคร</p>
+        <p class="tiny">{{ L('No characters added yet.', 'ยังไม่มีตัวละคร') }}</p>
       {% endfor %}
     </article>
 
     <details class="compact-panel">
-      <summary>+ เพิ่มตัวละครใหม่</summary>
+      <summary>{{ L('+ Add Character', '+ เพิ่มตัวละครใหม่') }}</summary>
       <div class="panel-body">
         <form method="post" action="/studio/series/{{ series.id }}/characters">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <div class="grid-2">
-            <div class="field"><label for="c-name">ชื่อตัวละคร</label><input id="c-name" name="name" required></div>
-            <div class="field"><label for="c-role">บทบาท</label>
+            <div class="field"><label for="c-name">{{ L('Name', 'ชื่อตัวละคร') }}</label><input id="c-name" name="name" required></div>
+            <div class="field"><label for="c-role">{{ L('Role', 'บทบาท') }}</label>
               <select id="c-role" name="role_type">
-                <option value="supporting">สมทบ</option>
-                <option value="protagonist">หลัก</option>
-                <option value="antagonist">ตัวร้าย</option>
+                <option value="supporting">{{ L('Supporting', 'สมทบ') }}</option>
+                <option value="protagonist">{{ L('Lead', 'หลัก') }}</option>
+                <option value="antagonist">{{ L('Antagonist', 'ตัวร้าย') }}</option>
               </select>
             </div>
           </div>
-          <div class="field"><label for="c-app">ลักษณะใบหน้าและชุด</label><textarea id="c-app" name="appearance" required style="min-height:64px"></textarea></div>
-          <div class="field"><label for="c-voice">เสียงพากย์</label>
+          <div class="field"><label for="c-app">{{ L('Appearance & Wardrobe', 'ลักษณะใบหน้าและชุด') }}</label><textarea id="c-app" name="appearance" required style="min-height:64px"></textarea></div>
+          <div class="field"><label for="c-voice">{{ L('Voice', 'เสียงพากย์') }}</label>
             <select id="c-voice" name="voice_id">
               {% for vid, vlabel, _vlang in voice_options|default([]) %}
                 <option value="{{ vid }}">{{ vlabel }}</option>
               {% else %}
-                <option value="google-kore">Google Gemini TTS · หญิง (Kore)</option>
-                <option value="google-orus">Google Gemini TTS · ชาย (Orus)</option>
-                <option value="th-TH-PremwadeeNeural">ไทย หญิง · Premwadee</option>
-                <option value="th-TH-NiwatNeural">ไทย ชาย · Niwat</option>
+                <option value="google-kore">Google Gemini TTS · Female (Kore)</option>
+                <option value="google-orus">Google Gemini TTS · Male (Orus)</option>
               {% endfor %}
             </select>
           </div>
-          <button class="btn-ios-primary btn-small" type="submit">เพิ่มตัวละคร</button>
+          <button class="btn-ios-primary btn-small" type="submit">{{ L('Add Character', 'เพิ่มตัวละคร') }}</button>
         </form>
       </div>
     </details>
 
     {% if trailer_readiness %}
-    <article class="ios-card trailer-gate-card" aria-label="สถานะความพร้อมสร้างเทรลเลอร์">
+    <article class="ios-card trailer-gate-card" aria-label="Trailer readiness">
       <div class="row" style="justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
-        <h2 style="margin:0">🎬 เทรลเลอร์หนัง / เทรลเลอร์ซีรีส์</h2>
+        <h2 style="margin:0">{{ L('Movie & Series Trailer', 'เทรลเลอร์หนัง / ซีรีส์') }}</h2>
         <span class="badge {% if trailer_readiness.ready %}green{% else %}orange{% endif %}">
-          {% if trailer_readiness.ready %}พร้อมสร้าง ({{ trailer_readiness.score_pct }}%){% else %}ข้อมูลครบ {{ trailer_readiness.passed_count }}/{{ trailer_readiness.total_count }}{% endif %}
+          {% if trailer_readiness.ready %}{{ L('Ready', 'พร้อมสร้าง') }} ({{ trailer_readiness.score_pct }}%){% else %}{{ trailer_readiness.passed_count }}/{{ trailer_readiness.total_count }} {{ L('complete', 'ข้อครบแล้ว') }}{% endif %}
         </span>
       </div>
       <div class="trailer-progress-bar" aria-hidden="true"><span style="width:{{ trailer_readiness.score_pct }}%"></span></div>
       <ul class="trailer-check-list">
         {% for chk in trailer_readiness.checks %}
           <li class="{% if chk.ok %}is-ok{% else %}is-miss{% endif %}">
-            <span>{{ '✓' if chk.ok else '○' }} {{ chk.label }}</span>
+            <span>{{ '✓' if chk.ok else '—' }} {{ chk.label }}</span>
             {% if not chk.ok %}<a class="tiny" href="{{ chk.fix_url }}">{{ chk.fix_label }} →</a>{% endif %}
           </li>
         {% endfor %}
       </ul>
       <div class="row mt-12" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
         {% if trailer_meta %}
-          <span class="tiny">มี{{ trailer_meta.trailer_label }}แล้ว ({{ trailer_meta.duration_s }}s)</span>
+          <span class="tiny">{{ trailer_meta.trailer_label }} ({{ trailer_meta.duration_s }}s)</span>
         {% elif not trailer_readiness.ready %}
-          <span class="tiny">กรอกข้อมูลให้ครบทั้ง {{ trailer_readiness.total_count }} ข้อเพื่อปลดล็อก</span>
+          <span class="tiny">{{ L('Complete all requirements above to unlock trailer generation.', 'กรอกข้อมูลให้ครบทั้ง 5 ข้อเพื่อปลดล็อก') }}</span>
         {% else %}
-          <span class="tiny">ปลดล็อกแล้ว! สร้างได้ทั้ง Movie Trailer และ Series Trailer</span>
+          <span class="tiny">{{ L('Unlocked for both Movie Trailer and Series Trailer.', 'ปลดล็อกแล้ว สร้างได้ทั้งเทรลเลอร์หนังและซีรีส์') }}</span>
         {% endif %}
         <a class="btn-ios-primary btn-small" href="/studio/series/{{ series.id }}/trailer">
-          {% if trailer_meta %}เปิดดู / สร้างเทรลเลอร์ใหม่{% elif trailer_readiness.ready %}เปิด Trailer Studio →{% else %}ดูรายการที่ขาด{% endif %}
+          {% if trailer_meta %}{{ L('Open Trailer Studio', 'เปิดดู / สร้างใหม่') }}{% elif trailer_readiness.ready %}{{ L('Open Trailer Studio', 'เปิด Trailer Studio') }}{% else %}{{ L('View Requirements', 'ดูรายการที่ขาด') }}{% endif %}
         </a>
       </div>
     </article>
     {% endif %}
 
     {% set locs = locations|default([]) %}
-    <article class="ios-card" id="locations-card" aria-label="คลังสถานที่ประจำเรื่อง">
+    <article class="ios-card" id="locations-card" aria-label="Location Bible">
       <div class="row" style="justify-content:space-between;gap:6px;margin-bottom:8px">
-        <h2 style="margin:0">🏛 คลังสถานที่ประจำเรื่อง (Location Bible)</h2>
-        <span class="badge gray">{{ locs|length }} สถานที่</span>
+        <h2 style="margin:0">{{ L('Locations', 'คลังสถานที่ประจำเรื่อง') }}</h2>
+        <span class="badge gray">{{ locs|length }}</span>
       </div>
       {% for loc in locs %}
         <div class="char-row" style="flex-wrap:wrap">
@@ -149,27 +147,27 @@
               {% if loc.mood %}<span class="badge gray">{{ loc.mood }}</span>{% endif %}
             </div>
             <p class="tiny" style="margin:4px 0 6px;word-break:break-word">{{ loc.prompt }}</p>
-            <form method="post" action="/studio/series/{{ series.id }}/locations/{{ loc.id }}/delete" style="margin:0" data-confirm="ลบสถานที่ «{{ loc.name }}» หรือไม่?" data-confirm-tone="danger">
+            <form method="post" action="/studio/series/{{ series.id }}/locations/{{ loc.id }}/delete" style="margin:0" data-confirm="{{ L('Delete location?', 'ลบสถานที่นี้หรือไม่?') }}" data-confirm-tone="danger">
               <input type="hidden" name="csrf" value="{{ csrf }}">
-              <button class="btn-ios-danger btn-small" type="submit">ลบ</button>
+              <button class="btn-ios-danger btn-small" type="submit">{{ t('common.delete') }}</button>
             </form>
           </div>
         </div>
       {% else %}
-        <p class="tiny" style="margin:0 0 8px">ยังไม่มีสถานที่ประจำเรื่อง เพิ่มฉากหลักเพื่อให้แสงและบรรยากาศต่อเนื่องทุกตอน</p>
+        <p class="tiny" style="margin:0 0 8px">{{ L('No recurring locations saved yet.', 'ยังไม่มีสถานที่ประจำเรื่อง เพิ่มฉากหลักเพื่อให้แสงและบรรยากาศต่อเนื่องทุกตอน') }}</p>
       {% endfor %}
       <details class="compact-panel mt-12" style="box-shadow:none">
-        <summary style="padding:8px 10px;font-size:12.5px">+ เพิ่มสถานที่ประจำเรื่อง</summary>
+        <summary style="padding:8px 10px;font-size:12.5px">{{ L('+ Add Location', '+ เพิ่มสถานที่ประจำเรื่อง') }}</summary>
         <div class="panel-body" style="padding:10px">
           <form method="post" action="/studio/series/{{ series.id }}/locations" enctype="multipart/form-data">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <div class="grid-2">
-              <div class="field"><label for="loc-name">ชื่อสถานที่</label><input id="loc-name" name="name" required maxlength="120" placeholder="เช่น คาเฟ่ริมแม่น้ำ"></div>
-              <div class="field"><label for="loc-mood">อารมณ์/แสง</label><input id="loc-mood" name="mood" maxlength="80" placeholder="เช่น อบอุ่น แสงเย็น"></div>
+              <div class="field"><label for="loc-name">{{ L('Location Name', 'ชื่อสถานที่') }}</label><input id="loc-name" name="name" required maxlength="120" placeholder="{{ L('e.g. Riverside Cafe', 'เช่น คาเฟ่ริมแม่น้ำ') }}"></div>
+              <div class="field"><label for="loc-mood">{{ L('Lighting / Mood', 'อารมณ์/แสง') }}</label><input id="loc-mood" name="mood" maxlength="80" placeholder="{{ L('e.g. Warm golden hour', 'เช่น อบอุ่น แสงเย็น') }}"></div>
             </div>
-            <div class="field"><label for="loc-prompt">พรอมป์ล็อกฉาก (Location Prompt)</label><textarea id="loc-prompt" name="prompt" required style="min-height:60px" placeholder="รายละเอียดสถาปัตยกรรม โทนสี แสง อุปกรณ์ประกอบฉาก"></textarea></div>
-            <div class="field"><label for="loc-img">ภาพอ้างอิงสถานที่ (ไม่บังคับ)</label><input id="loc-img" type="file" name="image" accept="image/*"></div>
-            <button class="btn-ios-primary btn-small" type="submit">บันทึกสถานที่</button>
+            <div class="field"><label for="loc-prompt">{{ L('Location Prompt', 'พรอมป์ล็อกฉาก') }}</label><textarea id="loc-prompt" name="prompt" required style="min-height:60px" placeholder="{{ L('Architecture, color palette, lighting, props...', 'รายละเอียดสถาปัตยกรรม โทนสี แสง อุปกรณ์ประกอบฉาก') }}"></textarea></div>
+            <div class="field"><label for="loc-img">{{ L('Reference Image (optional)', 'ภาพอ้างอิงสถานที่ (ไม่บังคับ)') }}</label><input id="loc-img" type="file" name="image" accept="image/*"></div>
+            <button class="btn-ios-primary btn-small" type="submit">{{ L('Save Location', 'บันทึกสถานที่') }}</button>
           </form>
         </div>
       </details>
@@ -180,8 +178,8 @@
     {% set ns = namespace(sec=0) %}
     {% for ep in episodes %}{% for sc in ep.scenes %}{% set ns.sec = ns.sec + (sc.duration_sec or 0) %}{% endfor %}{% endfor %}
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
-      <h2 style="margin:0">ตอนทั้งหมด ({{ episodes|length }})</h2>
-      <span class="badge gray">ความยาวรวม ~{{ (ns.sec / 60)|round(1) }} นาที</span>
+      <h2 style="margin:0">{{ L('Episodes', 'ตอนทั้งหมด') }} ({{ episodes|length }})</h2>
+      <span class="badge gray">~{{ (ns.sec / 60)|round(1) }} {{ L('min total', 'นาที') }}</span>
     </div>
     {% for episode in episodes %}
       {% set ep_ns = namespace(sec=0) %}
@@ -190,14 +188,14 @@
         <div class="row" style="justify-content:space-between;gap:6px">
           <strong style="min-width:0;word-break:break-word">{{ episode.title }}</strong>
           <div class="row" style="gap:6px;flex-shrink:0">
-            <span class="tiny">{{ (ep_ns.sec / 60)|round(1) }} นาที</span>
+            <span class="tiny">{{ (ep_ns.sec / 60)|round(1) }} {{ L('min', 'นาที') }}</span>
             <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}">{{ status_labels.get(episode.status, episode.status) }}</span>
           </div>
         </div>
         {% if episode.cliffhanger_hook %}<div class="tiny" style="margin-top:2px">{{ episode.cliffhanger_hook }}</div>{% endif %}
       </a>
     {% else %}
-      <p class="muted" style="margin:0">ยังไม่มีตอนในเรื่องนี้ กดปุ่ม "+ เพิ่มตอนใหม่" ด้านบนได้เลย</p>
+      <p class="muted" style="margin:0">{{ L('No episodes yet. Use New Episode above to add one.', 'ยังไม่มีตอนในเรื่องนี้ กดปุ่มเพิ่มตอนใหม่ด้านบนได้เลย') }}</p>
     {% endfor %}
   </article>
 </div>

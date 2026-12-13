@@ -6,8 +6,8 @@
   <h1>{{ error_title }}</h1>
   <p class="muted">{{ error_detail }}</p>
   <div class="row mt-24" style="justify-content:center">
-    <a class="btn-ios-primary" href="/">กลับหน้าแรก</a>
-    {% if user %}<a class="btn-ios-quiet" href="/dashboard">ไปแดชบอร์ด</a>{% endif %}
+    <a class="btn-ios-primary" href="/">{{ L('Back to Home', 'กลับหน้าแรก') }}</a>
+    {% if user %}<a class="btn-ios-quiet" href="/dashboard">{{ t('nav.dashboard') }}</a>{% endif %}
   </div>
 </article>
 {% endblock %}

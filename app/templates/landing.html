@@ -1,50 +1,54 @@
 {% extends "base.html" %}
-{% block title %}Drama Studio — สตูดิโอสร้างซีรีส์แนวตั้งส่วนตัว{% endblock %}
+{% block title %}Drama Studio — {{ L('Private Vertical Drama Production Studio', 'สตูดิโอสร้างซีรีส์แนวตั้งส่วนตัว') }}{% endblock %}
 {% block content %}
 <section class="hero">
   <div>
-    <div class="kicker">Personal Studio · nutthawut.dev</div>
-    <h1>ห้องทำซีรีส์แนวตั้งส่วนตัว</h1>
-    <p class="lede">เขียนบทและ Storyboard ด้วย LLM จาก <strong>ai.nutthawut.dev</strong> เรนเดอร์วิดีโอคนจริง 1080P ผ่าน <strong>Colab Pro+ A100 (Wan2.1-I2V-14B)</strong> พากย์เสียงไทยด้วย <strong>Google Gemini 2.5 TTS / F5-TTS-Thai</strong> พร้อม BGM Auto-Ducking และส่งออกครบทั้ง 9:16, 4:5, 16:9 + ซับ <code>.srt</code></p>
+    <div class="kicker">Drama Studio · nutthawut.dev</div>
+    <h1>{{ L('Vertical drama production, end to end.', 'สตูดิโอผลิตซีรีส์แนวตั้งครบวงจร') }}</h1>
+    <p class="lede">
+      {{ L(
+        'Write episode scripts and storyboards with your private LLM gateway, lock character appearances with multi-reference portraits, render 1080P video on Colab A100, and master voiceover with auto-ducked BGM.',
+        'เขียนบทและ Storyboard ผ่าน AI Gateway ส่วนตัว ล็อกหน้าตัวละครด้วย Multi-Reference เรนเดอร์วิดีโอ 1080P บน Colab A100 พากย์เสียงธรรมชาติพร้อม BGM Auto-Ducking และส่งออกครบ 9:16, 4:5, 16:9'
+      ) }}
+    </p>
     <div class="row mt-16">
-      <a class="btn-ios-primary" href="/login">เข้าสู่สตูดิโอ</a>
-      <a class="btn-ios-quiet" href="{{ ai_gateway_url }}" target="_blank" rel="noopener">เปิด AI Gateway ↗</a>
+      <a class="btn-ios-primary" href="/login">{{ L('Open Studio', 'เข้าสู่สตูดิโอ') }}</a>
+      <a class="btn-ios-quiet" href="{{ ai_gateway_url }}" target="_blank" rel="noopener">AI Gateway ↗</a>
     </div>
-    <p class="tiny mt-16">ทำงานบนเซิร์ฟเวอร์ส่วนตัว ไม่มีค่า API วิดีโอภายนอก (OpenRouter ปิดใช้งานชั่วคราว)</p>
+    <p class="tiny mt-16">{{ L('Self-hosted production pipeline · 9:16, 4:5, 16:9 exports and SRT subtitles included.', 'ทำงานบนเซิร์ฟเวอร์ส่วนตัว รองรับการส่งออก 9:16, 4:5, 16:9 และไฟล์ซับ .srt') }}</p>
   </div>
   <div class="phone" aria-hidden="true">
     <div class="phone-notch"></div>
     <div class="phone-still">
-      <div class="phone-ep">A100 14B · 1080P · 9:16</div>
-      <p>ถ้าตอนนี้ยังไม่พูด<br>เรื่องนี้จะไม่เหลือทางกลับ</p>
+      <div class="phone-ep">1080P · 9:16</div>
+      <p>{{ L('If you walk out now,\nthere is no coming back.', 'ถ้าตอนนี้ยังไม่พูด\nเรื่องนี้จะไม่เหลือทางกลับ')|replace('\n', '<br>')|safe }}</p>
     </div>
     <div class="safe-zone"></div>
     <div class="safe-label">safe zone</div>
-    <div class="side-icons"><span>♥<br>1.2k</span><span>💬<br>86</span><span>+<br>ติดตาม</span></div>
   </div>
 </section>
 
 <section class="mt-40">
   <div class="grid-4">
     <article class="ios-card">
-      <div class="step-num">1</div>
-      <h3>เขียนบทผ่าน AI Gateway</h3>
-      <p class="muted">แตกไอเดียเป็นตอนพร้อมปมท้ายตอนผ่าน LLM บน <code>ai.nutthawut.dev</code></p>
+      <div class="step-num">01</div>
+      <h3>{{ L('Script & Structure', 'เขียนบทผ่าน AI Gateway') }}</h3>
+      <p class="muted">{{ L('Turn a premise into multi-episode scripts with cliffhangers via your gateway LLM.', 'แตกไอเดียเป็นตอนพร้อมปมท้ายตอนผ่าน LLM บน ai.nutthawut.dev') }}</p>
     </article>
     <article class="ios-card">
-      <div class="step-num">2</div>
-      <h3>ล็อกลักษณะตัวละคร</h3>
-      <p class="muted">เก็บคำบรรยายใบหน้า ชุด และเสียงพากย์ประจำตัว แนบเข้าทุกฉากอัตโนมัติ</p>
+      <div class="step-num">02</div>
+      <h3>{{ L('Character Continuity', 'ล็อกลักษณะตัวละคร') }}</h3>
+      <p class="muted">{{ L('Upload multi-angle reference portraits and dedicated voices per character.', 'อัปโหลดรูปอ้างอิงหลายมุมและกำหนดเสียงพากย์ประจำตัวละครแต่ละคน') }}</p>
     </article>
     <article class="ios-card">
-      <div class="step-num">3</div>
-      <h3>เรนเดอร์บน Colab A100 14B</h3>
-      <p class="muted">สร้างวิดีโอ I2V ล็อกหน้าตัวละคร 14B 720P→1080P พร้อม Last-Frame Chaining และ Shot Checkpoint</p>
+      <div class="step-num">03</div>
+      <h3>{{ L('Colab A100 Rendering', 'เรนเดอร์บน Colab A100') }}</h3>
+      <p class="muted">{{ L('Image-to-video generation with last-frame chaining and shot checkpoints.', 'สร้างวิดีโอ I2V ความละเอียดสูง พร้อม Last-Frame Chaining และบันทึกจุดเรนเดอร์') }}</p>
     </article>
     <article class="ios-card">
-      <div class="step-num">4</div>
-      <h3>ส่งออก &amp; โพสต์ทันที</h3>
-      <p class="muted">ได้ครบ 9:16, 4:5, 16:9 ไฟล์ซับ <code>.srt</code> และปุ่มคัดลอกแคปชันพร้อมแฮชแท็ก</p>
+      <div class="step-num">04</div>
+      <h3>{{ L('Trailers & Export', 'เทรลเลอร์ & ส่งออก') }}</h3>
+      <p class="muted">{{ L('Deliver vertical/widescreen masters, official trailers, posters, and SRT files.', 'ส่งออกครบ 9:16, 4:5, 16:9 เทรลเลอร์หนัง/ซีรีส์ โปสเตอร์ และซับไตเติล') }}</p>
     </article>
   </div>
 </section>

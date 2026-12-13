@@ -1,32 +1,32 @@
 {% extends "base.html" %}
-{% block title %}จัดการตัวละคร — {{ series.title }}{% endblock %}
+{% block title %}{{ L('Cast', 'จัดการตัวละคร') }} — {{ series.title }}{% endblock %}
 {% block content %}
 <p class="tiny" style="margin:0 0 4px"><a href="/studio/series/{{ series.id }}">← {{ series.title }}</a></p>
 <div class="studio-header">
   <div style="min-width:0">
-    <h1 style="margin:0;word-break:break-word">จัดการตัวละคร ({{ series.characters|length }})</h1>
-    <p class="muted" style="margin:4px 0 0">แก้ไขหน้าตา เสียงพากย์ (ไทย / English) หรือสั่ง <strong>LLM บน ai.nutthawut.dev</strong> ออกแบบตัวละครใหม่ให้สมจริง</p>
+    <h1 style="margin:0;word-break:break-word">{{ L('Cast & References', 'จัดการตัวละคร') }} ({{ series.characters|length }})</h1>
+    <p class="muted" style="margin:4px 0 0">{{ L('Manage visual reference packs, appearance prompts, and character voices.', 'แก้ไขลักษณะใบหน้า รูปอ้างอิงหลายมุม เสียงพากย์ หรือให้ AI ออกแบบตัวละครใหม่') }}</p>
   </div>
   <div class="row" style="gap:6px;flex-wrap:wrap">
     {% if series.characters %}
     <form method="post" action="/studio/series/{{ series.id }}/characters/auto-voices" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-primary btn-small" type="submit">🎭 แยกเสียงทุกตัวละครอัตโนมัติ</button>
+      <button class="btn-ios-primary btn-small" type="submit">{{ L('Auto-Assign Voices', 'แยกเสียงทุกตัวละครอัตโนมัติ') }}</button>
     </form>
     {% endif %}
-    <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}">กลับหน้าซีรีส์</a>
+    <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}">{{ L('Back to Series', 'กลับหน้าซีรีส์') }}</a>
   </div>
 </div>
 
 <section class="ios-card mt-16">
-  <h2 style="margin:0 0 8px">✨ ให้ AI ออกแบบตัวละครใหม่</h2>
+  <h2 style="margin:0 0 8px">{{ L('Generate Character with AI', 'ให้ AI ออกแบบตัวละครใหม่') }}</h2>
   <form method="post" action="/studio/series/{{ series.id }}/characters/ai-generate" class="row" style="align-items:flex-end;gap:8px;flex-wrap:wrap">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div style="flex:1 1 200px;min-width:0">
-      <label for="ai-char-prompt">บรีฟตัวละครที่ต้องการ</label>
-      <input id="ai-char-prompt" name="prompt" placeholder="เช่น น้องสาวต่างแม่วัย 24 ดูใสซื่อแต่จริงๆ วางแผนอยู่เบื้องหลัง เสียงหวาน">
+      <label for="ai-char-prompt">{{ L('Character Brief', 'บรีฟตัวละครที่ต้องการ') }}</label>
+      <input id="ai-char-prompt" name="prompt" placeholder="{{ L('e.g. 24-year-old stepsister, calm exterior, calculating ambition', 'เช่น น้องสาวต่างแม่วัย 24 ดูใสซื่อแต่จริงๆ วางแผนอยู่เบื้องหลัง') }}">
     </div>
-    <button class="btn-ios-primary" type="submit">สร้างด้วย LLM</button>
+    <button class="btn-ios-primary" type="submit">{{ L('Generate', 'สร้างด้วย LLM') }}</button>
   </form>
 </section>
 
@@ -34,7 +34,7 @@
   {% for character in series.characters %}
   <article class="ios-card">
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
-      <strong style="font-size:16px">{{ character.name }}</strong>
+      <strong style="font-size:15.5px">{{ character.name }}</strong>
       <span class="badge gray">{{ role_labels.get(character.role_type, character.role_type) }}</span>
     </div>
     <div class="char-row" style="border:0;padding-top:0;flex-wrap:wrap">
@@ -42,46 +42,46 @@
         {% if sheets.get(character.id) %}
           <img class="char-thumb" src="/media/{{ sheets[character.id] }}?v={{ sheet_versions.get(character.id, 0) }}" alt="{{ character.name }}" loading="lazy" style="width:96px;height:128px;object-fit:cover">
         {% else %}
-          <div class="char-thumb" style="width:96px;height:128px;display:flex;align-items:center;justify-content:center;background:var(--ios-input-bg);color:var(--ios-subtle);font-size:11px;border-radius:10px">ยังไม่มีรูป</div>
+          <div class="char-thumb" style="width:96px;height:128px;display:flex;align-items:center;justify-content:center;background:var(--ios-input-bg);color:var(--ios-subtle);font-size:11px;border-radius:10px">{{ L('No photo', 'ยังไม่มีรูป') }}</div>
         {% endif %}
         {% if portrait_flags and portrait_flags.get(character.id) %}
-          <span class="badge green" style="margin-top:4px;font-size:10px;display:inline-block">✓ I2V พร้อมใช้</span>
+          <span class="badge green" style="margin-top:4px;font-size:10px;display:inline-block">{{ L('I2V Ready', 'I2V พร้อมใช้') }}</span>
         {% else %}
-          <span class="badge gray" style="margin-top:4px;font-size:10px;display:inline-block">ภาพร่าง (T2V)</span>
+          <span class="badge gray" style="margin-top:4px;font-size:10px;display:inline-block">{{ L('Draft (T2V)', 'ภาพร่าง') }}</span>
         {% endif %}
         <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/upload-avatar" enctype="multipart/form-data" class="mt-8" style="display:grid;gap:4px">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <label for="av-{{ character.id }}" class="btn-ios-quiet btn-small" style="cursor:pointer;text-align:center;padding:4px 6px;font-size:11px;margin:0">อัปโหลดรูป</label>
+          <label for="av-{{ character.id }}" class="btn-ios-quiet btn-small" style="cursor:pointer;text-align:center;padding:4px 6px;font-size:11px;margin:0">{{ L('Upload', 'อัปโหลดรูป') }}</label>
           <input id="av-{{ character.id }}" type="file" name="avatar" accept="image/*" style="display:none" onchange="this.form.submit()">
         </form>
       </div>
       <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/update" style="flex:1 1 220px;min-width:0">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <div class="grid-2">
-          <div class="field"><label for="ch-name-{{ character.id }}">ชื่อ</label><input id="ch-name-{{ character.id }}" name="name" value="{{ character.name }}" required></div>
-          <div class="field"><label for="ch-role-{{ character.id }}">บทบาท</label>
+          <div class="field"><label for="ch-name-{{ character.id }}">{{ L('Name', 'ชื่อ') }}</label><input id="ch-name-{{ character.id }}" name="name" value="{{ character.name }}" required></div>
+          <div class="field"><label for="ch-role-{{ character.id }}">{{ L('Role', 'บทบาท') }}</label>
             <select id="ch-role-{{ character.id }}" name="role_type">
-              <option value="protagonist" {% if character.role_type == 'protagonist' %}selected{% endif %}>ตัวละครหลัก</option>
-              <option value="antagonist" {% if character.role_type == 'antagonist' %}selected{% endif %}>ตัวร้าย</option>
-              <option value="supporting" {% if character.role_type == 'supporting' %}selected{% endif %}>ตัวละครสมทบ</option>
+              <option value="protagonist" {% if character.role_type == 'protagonist' %}selected{% endif %}>{{ L('Lead', 'ตัวละครหลัก') }}</option>
+              <option value="antagonist" {% if character.role_type == 'antagonist' %}selected{% endif %}>{{ L('Antagonist', 'ตัวร้าย') }}</option>
+              <option value="supporting" {% if character.role_type == 'supporting' %}selected{% endif %}>{{ L('Supporting', 'ตัวละครสมทบ') }}</option>
             </select>
           </div>
         </div>
-        <div class="field"><label for="ch-voice-{{ character.id }}">เสียงพากย์ (ไทย / English)</label>
+        <div class="field"><label for="ch-voice-{{ character.id }}">{{ L('Voice', 'เสียงพากย์') }}</label>
           <select id="ch-voice-{{ character.id }}" name="voice_id">
             {% for vid, vlabel, _vlang in voice_options %}
               <option value="{{ vid }}" {% if character.voice_id == vid %}selected{% endif %}>{{ vlabel }}</option>
             {% endfor %}
           </select>
         </div>
-        <div class="field"><label for="ch-app-{{ character.id }}">ลักษณะใบหน้า &amp; ชุด (Character Lock Prompt)</label>
+        <div class="field"><label for="ch-app-{{ character.id }}">{{ L('Character Lock Prompt', 'ลักษณะใบหน้า & ชุด') }}</label>
           <textarea id="ch-app-{{ character.id }}" name="appearance" style="min-height:84px" required>{{ character.appearance_prompt }}</textarea>
         </div>
         <div class="row" style="justify-content:space-between">
-          <button class="btn-ios-primary btn-small" type="submit">บันทึก</button>
+          <button class="btn-ios-primary btn-small" type="submit">{{ t('common.save') }}</button>
           <div class="row">
-            <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/series/{{ series.id }}/characters/{{ character.id }}/ai-enhance">✨ ปรับเป็นคนจริง</button>
-            <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/series/{{ series.id }}/characters/{{ character.id }}/delete" data-confirm="ลบตัวละคร {{ character.name }} หรือไม่" data-confirm-tone="danger">ลบ</button>
+            <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/series/{{ series.id }}/characters/{{ character.id }}/ai-enhance">{{ L('Enhance Prompt', 'ปรับเป็นคนจริง') }}</button>
+            <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/series/{{ series.id }}/characters/{{ character.id }}/delete" data-confirm="{{ L('Delete this character?', 'ลบตัวละครนี้หรือไม่?') }}" data-confirm-tone="danger">{{ t('common.delete') }}</button>
           </div>
         </div>
       </form>
@@ -90,11 +90,11 @@
     <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--ios-line)">
       <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/upload-voice" enctype="multipart/form-data" class="row" style="gap:6px;align-items:center;flex-wrap:wrap">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label for="vs-{{ character.id }}" class="btn-ios-quiet btn-small" style="cursor:pointer;margin:0">🎙 อัปโหลดเสียงตัวอย่าง (F5-TTS โคลนเสียง)</label>
+        <label for="vs-{{ character.id }}" class="btn-ios-quiet btn-small" style="cursor:pointer;margin:0">{{ L('Upload Voice Sample', 'อัปโหลดเสียงตัวอย่าง') }}</label>
         <input id="vs-{{ character.id }}" type="file" name="voice_sample" accept="audio/*" style="display:none" onchange="this.form.submit()">
-        <input name="ref_text" value="{{ vs.ref_text if vs else '' }}" placeholder="คำพูดในคลิปเสียงตัวอย่าง (ไม่บังคับ)" maxlength="300" style="flex:1 1 160px;min-width:0;max-width:100%;font-size:12px;padding:5px 8px">
+        <input name="ref_text" value="{{ vs.ref_text if vs else '' }}" placeholder="{{ L('Sample transcript (optional)', 'คำพูดในคลิปเสียงตัวอย่าง (ไม่บังคับ)') }}" maxlength="300" style="flex:1 1 160px;min-width:0;max-width:100%;font-size:12px;padding:5px 8px">
         {% if vs %}
-          <span class="badge green" style="font-size:10.5px">✓ พร้อมโคลนเสียง</span>
+          <span class="badge green" style="font-size:10.5px">{{ L('Clone Ready', 'พร้อมโคลนเสียง') }}</span>
           <audio controls preload="none" src="{{ vs.url }}" style="height:28px;width:min(210px,100%);max-width:100%"></audio>
         {% endif %}
       </form>
@@ -102,7 +102,7 @@
     {% if ref_slots %}
     {% set crefs = (char_refs|default({})).get(character.id, {}) %}
     <details class="compact-panel mt-12" style="box-shadow:none">
-      <summary style="padding:8px 12px;font-size:12.5px">📸 คลังรูปหลายมุม / อารมณ์ (Multi-Ref {{ crefs|length }}/{{ ref_slots|length }}) — กันหน้าเพี้ยนเวลาเจน I2V</summary>
+      <summary style="padding:8px 12px;font-size:12.5px">{{ L('Multi-Reference Pack', 'คลังรูปหลายมุม / อารมณ์') }} ({{ crefs|length }}/{{ ref_slots|length }})</summary>
       <div class="panel-body" style="padding:10px">
         <div class="ref-slot-grid">
           {% for slot_key, slot_label in ref_slots.items() %}
@@ -113,10 +113,10 @@
                 <img src="{{ sinfo.url }}" alt="{{ character.name }} - {{ slot_label }}" loading="lazy">
                 <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/refs/{{ slot_key }}/delete" class="ref-slot-del">
                   <input type="hidden" name="csrf" value="{{ csrf }}">
-                  <button type="submit" aria-label="ลบรูป {{ slot_label }}" title="ลบ">✕</button>
+                  <button type="submit" aria-label="{{ L('Remove', 'ลบรูป') }}" title="{{ t('common.delete') }}">×</button>
                 </form>
               {% else %}
-                <span class="tiny">+ เพิ่มรูป</span>
+                <span class="tiny">{{ L('+ Add', '+ เพิ่มรูป') }}</span>
               {% endif %}
             </div>
             <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/refs/{{ slot_key }}" enctype="multipart/form-data" style="margin:0">
@@ -135,20 +135,20 @@
 </div>
 
 <details class="compact-panel mt-16">
-  <summary>+ เพิ่มตัวละครด้วยตัวเอง</summary>
+  <summary>{{ L('+ Add Character Manually', '+ เพิ่มตัวละครด้วยตัวเอง') }}</summary>
   <div class="panel-body">
     <form method="post" action="/studio/series/{{ series.id }}/characters" enctype="multipart/form-data">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div class="grid-3">
-        <div class="field"><label for="add-name">ชื่อตัวละคร</label><input id="add-name" name="name" required></div>
-        <div class="field"><label for="add-role">บทบาท</label>
+        <div class="field"><label for="add-name">{{ L('Name', 'ชื่อตัวละคร') }}</label><input id="add-name" name="name" required></div>
+        <div class="field"><label for="add-role">{{ L('Role', 'บทบาท') }}</label>
           <select id="add-role" name="role_type">
-            <option value="supporting">ตัวละครสมทบ</option>
-            <option value="protagonist">ตัวละครหลัก</option>
-            <option value="antagonist">ตัวร้าย</option>
+            <option value="supporting">{{ L('Supporting', 'ตัวละครสมทบ') }}</option>
+            <option value="protagonist">{{ L('Lead', 'ตัวละครหลัก') }}</option>
+            <option value="antagonist">{{ L('Antagonist', 'ตัวร้าย') }}</option>
           </select>
         </div>
-        <div class="field"><label for="add-voice">เสียงพากย์</label>
+        <div class="field"><label for="add-voice">{{ L('Voice', 'เสียงพากย์') }}</label>
           <select id="add-voice" name="voice_id">
             {% for vid, vlabel, _vlang in voice_options %}
               <option value="{{ vid }}">{{ vlabel }}</option>
@@ -156,9 +156,9 @@
           </select>
         </div>
       </div>
-      <div class="field"><label for="add-avatar">รูปหน้าตัวละครจริง (ไม่บังคับ · ใช้ทำวิดีโอ I2V ล็อกหน้า)</label><input id="add-avatar" type="file" name="avatar" accept="image/*"></div>
-      <div class="field"><label for="add-app">ลักษณะใบหน้าและชุด</label><textarea id="add-app" name="appearance" required></textarea></div>
-      <button class="btn-ios-primary btn-small" type="submit">เพิ่มตัวละคร</button>
+      <div class="field"><label for="add-avatar">{{ L('Reference Portrait (optional)', 'รูปหน้าตัวละครจริง (ไม่บังคับ)') }}</label><input id="add-avatar" type="file" name="avatar" accept="image/*"></div>
+      <div class="field"><label for="add-app">{{ L('Appearance & Wardrobe', 'ลักษณะใบหน้าและชุด') }}</label><textarea id="add-app" name="appearance" required></textarea></div>
+      <button class="btn-ios-primary btn-small" type="submit">{{ L('Add Character', 'เพิ่มตัวละคร') }}</button>
     </form>
   </div>
 </details>

@@ -1,53 +1,53 @@
 {% extends "base.html" %}
-{% block title %}ตั้งค่า NAS — Drama Studio{% endblock %}
+{% block title %}{{ t('nav.nas') }} — Drama Studio{% endblock %}
 {% block content %}
 <div class="studio-header">
   <div>
-    <h1 style="margin:0">ตั้งค่า NAS</h1>
-    <p class="muted" style="margin:4px 0 0">เชื่อมต่อ <strong>Synology NAS (<code>{{ nas_info.host }}</code>)</strong> เพื่อจัดเก็บไฟล์วิดีโออัตโนมัติ (รหัสผ่านถูกเข้ารหัสด้วย Fernet)</p>
+    <h1 style="margin:0">{{ t('nav.nas') }}</h1>
+    <p class="muted" style="margin:4px 0 0">{{ L('Connect Synology NAS for automatic media archiving. Credentials are Fernet-encrypted.', 'เชื่อมต่อ Synology NAS เพื่อจัดเก็บไฟล์วิดีโออัตโนมัติ (รหัสผ่านถูกเข้ารหัสด้วย Fernet)') }}</p>
   </div>
   <div class="row">
-    <a class="btn-ios-quiet btn-small" href="/videos">กลับคลังวิดีโอ</a>
+    <a class="btn-ios-quiet btn-small" href="/videos">{{ t('nav.videos') }}</a>
     <form method="post" action="/settings/nas/test" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-quiet btn-small" type="submit">ทดสอบการเชื่อมต่อ</button>
+      <button class="btn-ios-quiet btn-small" type="submit">{{ L('Test Connection', 'ทดสอบการเชื่อมต่อ') }}</button>
     </form>
   </div>
 </div>
 
 <div class="status-strip mt-16">
   <div class="row">
-    <strong>สถานะปัจจุบัน</strong>
+    <strong>{{ L('Status', 'สถานะปัจจุบัน') }}</strong>
     {% if nas_info.enabled and nas_info.configured %}
-      <span class="badge">เปิดใช้งาน · {{ nas_info.protocol|upper }} · {{ nas_info.base_path }}</span>
+      <span class="badge green">{{ L('Active', 'เปิดใช้งาน') }} · {{ nas_info.protocol|upper }} · {{ nas_info.base_path }}</span>
     {% elif nas_info.configured %}
-      <span class="badge orange">บันทึกข้อมูลแล้ว (ยังไม่เปิดใช้งาน)</span>
+      <span class="badge orange">{{ L('Saved (Disabled)', 'บันทึกข้อมูลแล้ว (ยังไม่เปิดใช้งาน)') }}</span>
     {% else %}
-      <span class="badge gray">ยังไม่ได้ตั้งค่าบัญชี NAS</span>
+      <span class="badge gray">{{ L('Not configured', 'ยังไม่ได้ตั้งค่าบัญชี NAS') }}</span>
     {% endif %}
   </div>
   {% if nas_info.has_password %}
-    <span class="tiny">มีรหัสผ่านที่เข้ารหัสไว้แล้ว</span>
+    <span class="tiny">{{ L('Encrypted password stored', 'มีรหัสผ่านที่เข้ารหัสไว้แล้ว') }}</span>
   {% endif %}
 </div>
 
 <div class="grid-2 mt-16 align-start">
   <article class="ios-card">
-    <h2 style="margin-top:0">ข้อมูลเชื่อมต่อ</h2>
+    <h2 style="margin-top:0">{{ L('Connection Settings', 'ข้อมูลเชื่อมต่อ') }}</h2>
     <form method="post" action="/settings/nas">
       <input type="hidden" name="csrf" value="{{ csrf }}">
 
       <div class="field">
         <label style="display:flex;align-items:center;gap:10px;cursor:pointer">
           <input type="checkbox" name="enabled" value="1" {% if nas_info.enabled %}checked{% endif %} style="width:auto">
-          <span>เปิดใช้งานการจัดเก็บไฟล์บน NAS อัตโนมัติ</span>
+          <span>{{ L('Enable automatic NAS archiving', 'เปิดใช้งานการจัดเก็บไฟล์บน NAS อัตโนมัติ') }}</span>
         </label>
       </div>
 
       <div class="field">
-        <label for="nas-proto">โปรโตคอล</label>
+        <label for="nas-proto">{{ L('Protocol', 'โปรโตคอล') }}</label>
         <select id="nas-proto" name="protocol">
-          <option value="synology" {% if nas_info.protocol == 'synology' %}selected{% endif %}>Synology File Station API (HTTPS 443 · แนะนำ)</option>
+          <option value="synology" {% if nas_info.protocol == 'synology' %}selected{% endif %}>Synology File Station API (HTTPS 443)</option>
           <option value="webdav" {% if nas_info.protocol == 'webdav' %}selected{% endif %}>WebDAV (HTTPS)</option>
           <option value="mount" {% if nas_info.protocol == 'mount' %}selected{% endif %}>Local / CIFS Mount Path</option>
         </select>
@@ -59,68 +59,59 @@
           <input id="nas-host" name="host" value="{{ nas_info.host }}" placeholder="nas.que-home.com">
         </div>
         <div class="field">
-          <label for="nas-url">URL เต็ม</label>
+          <label for="nas-url">{{ L('Origin URL', 'URL เต็ม') }}</label>
           <input id="nas-url" name="webdav_url" value="{{ nas_info.origin }}" placeholder="https://nas.que-home.com">
         </div>
       </div>
 
       <div class="field">
-        <label for="nas-base">โฟลเดอร์ปลายทางบน NAS</label>
+        <label for="nas-base">{{ L('Destination Folder', 'โฟลเดอร์ปลายทางบน NAS') }}</label>
         <input id="nas-base" name="base_path" value="{{ nas_info.base_path }}" placeholder="/video/drama-studio">
-        <div class="field-hint">ระบบจะสร้างโฟลเดอร์ย่อยตาม <code>series_{id}/episodes/{ep}</code> ให้อัตโนมัติ</div>
+        <div class="field-hint">{{ L('Subfolders are organized as', 'ระบบสร้างโฟลเดอร์ย่อยตาม') }} <code>series_{id}/episodes/{ep}</code></div>
       </div>
 
       <div class="grid-2">
         <div class="field">
-          <label for="nas-user">ชื่อผู้ใช้ (Account)</label>
-          <input id="nas-user" name="nas_user" value="{{ nas_info.user }}" autocomplete="off" placeholder="เช่น drama-bot">
+          <label for="nas-user">{{ L('Account Username', 'ชื่อผู้ใช้') }}</label>
+          <input id="nas-user" name="nas_user" value="{{ nas_info.user }}" autocomplete="off" placeholder="drama-bot">
         </div>
         <div class="field">
-          <label for="nas-pass">รหัสผ่าน</label>
-          <input id="nas-pass" name="nas_password" type="password" autocomplete="new-password" placeholder="{% if nas_info.has_password %}เว้นว่างเพื่อใช้รหัสเดิม{% else %}กรอกรหัสผ่าน{% endif %}">
+          <label for="nas-pass">{{ L('Password', 'รหัสผ่าน') }}</label>
+          <input id="nas-pass" name="nas_password" type="password" autocomplete="new-password" placeholder="{% if nas_info.has_password %}{{ L('Leave blank to keep existing', 'เว้นว่างเพื่อใช้รหัสเดิม') }}{% else %}{{ L('Enter password', 'กรอกรหัสผ่าน') }}{% endif %}">
         </div>
       </div>
 
       <div class="field">
-        <label for="nas-mount">Mount Path (ใช้เฉพาะโหมด Local/CIFS Mount)</label>
+        <label for="nas-mount">{{ L('Mount Path (Local/CIFS mode only)', 'Mount Path (เฉพาะโหมด Mount)') }}</label>
         <input id="nas-mount" name="mount_path" value="{{ nas_info.mount_path }}" placeholder="/mnt/nas">
       </div>
 
       <div class="field">
         <label style="display:flex;align-items:center;gap:10px;cursor:pointer">
           <input type="checkbox" name="keep_local" value="1" {% if nas_info.keep_local %}checked{% endif %} style="width:auto">
-          <span>เก็บสำเนาไว้บนเซิร์ฟเวอร์ด้วย (เล่นเร็วขึ้น)</span>
+          <span>{{ L('Keep local copy on server for faster playback', 'เก็บสำเนาไว้บนเซิร์ฟเวอร์ด้วย (เล่นเร็วขึ้น)') }}</span>
         </label>
-        <div class="field-hint">ถ้าปิดตัวเลือกนี้ ระบบจะลบไฟล์ในเครื่องหลังอัปโหลดขึ้น NAS สำเร็จ และดึงจาก NAS กลับมาอัตโนมัติเมื่อเปิดดู</div>
       </div>
 
       <div class="row mt-16">
-        <button class="btn-ios-primary" type="submit">บันทึกการตั้งค่า NAS</button>
+        <button class="btn-ios-primary" type="submit">{{ L('Save NAS Settings', 'บันทึกการตั้งค่า NAS') }}</button>
       </div>
     </form>
 
     {% if nas_info.has_password %}
-    <form method="post" action="/settings/nas/clear-password" class="mt-12" data-confirm="ลบรหัสผ่าน NAS ที่บันทึกไว้หรือไม่?" data-confirm-tone="danger">
+    <form method="post" action="/settings/nas/clear-password" class="mt-12" data-confirm="{{ L('Clear stored NAS password?', 'ลบรหัสผ่าน NAS ที่บันทึกไว้หรือไม่?') }}" data-confirm-tone="danger">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-quiet btn-small" type="submit">ลบรหัสผ่านที่บันทึกไว้</button>
+      <button class="btn-ios-quiet btn-small" type="submit">{{ L('Clear Saved Password', 'ลบรหัสผ่านที่บันทึกไว้') }}</button>
     </form>
     {% endif %}
   </article>
 
   <article class="ios-card">
-    <h2 style="margin-top:0">คำแนะนำสำหรับ Synology (QueNas)</h2>
+    <h2 style="margin-top:0">{{ L('Synology Setup Guide', 'คำแนะนำสำหรับ Synology') }}</h2>
     <ul class="feature-list">
-      <li><code>nas.que-home.com</code> เปิดพอร์ต <strong>HTTPS 443</strong> ไว้แล้ว จึงใช้ <strong>Synology File Station API</strong> ได้ทันทีโดยไม่ต้องเปิดพอร์ตเพิ่มที่ Router</li>
-      <li>ถ้าบัญชีหลักเปิด <strong>2FA / OTP</strong> ไว้ API จะตอบกลับ <code>error 403 (otp)</code></li>
-      <li><strong>วิธีที่ปลอดภัยและแนะนำที่สุด:</strong>
-        <ol style="padding-left:18px;margin-top:6px">
-          <li>เข้า DSM → <em>Control Panel → User &amp; Group → Create</em></li>
-          <li>สร้างบัญชีเฉพาะ เช่น <code>drama-bot</code> (ไม่ต้องเปิด 2FA สำหรับบัญชีนี้)</li>
-          <li>ให้สิทธิ์ Read/Write เฉพาะโฟลเดอร์ <code>/video/drama-studio</code></li>
-          <li>นำชื่อผู้ใช้และรหัสผ่านมาใส่ในฟอร์มด้านซ้าย → กด <strong>บันทึก</strong> → กด <strong>ทดสอบการเชื่อมต่อ</strong></li>
-        </ol>
-      </li>
-      <li>เมื่อเชื่อมต่อสำเร็จ ไฟล์วิดีโอที่เรนเดอร์ใหม่จะถูกอัปโหลดขึ้น NAS อัตโนมัติ และปุ่ม <strong>"ซิงค์ NAS"</strong> ในหน้า <a href="/videos">คลังวิดีโอ</a> จะใช้งานได้ทันที</li>
+      <li>{{ L('Use Synology File Station API over HTTPS 443 without opening additional router ports.', 'ใช้ Synology File Station API ผ่าน HTTPS 443 ได้ทันทีโดยไม่ต้องเปิดพอร์ตเพิ่ม') }}</li>
+      <li>{{ L('Accounts with 2FA / OTP enabled return error 403 on API login.', 'บัญชีที่เปิด 2FA / OTP จะตอบกลับ error 403 เมื่อเรียก API') }}</li>
+      <li>{{ L('Create a dedicated service user (e.g. drama-bot) without 2FA and grant Read/Write access only to /video/drama-studio.', 'แนะนำสร้างบัญชีเฉพาะ เช่น drama-bot (ไม่เปิด 2FA) และให้สิทธิ์ Read/Write เฉพาะโฟลเดอร์ /video/drama-studio') }}</li>
     </ul>
   </article>
 </div>

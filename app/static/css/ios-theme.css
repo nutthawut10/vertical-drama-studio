@@ -1,31 +1,31 @@
 :root {
-  --ios-bg: #f4f6f9;
+  --ios-bg: #fafafa;
   --ios-surface: #ffffff;
   --ios-card: #ffffff;
-  --ios-glass: rgba(255, 255, 255, 0.86);
-  --ios-text: #0f172a;
-  --ios-muted: #475569;
-  --ios-subtle: #5b6b80;
-  --ios-blue: #2563eb;
-  --ios-blue-dark: #1d4ed8;
-  --ios-blue-soft: rgba(37, 99, 235, 0.09);
-  --ios-blue-ring: rgba(37, 99, 235, 0.22);
-  --ios-green: #166534;
-  --ios-green-bg: rgba(22, 163, 74, 0.11);
-  --ios-orange: #9a3412;
-  --ios-orange-bg: rgba(245, 158, 11, 0.16);
+  --ios-glass: rgba(250, 250, 250, 0.88);
+  --ios-text: #111113;
+  --ios-muted: #52525b;
+  --ios-subtle: #71717a;
+  --ios-blue: #18181b;
+  --ios-blue-dark: #18181b;
+  --ios-blue-soft: rgba(24, 24, 27, 0.06);
+  --ios-blue-ring: rgba(24, 24, 27, 0.16);
+  --ios-green: #15803d;
+  --ios-green-bg: rgba(22, 163, 74, 0.08);
+  --ios-orange: #a16207;
+  --ios-orange-bg: rgba(202, 138, 4, 0.10);
   --ios-red: #b91c1c;
-  --ios-red-bg: rgba(220, 38, 38, 0.10);
-  --ios-line: rgba(15, 23, 42, 0.09);
-  --ios-line-strong: rgba(15, 23, 42, 0.16);
-  --ios-input-bg: #f8fafc;
-  --ios-input-border: rgba(15, 23, 42, 0.15);
-  --ios-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --ios-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 6px 18px rgba(15, 23, 42, 0.035);
-  --ios-shadow-lg: 0 12px 30px rgba(15, 23, 42, 0.10), 0 2px 6px rgba(15, 23, 42, 0.04);
-  --ios-radius: 14px;
-  --ios-radius-sm: 10px;
-  --nav-h: 58px;
+  --ios-red-bg: rgba(185, 28, 28, 0.08);
+  --ios-line: rgba(24, 24, 27, 0.085);
+  --ios-line-strong: rgba(24, 24, 27, 0.16);
+  --ios-input-bg: #f4f4f5;
+  --ios-input-border: rgba(24, 24, 27, 0.14);
+  --ios-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.03);
+  --ios-shadow: 0 1px 2px rgba(0, 0, 0, 0.035);
+  --ios-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.08);
+  --ios-radius: 12px;
+  --ios-radius-sm: 8px;
+  --nav-h: 56px;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -40,7 +40,7 @@ body {
   margin: 0;
   background: var(--ios-bg);
   color: var(--ios-text);
-  font-family: "Anuphan", "Noto Sans Thai", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: "Inter", "Anuphan", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-size: 14.5px;
@@ -125,7 +125,7 @@ section[id], [id] { scroll-margin-top: calc(var(--nav-h) + 18px); }
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: linear-gradient(145deg, #0f172a 0%, #1e3a8a 100%);
+  background: #18181b;
   color: #fff;
   display: grid;
   place-items: center;
@@ -1903,3 +1903,141 @@ html[data-theme="dark"] .ios-sheet-logout { background: #2c2c2e; color: #ff453a;
     scroll-behavior: auto !important;
   }
 }
+
+/* ── Editorial Production Polish (Clean, Restrained, Human-Crafted) ─────── */
+html[data-theme="dark"] {
+  --ios-bg: #09090b;
+  --ios-surface: #111114;
+  --ios-card: #111114;
+  --ios-glass: rgba(9, 9, 11, 0.86);
+  --ios-text: #fafafa;
+  --ios-muted: #a1a1aa;
+  --ios-subtle: #71717a;
+  --ios-blue: #f4f4f5;
+  --ios-blue-dark: #fafafa;
+  --ios-blue-soft: rgba(255, 255, 255, 0.08);
+  --ios-blue-ring: rgba(255, 255, 255, 0.22);
+  --ios-green: #4ade80;
+  --ios-green-bg: rgba(74, 222, 128, 0.10);
+  --ios-orange: #fbbf24;
+  --ios-orange-bg: rgba(251, 191, 36, 0.12);
+  --ios-red: #f87171;
+  --ios-red-bg: rgba(248, 113, 113, 0.12);
+  --ios-line: rgba(255, 255, 255, 0.09);
+  --ios-line-strong: rgba(255, 255, 255, 0.16);
+  --ios-input-bg: #18181b;
+  --ios-input-border: rgba(255, 255, 255, 0.12);
+  --ios-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="dark"] .brand-mark {
+  background: #fafafa;
+  color: #09090b;
+}
+
+.ios-card {
+  box-shadow: var(--ios-shadow);
+  border: 1px solid var(--ios-line);
+}
+
+.btn-ios-primary {
+  background: #18181b !important;
+  color: #ffffff !important;
+  border: 1px solid #18181b !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08) !important;
+  font-weight: 500;
+}
+.btn-ios-primary:hover:not(:disabled) {
+  background: #27272a !important;
+  border-color: #27272a !important;
+  transform: none !important;
+}
+html[data-theme="dark"] .btn-ios-primary {
+  background: #fafafa !important;
+  color: #09090b !important;
+  border-color: #fafafa !important;
+}
+html[data-theme="dark"] .btn-ios-primary:hover:not(:disabled) {
+  background: #e4e4e7 !important;
+  border-color: #e4e4e7 !important;
+}
+
+.btn-ios-quiet {
+  background: var(--ios-surface);
+  color: var(--ios-text);
+  border: 1px solid var(--ios-line-strong);
+  font-weight: 500;
+}
+.btn-ios-quiet:hover:not(:disabled) {
+  background: var(--ios-input-bg);
+}
+
+.btn-ios-danger {
+  background: transparent;
+  color: var(--ios-red);
+  border: 1px solid rgba(185, 28, 28, 0.26);
+  font-weight: 500;
+}
+.btn-ios-danger:hover:not(:disabled) {
+  background: var(--ios-red-bg);
+}
+
+.trailer-progress-bar > span {
+  background: var(--ios-text);
+}
+
+/* Language Switcher (EN | TH) */
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--ios-input-bg);
+  border: 1px solid var(--ios-line);
+  gap: 2px;
+}
+.lang-switch a {
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ios-muted);
+  text-decoration: none;
+  line-height: 1.2;
+}
+.lang-switch a:hover {
+  color: var(--ios-text);
+  text-decoration: none;
+}
+.lang-switch a.active {
+  background: var(--ios-surface);
+  color: var(--ios-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* Minimal Status Dot (replaces emoji circles) */
+.status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #a1a1aa;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+.colab-pill.is-online .status-dot { background: #16a34a; }
+.colab-pill.is-offline .status-dot { background: #a1a1aa; }
+.colab-pill {
+  background: var(--ios-surface) !important;
+  color: var(--ios-muted) !important;
+  border: 1px solid var(--ios-line-strong) !important;
+  font-weight: 500 !important;
+}
+.colab-pill.is-online {
+  color: var(--ios-text) !important;
+}
+
+.wf-edge-btn.is-blue { background: var(--ios-input-bg); color: var(--ios-text); border-color: var(--ios-line-strong); }
+.wf-edge-btn.is-purple { background: var(--ios-input-bg); color: var(--ios-muted); border-color: var(--ios-line-strong); }
+.wf-edge-btn.is-gray { background: transparent; color: var(--ios-subtle); border-color: var(--ios-line); }

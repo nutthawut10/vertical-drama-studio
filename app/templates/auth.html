@@ -1,90 +1,84 @@
 {% extends "base.html" %}
-{% block title %}{% if mode == 'register' %}สมัครใช้งาน{% elif mode == 'forgot' %}ลืมรหัสผ่าน{% elif mode == 'reset' %}ตั้งรหัสผ่านใหม่{% else %}เข้าสู่ระบบ{% endif %} — Vertical Drama Studio{% endblock %}
+{% block title %}{% if mode == 'register' %}{{ L('Create Account', 'สมัครใช้งาน') }}{% elif mode == 'forgot' %}{{ L('Reset Password', 'ลืมรหัสผ่าน') }}{% elif mode == 'reset' %}{{ L('New Password', 'ตั้งรหัสผ่านใหม่') }}{% else %}{{ L('Sign in', 'เข้าสู่ระบบ') }}{% endif %} — Drama Studio{% endblock %}
 {% block content %}
 <div class="grid-2 align-start">
   <article class="ios-card">
     {% if mode == 'register' %}
-      <h1>เปิดบัญชีสตูดิโอ</h1>
+      <h1>{{ L('Create Studio Account', 'เปิดบัญชีสตูดิโอ') }}</h1>
       <form method="post" action="/register">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <div class="field">
-          <label for="reg-name">ชื่อที่ใช้แสดง</label>
-          <input id="reg-name" name="full_name" required maxlength="150" autocomplete="name" placeholder="เช่น ณัฐวุฒิ">
+          <label for="reg-name">{{ L('Display Name', 'ชื่อที่ใช้แสดง') }}</label>
+          <input id="reg-name" name="full_name" required maxlength="150" autocomplete="name" placeholder="{{ L('Your name', 'เช่น ณัฐวุฒิ') }}">
         </div>
         <div class="field">
-          <label for="reg-email">อีเมล</label>
+          <label for="reg-email">{{ L('Email', 'อีเมล') }}</label>
           <input id="reg-email" name="email" type="email" required autocomplete="email" placeholder="you@example.com">
         </div>
         <div class="field">
-          <label for="reg-password">รหัสผ่าน</label>
+          <label for="reg-password">{{ L('Password', 'รหัสผ่าน') }}</label>
           <input id="reg-password" name="password" type="password" minlength="8" required autocomplete="new-password">
-          <div class="field-hint">ใช้อย่างน้อย 8 ตัวอักษร</div>
+          <div class="field-hint">{{ L('At least 8 characters', 'ใช้อย่างน้อย 8 ตัวอักษร') }}</div>
         </div>
-        <button class="btn-ios-primary btn-block" type="submit">สมัครและเข้าสตูดิโอ</button>
+        <button class="btn-ios-primary btn-block" type="submit">{{ L('Create Account', 'สมัครและเข้าสตูดิโอ') }}</button>
       </form>
       {% if google_ready %}
-        <div class="auth-divider">หรือ</div>
-        <a class="btn-ios-quiet btn-block" href="/auth/google">
-          <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4c-7.7 0-14.3 4.3-17.7 10.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>
-          สมัครด้วย Google
-        </a>
+        <div class="auth-divider">{{ L('or', 'หรือ') }}</div>
+        <a class="btn-ios-quiet btn-block" href="/auth/google">{{ L('Continue with Google', 'สมัครด้วย Google') }}</a>
       {% endif %}
-      <p class="tiny mt-16" style="text-align:center">มีบัญชีอยู่แล้ว? <a href="/login">เข้าสู่ระบบ</a></p>
+      <p class="tiny mt-16" style="text-align:center">{{ L('Already have an account?', 'มีบัญชีอยู่แล้ว?') }} <a href="/login">{{ L('Sign in', 'เข้าสู่ระบบ') }}</a></p>
     {% elif mode == 'forgot' %}
-      <h1>ลืมรหัสผ่าน</h1>
-      <p class="muted">กรอกอีเมลของคุณ หากต้องการตั้งรหัสผ่านใหม่บนระบบที่ยังไม่ได้เชื่อมต่ออีเมล ผู้ดูแลระบบจะช่วยออกลิงก์หรือรหัสชั่วคราวให้</p>
+      <h1>{{ L('Forgot Password', 'ลืมรหัสผ่าน') }}</h1>
+      <p class="muted">{{ L('Enter your email address to request a password reset.', 'กรอกอีเมลของคุณเพื่อขอรีเซ็ตรหัสผ่าน') }}</p>
       <form method="post" action="/forgot">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <div class="field">
-          <label for="forgot-email">อีเมล</label>
+          <label for="forgot-email">{{ L('Email', 'อีเมล') }}</label>
           <input id="forgot-email" name="email" type="email" required autocomplete="email" placeholder="you@example.com">
         </div>
-        <button class="btn-ios-primary btn-block" type="submit">ส่งคำขอ</button>
+        <button class="btn-ios-primary btn-block" type="submit">{{ L('Send Request', 'ส่งคำขอ') }}</button>
       </form>
-      <p class="tiny mt-16" style="text-align:center"><a href="/login">กลับไปหน้าเข้าสู่ระบบ</a></p>
+      <p class="tiny mt-16" style="text-align:center"><a href="/login">{{ L('Back to sign in', 'กลับไปหน้าเข้าสู่ระบบ') }}</a></p>
     {% elif mode == 'reset' %}
-      <h1>ตั้งรหัสผ่านใหม่</h1>
+      <h1>{{ L('Set New Password', 'ตั้งรหัสผ่านใหม่') }}</h1>
       <form method="post" action="/reset/{{ token }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <div class="field">
-          <label for="reset-password">รหัสผ่านใหม่</label>
+          <label for="reset-password">{{ L('New Password', 'รหัสผ่านใหม่') }}</label>
           <input id="reset-password" name="password" type="password" minlength="8" required autocomplete="new-password">
-          <div class="field-hint">ใช้อย่างน้อย 8 ตัวอักษร</div>
+          <div class="field-hint">{{ L('At least 8 characters', 'ใช้อย่างน้อย 8 ตัวอักษร') }}</div>
         </div>
-        <button class="btn-ios-primary btn-block" type="submit">บันทึกรหัสผ่านใหม่</button>
+        <button class="btn-ios-primary btn-block" type="submit">{{ L('Save Password', 'บันทึกรหัสผ่านใหม่') }}</button>
       </form>
     {% else %}
-      <h1>เข้าสู่ระบบ</h1>
+      <h1>{{ L('Sign in', 'เข้าสู่ระบบ') }}</h1>
       <form method="post" action="/login">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <div class="field">
-          <label for="login-email">อีเมลหรือชื่อผู้ใช้</label>
+          <label for="login-email">{{ L('Email or Username', 'อีเมลหรือชื่อผู้ใช้') }}</label>
           <input id="login-email" name="email" required autocomplete="username" placeholder="you@example.com">
         </div>
         <div class="field">
-          <label for="login-password">รหัสผ่าน</label>
+          <label for="login-password">{{ L('Password', 'รหัสผ่าน') }}</label>
           <input id="login-password" name="password" type="password" required autocomplete="current-password">
         </div>
-        <button class="btn-ios-primary btn-block" type="submit">เข้าสู่สตูดิโอ</button>
+        <button class="btn-ios-primary btn-block" type="submit">{{ L('Sign in', 'เข้าสู่สตูดิโอ') }}</button>
       </form>
       {% if google_ready %}
-        <div class="auth-divider">หรือ</div>
-        <a class="btn-ios-quiet btn-block" href="/auth/google">
-          <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4c-7.7 0-14.3 4.3-17.7 10.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>
-          เข้าด้วย Google
-        </a>
+        <div class="auth-divider">{{ L('or', 'หรือ') }}</div>
+        <a class="btn-ios-quiet btn-block" href="/auth/google">{{ L('Continue with Google', 'เข้าด้วย Google') }}</a>
       {% endif %}
-      <p class="tiny mt-16" style="text-align:center"><a href="/forgot">ลืมรหัสผ่าน</a> · <a href="/register">สมัครสมาชิกใหม่</a></p>
+      <p class="tiny mt-16" style="text-align:center"><a href="/forgot">{{ L('Forgot password', 'ลืมรหัสผ่าน') }}</a> · <a href="/register">{{ L('Create account', 'สมัครสมาชิกใหม่') }}</a></p>
     {% endif %}
   </article>
   <article class="ios-card">
-    <h2>สิ่งที่อยู่ในห้องนี้</h2>
+    <h2>{{ L('Inside Drama Studio', 'สิ่งที่อยู่ในสตูดิโอ') }}</h2>
     <ul class="feature-list">
-      <li>คลังตัวละครที่ส่งลักษณะหน้าไปกับทุกฉาก</li>
-      <li>เลือกโมเดลวิดีโอรายฉาก หรือให้ระบบจัดให้ตามงบ</li>
-      <li>แถบงานเขียนบท วิดีโอ เสียง และตัดต่อไฟล์จบ</li>
-      <li>ตารางโพสต์ TikTok, YouTube Shorts และ Reels</li>
-      <li>พรีวิวในเครื่องได้ฟรีด้วย FFmpeg ไม่เสียค่า API</li>
+      <li>{{ L('Multi-reference character packs for consistent I2V generation', 'คลังรูปตัวละครหลายมุมเพื่อคุมหน้าตาให้ต่อเนื่องทุกฉาก') }}</li>
+      <li>{{ L('Visual scene workflow canvas with drag-and-drop continuity', 'ผัง Workflow แบบลากวางสำหรับคุมลำดับซีนและตัวละคร') }}</li>
+      <li>{{ L('Movie & Series Trailer generator with 9:16, 16:9, and Key-Art posters', 'ระบบสร้างเทรลเลอร์หนังและซีรีส์ พร้อมโปสเตอร์และแคปชัน') }}</li>
+      <li>{{ L('Google Gemini 2.5 TTS, vocal personas, and F5-TTS voice cloning', 'พากย์เสียงสมจริงผ่าน Google Gemini 2.5 TTS และโคลนเสียง F5-TTS') }}</li>
+      <li>{{ L('Synology NAS archiving and local FFmpeg preview pipeline', 'ซิงค์ไฟล์ขึ้น Synology NAS และพรีวิวในเครื่องได้ทันที') }}</li>
     </ul>
   </article>
 </div>
