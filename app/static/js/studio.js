@@ -829,6 +829,58 @@
     });
   });
 
+  /* ── Desktop Grouped Settings Popover & Native Mobile iOS Bottom Sheet ── */
+  const settingsBtn = document.getElementById("nav-settings-btn");
+  const settingsMenu = document.getElementById("nav-settings-menu");
+  if (settingsBtn && settingsMenu) {
+    const setMenuOpen = (open) => {
+      settingsMenu.hidden = !open;
+      settingsBtn.setAttribute("aria-expanded", String(open));
+    };
+    settingsBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setMenuOpen(settingsMenu.hidden);
+    });
+    document.addEventListener("click", (e) => {
+      if (!settingsMenu.hidden && !settingsMenu.contains(e.target) && e.target !== settingsBtn) {
+        setMenuOpen(false);
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !settingsMenu.hidden) {
+        setMenuOpen(false);
+        settingsBtn.focus();
+      }
+    });
+  }
+
+  const moreBtn = document.getElementById("tab-more-btn");
+  const sheet = document.getElementById("ios-more-sheet");
+  const sheetBackdrop = document.getElementById("ios-sheet-backdrop");
+  const sheetClose = document.getElementById("ios-sheet-close");
+  const sheetThemeBtn = document.getElementById("sheet-theme-toggle");
+  if (moreBtn && sheet && sheetBackdrop) {
+    const setSheetOpen = (open) => {
+      sheet.hidden = !open;
+      sheetBackdrop.hidden = !open;
+      moreBtn.setAttribute("aria-expanded", String(open));
+      document.body.classList.toggle("modal-open", open);
+    };
+    moreBtn.addEventListener("click", () => setSheetOpen(sheet.hidden));
+    sheetBackdrop.addEventListener("click", () => setSheetOpen(false));
+    if (sheetClose) sheetClose.addEventListener("click", () => setSheetOpen(false));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !sheet.hidden) setSheetOpen(false);
+    });
+    if (sheetThemeBtn) {
+      sheetThemeBtn.addEventListener("click", () => {
+        const navTheme = document.getElementById("nav-theme-toggle");
+        if (navTheme) navTheme.click();
+        setSheetOpen(false);
+      });
+    }
+  }
+
   /* ── Copy Buttons ────────────────────────────────────────────────────── */
   document.querySelectorAll("[data-copy-target]").forEach((btn) => {
     btn.addEventListener("click", async () => {

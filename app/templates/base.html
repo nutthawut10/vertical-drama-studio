@@ -2,14 +2,17 @@
 <html lang="th" class="no-js">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f6f7f9">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#f2f2f7">
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
-  <meta name="description" content="สตูดิโอส่วนตัวสำหรับสร้างซีรีส์สั้นแนวตั้ง เชื่อมต่อ LLM และ Colab Pro+ L4 ผ่าน ai.nutthawut.dev">
+  <meta name="description" content="สตูดิโอส่วนตัวสำหรับสร้างซีรีส์สั้นแนวตั้ง เชื่อมต่อ LLM และ Colab Pro+ A100 ผ่าน ai.nutthawut.dev">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/ios-theme.css?v={{ asset_v }}-ui6">
+  <link rel="stylesheet" href="/static/css/ios-theme.css?v={{ asset_v }}-ui7">
   <script>
     (function(){
       var d=document.documentElement;
@@ -18,14 +21,17 @@
         var t=localStorage.getItem("studio_theme");
         if(t==="dark"||(!t&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches)){
           d.dataset.theme="dark";
+          var m=document.querySelector('meta[name="theme-color"]');
+          if(m)m.setAttribute("content","#000000");
         }
       }catch(e){}
     })();
   </script>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 </head>
-<body>
+<body class="{% if user %}has-tabbar{% endif %}">
   <a class="skip-link" href="#main-content">ข้ามไปที่เนื้อหา</a>
+  {% set in_settings = active_path.startswith('/settings') or active_path.startswith('/admin') %}
   <header class="ios-navbar" id="site-navbar">
     <a class="brand" href="{{ '/dashboard' if user else '/' }}">
       <span class="brand-mark" aria-hidden="true">ด</span>
@@ -33,47 +39,48 @@
     </a>
 
     {% if user %}
-      <nav class="nav-links" id="primary-nav" aria-label="เมนูหลัก">
+      <nav class="nav-links nav-pill-group" id="primary-nav" aria-label="เมนูหลัก">
         <a href="/dashboard" class="{% if active_path.startswith('/dashboard') %}active{% endif %}"{% if active_path.startswith('/dashboard') %} aria-current="page"{% endif %}>แดชบอร์ด</a>
         <a href="/studio" class="{% if active_path.startswith('/studio') %}active{% endif %}"{% if active_path.startswith('/studio') %} aria-current="page"{% endif %}>ซีรีส์</a>
         <a href="/videos" class="{% if active_path.startswith('/videos') %}active{% endif %}"{% if active_path.startswith('/videos') %} aria-current="page"{% endif %}>คลังวิดีโอ</a>
         <a href="/queue" class="{% if active_path.startswith('/queue') %}active{% endif %}"{% if active_path.startswith('/queue') %} aria-current="page"{% endif %}>คิวงาน</a>
-        <a href="/settings/vault" class="{% if active_path.startswith('/settings/vault') %}active{% endif %}"{% if active_path.startswith('/settings/vault') %} aria-current="page"{% endif %}>เชื่อมต่อ API</a>
-        <a href="/settings/nas" class="{% if active_path.startswith('/settings/nas') %}active{% endif %}"{% if active_path.startswith('/settings/nas') %} aria-current="page"{% endif %}>NAS</a>
-        <a href="/settings/account" class="{% if active_path.startswith('/settings/account') %}active{% endif %}"{% if active_path.startswith('/settings/account') %} aria-current="page"{% endif %}>บัญชี</a>
-        {% if user.role == 'admin' %}
-          <a href="/admin" class="{% if active_path.startswith('/admin') %}active{% endif %}"{% if active_path.startswith('/admin') %} aria-current="page"{% endif %}>ระบบ</a>
-        {% endif %}
       </nav>
+
       <div class="nav-actions">
         <a href="/settings/vault" class="colab-pill is-offline" id="nav-colab-pill" title="สถานะ Colab GPU">⚪ Colab</a>
-        <button type="button" id="nav-theme-toggle" class="btn-ios-quiet btn-small" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง">🌙</button>
-        <form method="post" action="/logout" class="nav-logout-form">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="btn-ios-quiet btn-small nav-logout-btn" type="submit">ออก</button>
-        </form>
-        <button
-          type="button"
-          class="nav-toggle"
-          id="nav-toggle"
-          aria-expanded="false"
-          aria-controls="primary-nav"
-          aria-label="เปิดเมนูนำทาง"
-        >
-          <svg class="icon-menu" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <line x1="4" y1="7" x2="20" y2="7"></line>
-            <line x1="4" y1="12" x2="20" y2="12"></line>
-            <line x1="4" y1="17" x2="20" y2="17"></line>
-          </svg>
-          <svg class="icon-close" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-          </svg>
-        </button>
+        <button type="button" id="nav-theme-toggle" class="ios-icon-btn" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง">🌙</button>
+
+        <div class="nav-dropdown" id="nav-settings-wrap">
+          <button
+            type="button"
+            id="nav-settings-btn"
+            class="nav-settings-trigger {% if in_settings %}active{% endif %}"
+            aria-expanded="false"
+            aria-haspopup="menu"
+            aria-controls="nav-settings-menu"
+          >
+            <span>ตั้งค่า</span>
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7.5 10 12.5 15 7.5"/></svg>
+          </button>
+          <div class="nav-menu" id="nav-settings-menu" role="menu" aria-label="การตั้งค่าและบัญชี" hidden>
+            <div class="nav-menu-label">การเชื่อมต่อ &amp; ระบบ</div>
+            <a role="menuitem" href="/settings/vault" class="{% if active_path.startswith('/settings/vault') %}active{% endif %}">เชื่อมต่อ API &amp; แจ้งเตือน</a>
+            <a role="menuitem" href="/settings/nas" class="{% if active_path.startswith('/settings/nas') %}active{% endif %}">จัดเก็บ NAS</a>
+            <a role="menuitem" href="/settings/account" class="{% if active_path.startswith('/settings/account') %}active{% endif %}">บัญชีของฉัน</a>
+            {% if user.role == 'admin' %}
+              <a role="menuitem" href="/admin" class="{% if active_path.startswith('/admin') %}active{% endif %}">จัดการระบบ</a>
+            {% endif %}
+            <div class="nav-menu-sep" role="separator"></div>
+            <form method="post" action="/logout" class="nav-menu-form">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button role="menuitem" class="nav-menu-danger" type="submit">ออกจากระบบ</button>
+            </form>
+          </div>
+        </div>
       </div>
     {% else %}
       <nav class="nav-actions" aria-label="เมนูหลัก">
-        <button type="button" id="nav-theme-toggle" class="btn-ios-quiet btn-small" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง">🌙</button>
+        <button type="button" id="nav-theme-toggle" class="ios-icon-btn" aria-label="สลับโหมดมืด/สว่าง" title="สลับโหมดมืด/สว่าง">🌙</button>
         <a href="/login" class="btn-ios-primary btn-small"{% if active_path.startswith('/login') %} aria-current="page"{% endif %}>เข้าสตูดิโอ</a>
       </nav>
     {% endif %}
@@ -104,7 +111,57 @@
     </div>
   </footer>
 
-  <script src="/static/js/studio.js?v={{ asset_v }}-ui6" defer></script>
+  {% if user %}
+  <nav class="ios-tabbar" aria-label="แถบนำทางแอป">
+    <a href="/dashboard" class="ios-tab {% if active_path.startswith('/dashboard') %}active{% endif %}"{% if active_path.startswith('/dashboard') %} aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+      <span>หน้าหลัก</span>
+    </a>
+    <a href="/studio" class="ios-tab {% if active_path.startswith('/studio') %}active{% endif %}"{% if active_path.startswith('/studio') %} aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M7 4v16M17 4v16M2 12h20"/></svg>
+      <span>ซีรีส์</span>
+    </a>
+    <a href="/videos" class="ios-tab {% if active_path.startswith('/videos') %}active{% endif %}"{% if active_path.startswith('/videos') %} aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+      <span>วิดีโอ</span>
+    </a>
+    <a href="/queue" class="ios-tab {% if active_path.startswith('/queue') %}active{% endif %}"{% if active_path.startswith('/queue') %} aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>คิวงาน</span>
+    </a>
+    <button type="button" id="tab-more-btn" class="ios-tab {% if in_settings %}active{% endif %}" aria-expanded="false" aria-controls="ios-more-sheet">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      <span>ตั้งค่า</span>
+    </button>
+  </nav>
+
+  <div class="ios-sheet-backdrop" id="ios-sheet-backdrop" hidden></div>
+  <aside class="ios-sheet" id="ios-more-sheet" role="dialog" aria-modal="true" aria-label="เมนูตั้งค่าและบัญชี" hidden>
+    <div class="ios-sheet-handle" aria-hidden="true"></div>
+    <div class="ios-sheet-header">
+      <strong>ตั้งค่าสตูดิโอ</strong>
+      <button type="button" id="ios-sheet-close" class="ios-icon-btn" aria-label="ปิด">✕</button>
+    </div>
+    <div class="ios-sheet-group">
+      <a href="/settings/vault" class="ios-sheet-row {% if active_path.startswith('/settings/vault') %}active{% endif %}"><span>🔌 เชื่อมต่อ API &amp; แจ้งเตือน</span><span class="chev">›</span></a>
+      <a href="/settings/nas" class="ios-sheet-row {% if active_path.startswith('/settings/nas') %}active{% endif %}"><span>💾 จัดเก็บ NAS</span><span class="chev">›</span></a>
+      <a href="/settings/account" class="ios-sheet-row {% if active_path.startswith('/settings/account') %}active{% endif %}"><span>👤 บัญชีของฉัน</span><span class="chev">›</span></a>
+      {% if user.role == 'admin' %}
+        <a href="/admin" class="ios-sheet-row {% if active_path.startswith('/admin') %}active{% endif %}"><span>🛠️ จัดการระบบ</span><span class="chev">›</span></a>
+      {% endif %}
+    </div>
+    <div class="ios-sheet-group">
+      <button type="button" id="sheet-theme-toggle" class="ios-sheet-row"><span>🎨 สลับโหมดมืด / สว่าง</span><span class="chev">🌙</span></button>
+      <a href="{{ ai_gateway_url }}" target="_blank" rel="noopener" class="ios-sheet-row"><span>⚡ เปิด AI Gateway</span><span class="chev">↗</span></a>
+    </div>
+    <form method="post" action="/logout" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="ios-sheet-logout">ออกจากระบบ</button>
+    </form>
+  </aside>
+  {% endif %}
+
+  <script src="/static/js/studio.js?v={{ asset_v }}-ui7" defer></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>
