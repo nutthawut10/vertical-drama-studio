@@ -24,11 +24,23 @@ _EMOTION_PROSODY = {
 }
 
 
+def _normalize_thai_speech(text: str) -> str:
+    """ทำความสะอาดสัญลักษณ์/มาร์กดาวน์เพื่อให้ TTS อ่านภาษาไทยเป็นธรรมชาติไม่สะดุด."""
+    t = (text or "").strip()
+    t = re.sub(r"[*_`~«»\"“”]", "", t)
+    t = re.sub(r"฿\s*([0-9,]+(?:\.[0-9]+)?)", r"\1 บาท", t)
+    t = t.replace("%", " เปอร์เซ็นต์").replace("฿", " บาท")
+    t = re.sub(r"\s*[-–—]\s*", " ... ", t)
+    t = re.sub(r"\.{4,}", "...", t)
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    return t.strip()
+
+
 def _spoken_text(text: str) -> str:
     spoken = (text or "").strip()
     if ":" in spoken:
         spoken = spoken.split(":", 1)[1].strip()
-    return spoken
+    return _normalize_thai_speech(spoken)
 
 
 def _clamp_rate(val: str) -> str:
@@ -487,8 +499,12 @@ async def _edge_save(text: str, voice: str, destination: Path, rate: str = "+0%"
     await communicate.save(str(destination))
 
 
-def _master_voice(destination: Path, persona: dict[str, object] | None = None) -> None:
-    """ปรับแต่งเสียงด้วย FFmpeg ให้ฟังอบอุ่น เป็นธรรมชาติ แยกคาแรคเตอร์ด้วย timbre/EQ และดังพอดีระดับ Broadcast (-16 LUFS)."""
+def _master_voice(
+    destination: Path,
+    persona: dict[str, object] | None = None,
+    emotion: str = "neutral",
+) -> None:
+    """ปรับแต่งเสียงระดับห้องอัดภาพยนตร์: แยก timbre/EQ ตามตัวละคร, ลดเสียงซ่า (de-ess), ใส่ห้องเสียงหนังบางๆ, ปรับตามอารมณ์ และ Broadcast -16 LUFS."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg or not destination.is_file():
         return
@@ -506,13 +522,28 @@ def _master_voice(destination: Path, persona: dict[str, object] | None = None) -
         eq_filter = str(persona.get("eq_filter") or "").strip()
         if eq_filter:
             filters.append(eq_filter)
+
+    emo = (emotion or "neutral").lower()
+    target_lufs = -16
+    if emo == "whisper":
+        filters.append("equalizer=f=180:t=q:w=1.2:g=2.4,equalizer=f=5200:t=q:w=1.4:g=-2.5")
+        target_lufs = -19
+    elif emo in {"angry", "tense"}:
+        filters.append("equalizer=f=2800:t=q:w=1.3:g=1.8")
+    elif emo in {"sad", "romantic"}:
+        filters.append("equalizer=f=220:t=q:w=1.2:g=1.6,equalizer=f=5600:t=q:w=1.5:g=-1.6")
+
     filters.extend([
-        "adelay=120|120",
-        "highpass=f=85",
-        "equalizer=f=320:t=q:w=1.2:g=-1.5",
-        "equalizer=f=3200:t=q:w=1.5:g=2.2",
-        "acompressor=threshold=-20dB:ratio=3:attack=15:release=180",
-        "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "adelay=110|110",
+        "highpass=f=80",
+        "equalizer=f=320:t=q:w=1.2:g=-1.4",
+        "equalizer=f=3100:t=q:w=1.4:g=1.8",
+        # Soft de-esser ลดเสียง ส/ซ/ช ที่แหลมแบบสังเคราะห์
+        "equalizer=f=7200:t=q:w=2.0:g=-2.8",
+        # Subtle cinema room early reflections ให้เสียงอยู่ในฉากจริง ไม่แห้งเหมือนหุ่นยนต์
+        "aecho=0.92:0.88:18|34:0.08|0.04",
+        "acompressor=threshold=-20dB:ratio=2.8:attack=15:release=180",
+        f"loudnorm=I={target_lufs}:TP=-1.5:LRA=11",
     ])
     af = ",".join(filters)
     try:
@@ -529,29 +560,46 @@ def _master_voice(destination: Path, persona: dict[str, object] | None = None) -
 
 
 def _split_clauses(spoken: str) -> list[tuple[str, int]]:
-    """แยกเป็นวลี พร้อมความยาวช่วงหยุดหลังวลี (ms) ให้จังหวะเหมือนคนพูด."""
+    """แยกเป็นวลีธรรมชาติ พร้อมช่วงหยุดหายใจ (ms) รวมถึงประโยคไทยยาวที่ไม่มีเครื่องหมายวรรคตอน."""
     parts = re.split(r"(\.{3}|…|[?!？！]|[,，;；]|\s{2,}|\n)", spoken)
-    out: list[tuple[str, int]] = []
+    raw_out: list[tuple[str, int]] = []
     cur = ""
     for p in parts:
         if p is None or p == "":
             continue
         if re.fullmatch(r"\.{3}|…", p):
             if cur.strip():
-                out.append((cur.strip(), 520))
+                raw_out.append((cur.strip(), 460))
             cur = ""
         elif re.fullmatch(r"[?!？！]", p):
             if cur.strip():
-                out.append((cur.strip() + p, 380))
+                raw_out.append((cur.strip() + p, 340))
             cur = ""
         elif re.fullmatch(r"[,，;；]|\n|\s{2,}", p):
             if cur.strip():
-                out.append((cur.strip(), 240))
+                raw_out.append((cur.strip(), 220))
             cur = ""
         else:
             cur += p
     if cur.strip():
-        out.append((cur.strip(), 0))
+        raw_out.append((cur.strip(), 0))
+
+    # แบ่งประโยคไทยยาวๆ (> 45 ตัวอักษร) ตามช่องว่างธรรมชาติให้มีจังหวะหายใจสั้นๆ 140ms
+    out: list[tuple[str, int]] = []
+    for clause, pause in raw_out:
+        if len(clause) > 45 and " " in clause:
+            words = clause.split(" ")
+            buf = ""
+            for w in words:
+                if buf and len(buf) + len(w) > 38:
+                    out.append((buf.strip(), 140))
+                    buf = w
+                else:
+                    buf = f"{buf} {w}".strip()
+            if buf:
+                out.append((buf.strip(), pause))
+        else:
+            out.append((clause, pause))
     return out or [(spoken, 0)]
 
 
@@ -590,9 +638,16 @@ def _synth_expressive(spoken: str, voice: str, destination: Path, rate: str, pit
             inputs.append(str(seg))
             if pause and idx < n - 1:
                 sil = tmpdir / f"s{idx}.mp3"
+                # ใช้ room-tone เบาๆ แทน dead digital silence เพื่อให้จังหวะหายใจสมจริงไม่ตัดขาด
+                dur_s = pause / 1000.0
+                fade_d = min(0.05, dur_s * 0.35)
                 subprocess.run(
-                    [ffmpeg, "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", f"{pause/1000:.2f}",
-                     "-c:a", "libmp3lame", str(sil)],
+                    [
+                        ffmpeg, "-y", "-f", "lavfi",
+                        "-i", f"anoisesrc=color=pink:sample_rate=24000:amplitude=0.0022:d={dur_s:.2f}",
+                        "-af", f"lowpass=f=850,afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={max(0.0, dur_s-fade_d):.3f}:d={fade_d:.3f}",
+                        "-ac", "1", "-c:a", "libmp3lame", str(sil),
+                    ],
                     check=True, capture_output=True,
                 )
                 inputs.append(str(sil))
@@ -632,7 +687,7 @@ def synthesize(
 
     if str(voice or "").startswith("google-"):
         if _google_tts(google_key, spoken, voice, lang, emotion, destination):
-            _master_voice(destination)
+            _master_voice(destination, emotion=emotion)
             return "google-gemini"
         voice = "th-TH-PremwadeeNeural" if lang == "th" else "en-US-JennyNeural"  # fallback
     if str(voice or "").startswith("gateway-"):
@@ -640,12 +695,12 @@ def synthesize(
             spoken, lang, ai_gateway_key, ai_gateway_url, destination,
             emotion=emotion, voice_sample_path=voice_sample_path, voice_ref_text=voice_ref_text,
         ):
-            _master_voice(destination)
+            _master_voice(destination, emotion=emotion)
             return "gateway-f5" if (voice_sample_path and voice_sample_path.is_file()) else "gateway-mms"
         voice = "th-TH-PremwadeeNeural" if lang == "th" else "en-US-JennyNeural"  # fallback: Colab ออฟไลน์
 
     if eleven_key.strip() and _elevenlabs(eleven_key.strip(), spoken, voice, destination):
-        _master_voice(destination)
+        _master_voice(destination, emotion=emotion)
         return "elevenlabs"
 
     persona_id = str(voice or "").strip()
@@ -663,7 +718,7 @@ def synthesize(
                     destination.unlink()
                 asyncio.run(_edge_save(spoken, edge_voice, destination, rate=eff_rate, pitch=eff_pitch))
             if destination.exists() and destination.stat().st_size > 0:
-                _master_voice(destination, persona=persona)
+                _master_voice(destination, persona=persona, emotion=emotion)
                 if persona:
                     return f"edge-tts-persona:{persona_id}:{emotion}" if ai_gateway_key.strip() else f"edge-tts-persona:{persona_id}"
                 return f"edge-tts:{emotion}" if ai_gateway_key.strip() else "edge-tts"
