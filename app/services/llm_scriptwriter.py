@@ -6,6 +6,15 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.services.scene_workflow import (
+    LLM_TEMPERATURE,
+    call_with_retries,
+    extract_json,
+    gateway_chat_fn,
+    lint_prompt,
+    snap_duration,
+    validate_script,
+)
 from app.services.video_providers import estimate_scene_cost, recommend_scene_provider
 
 GENRE_LABELS = {
@@ -271,13 +280,7 @@ def write_season_local(
 
 
 def _extract_json(text: str) -> dict | None:
-    match = re.search(r"\{.*\}", text, re.S)
-    if not match:
-        return None
-    try:
-        data = json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return None
+    data = extract_json(text)
     return data if isinstance(data, dict) else None
 
 
@@ -314,7 +317,7 @@ def draft_series_meta_with_ai_gateway(
                         {"role": "system", "content": "ตอบกลับเป็น JSON เท่านั้น"},
                         {"role": "user", "content": prompt},
                     ],
-                    "temperature": 0.7,
+                    "temperature": LLM_TEMPERATURE,
                 },
                 timeout=45,
             )
@@ -357,7 +360,7 @@ def write_episode_with_ai_gateway(
     previous_hook: str = "",
     origin: str = "https://ai.nutthawut.dev",
 ) -> DraftEpisode | None:
-    """เขียนบท 1 ตอนผ่าน LLM ของ ai.nutthawut.dev (/v1/chat/completions)."""
+    """เขียนบท 1 ตอนผ่าน LLM ของ ai.nutthawut.dev พร้อมตรวจ schema/anti-hallucination + retry."""
     if not api_key.strip():
         return None
     prompt = _script_prompt(
@@ -369,35 +372,36 @@ def write_episode_with_ai_gateway(
         visual_style,
         previous_hook=previous_hook,
     )
-    for model_name in ("gemini-2.5-flash", "auto"):
-        try:
-            response = httpx.post(
-                f"{origin.rstrip('/')}/v1/chat/completions",
-                headers={"Authorization": f"Bearer {api_key.strip()}", "Content-Type": "application/json"},
-                json={
-                    "model": model_name,
-                    "messages": [
-                        {"role": "system", "content": "คุณเป็นนักเขียนบทซีรีส์แนวตั้ง ตอบกลับเป็น JSON เท่านั้น"},
-                        {"role": "user", "content": prompt},
-                    ],
-                    "temperature": 0.7,
-                },
-                timeout=90,
-            )
-            response.raise_for_status()
-            body = response.json()
-            text = str(body["choices"][0]["message"]["content"])
-        except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
-            continue
-        draft = _draft_from_text(
-            text,
-            episode_number=episode_number,
-            characters=characters,
-            visual_style=visual_style,
-        )
-        if draft is not None:
-            return draft
-    return None
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "คุณเป็นนักเขียนบทซีรีส์แนวตั้ง live-action ตอบกลับเป็น JSON เท่านั้น ห้าม markdown "
+                "ห้ามสร้างตัวละครใหม่นอกรายการ และห้ามขอข้อความ/ซับไตเติล/โลโก้ในภาพ"
+            ),
+        },
+        {"role": "user", "content": prompt},
+    ]
+    names = [c.name for c in characters]
+
+    def _check(data):
+        clean, errs = validate_script(data, names)
+        if errs:
+            return None, errs
+        return (data, clean), []
+
+    chat = gateway_chat_fn(api_key, origin=origin, timeout=90)
+    checked, _errors = call_with_retries(chat, messages, _check)
+    if checked is None:
+        return None
+    raw_data, clean_scenes = checked
+    return _build_draft_episode(
+        raw_data,
+        clean_scenes,
+        episode_number=episode_number,
+        characters=characters,
+        visual_style=visual_style,
+    )
 
 
 def write_episode_with_openrouter(
@@ -444,9 +448,12 @@ def _script_prompt(
         "schema: {\"title\": str, \"cliffhanger_hook\": str, \"scenes\": [{\"scene_order\": int, "
         "\"duration_sec\": int, \"camera_movement\": str, \"dialogue_text\": str, "
         "\"speaker_name\": str, \"visual_prompt\": str}]}\n"
-        "(visual_prompt ให้เขียนเป็นภาษาอังกฤษสไตล์ live-action cinema คนจริง สมจริง)\n"
+        "กฎเข้มงวด: (1) speaker_name ต้องเป็นชื่อจากรายการตัวละครด้านล่างเท่านั้น ห้ามแต่งตัวละครใหม่ "
+        "(2) visual_prompt เขียนเป็นภาษาอังกฤษสไตล์ live-action cinema คนจริง สมจริง ห้ามการ์ตูน/อนิเมะ/3D "
+        "(3) ห้ามขอข้อความบนจอ ซับไตเติล หรือโลโก้ในภาพ "
+        "(4) รักษาความต่อเนื่องของสถานที่และชุดจากฉากก่อนหน้า เว้นแต่บทระบุให้เปลี่ยน\n"
         f"แนว: {GENRE_LABELS.get(genre, genre)}\nไอเดีย: {idea}\n"
-        f"ตอนที่ {episode_number} จาก {episode_count}{cont}\nตัวละคร: {json.dumps(roster, ensure_ascii=False)}\n"
+        f"ตอนที่ {episode_number} จาก {episode_count}{cont}\nCharacter bible: {json.dumps(roster, ensure_ascii=False)}\n"
         f"สไตล์ภาพ: {visual_style}"
     )
 
@@ -456,7 +463,7 @@ def _openrouter_chat(api_key: str, model: str, prompt: str) -> str:
         response = httpx.post(
             "https://openrouter.ai/api/v1/chat/completions",
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={"model": model, "messages": [{"role": "user", "content": prompt}]},
+            json={"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": LLM_TEMPERATURE},
             timeout=25,
         )
         response.raise_for_status()
@@ -466,43 +473,45 @@ def _openrouter_chat(api_key: str, model: str, prompt: str) -> str:
         return ""
 
 
-def _draft_from_text(
-    text: str,
+def _build_draft_episode(
+    data: dict,
+    clean_scenes: list[dict],
     *,
     episode_number: int,
     characters: list[DraftCharacter],
     visual_style: str,
 ) -> DraftEpisode | None:
-    data = _extract_json(text)
-    if not data or not isinstance(data.get("scenes"), list):
-        return None
     names = [c.name for c in characters]
     appearances = {c.name: c.appearance_prompt for c in characters}
     scenes: list[DraftScene] = []
-    raw_scenes = data["scenes"][:8]
+    raw_scenes = clean_scenes[:8]
     total = len(raw_scenes) or 1
     for item in raw_scenes:
-        order = int(item.get("scene_order") or len(scenes) + 1)
-        speaker = str(item.get("speaker_name") or (names[0] if names else ""))
-        dialogue = str(item.get("dialogue_text") or "")
+        order = int(item["scene_order"])
+        speaker = str(item["speaker_name"] or "")
+        dialogue = str(item["dialogue_text"] or "")
         provider, reason, _rate = recommend_scene_provider(
             order,
             total,
             bool(dialogue.strip()),
             is_climax=order == total - 1,
         )
-        duration = int(item.get("duration_sec") or 4)
-        duration = min(5, max(2, duration)) if provider == "colab_wan21" else min(8, max(4, duration))
-        visual = str(item.get("visual_prompt") or "vertical drama scene")
+        duration = snap_duration(provider, int(item["duration_sec"]))
         lock = appearances.get(speaker, "")
+        visual = lint_prompt(
+            str(item["visual_prompt"] or "vertical drama scene"),
+            appearance_lock=lock,
+            known_names=names,
+            visual_style=visual_style,
+        )
         scenes.append(
             DraftScene(
                 scene_order=order,
                 duration_sec=duration,
-                camera_movement=str(item.get("camera_movement") or "static"),
+                camera_movement=str(item["camera_movement"] or "static"),
                 dialogue_text=dialogue,
                 speaker_name=speaker,
-                visual_prompt=f"{visual}. Character lock: {lock}. {visual_style}",
+                visual_prompt=visual,
                 video_provider=provider,
                 recommendation_reason=reason,
                 scene_cost_usd=str(estimate_scene_cost(provider, duration)),
@@ -516,6 +525,29 @@ def _draft_from_text(
         title=str(data.get("title") or f"ตอนที่ {episode_number}"),
         cliffhanger_hook=str(data.get("cliffhanger_hook") or scenes[-1].dialogue_text),
         scenes=scenes,
+    )
+
+
+def _draft_from_text(
+    text: str,
+    *,
+    episode_number: int,
+    characters: list[DraftCharacter],
+    visual_style: str,
+) -> DraftEpisode | None:
+    data = _extract_json(text)
+    if not data:
+        return None
+    names = [c.name for c in characters]
+    clean_scenes, errors = validate_script(data, names)
+    if not clean_scenes or any("not a JSON object" in e or "'scenes'" in e for e in errors):
+        return None
+    return _build_draft_episode(
+        data,
+        clean_scenes,
+        episode_number=episode_number,
+        characters=characters,
+        visual_style=visual_style,
     )
 
 

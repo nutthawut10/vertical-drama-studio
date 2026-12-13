@@ -79,6 +79,28 @@
   </article>
 </div>
 
+{% set live_eps = namespace(items=[]) %}
+{% for s in series_list %}{% for ep in s.episodes %}{% if ep.status in ['queued', 'rendering'] %}{% set live_eps.items = live_eps.items + [ep] %}{% endif %}{% endfor %}{% endfor %}
+{% if live_eps.items %}
+<section class="mt-28" aria-label="งานที่กำลังเรนเดอร์">
+  <h2>กำลังเรนเดอร์ ({{ live_eps.items|length }})</h2>
+  <article class="ios-card" style="display:grid;gap:8px">
+    {% for ep in live_eps.items %}
+    <div class="row" style="justify-content:space-between;gap:8px">
+      <a href="/studio/episodes/{{ ep.id }}" style="min-width:0"><strong>{{ ep.series.title }}</strong> · ตอน {{ ep.episode_number }} {{ ep.title }}</a>
+      <div class="row" style="gap:6px">
+        <span class="badge orange">{{ status_labels.get(ep.status, ep.status) if status_labels is defined else ep.status }}</span>
+        <form method="post" action="/studio/episodes/{{ ep.id }}/cancel-render" style="margin:0" data-confirm="หยุดการเรนเดอร์ทั้งหมดของตอนนี้?" data-confirm-tone="danger">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn-ios-danger btn-small" type="submit" aria-label="หยุดเรนเดอร์ตอน {{ ep.episode_number }}">■ หยุด</button>
+        </form>
+      </div>
+    </div>
+    {% endfor %}
+  </article>
+</section>
+{% endif %}
+
 <section class="mt-28">
   <div class="row" style="justify-content:space-between">
     <h2 style="margin:0">ซีรีส์ในสตูดิโอ</h2>

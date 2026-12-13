@@ -309,6 +309,7 @@ def _save_episode_draft(db: Session, episode: Episode, draft, characters: list[S
                 video_provider=scene.video_provider,
                 recommendation_reason=scene.recommendation_reason[:255],
                 scene_cost_usd=cost,
+                approval_status="draft",
                 status="pending",
             )
         )
@@ -1741,6 +1742,9 @@ def workspace(request: Request, episode_id: int):
             default=0,
         )
         characters = sorted(episode.series.characters, key=lambda c: c.id)
+        approved_count = sum(1 for s in scenes if (s.approval_status or "draft") == "approved")
+        draft_count = sum(1 for s in scenes if (s.approval_status or "draft") == "draft")
+        rejected_count = sum(1 for s in scenes if (s.approval_status or "draft") == "rejected")
         caption_preview, pinned_preview = build_caption(
             episode.title, episode.cliffhanger_hook or "", "tiktok"
         )
@@ -1751,6 +1755,9 @@ def workspace(request: Request, episode_id: int):
             episode=episode,
             scenes=scenes,
             characters=characters,
+            approved_count=approved_count,
+            draft_count=draft_count,
+            rejected_count=rejected_count,
             job=job,
             progress=progress_payload(episode, job),
             platforms=PLATFORM_LABELS,
@@ -2059,8 +2066,10 @@ def update_scene(
             except ValueError:
                 pass
         after = (scene.dialogue_text, scene.visual_prompt, scene.video_provider, scene.duration_sec, scene.speaker_character_id)
-        if before != after and scene.status in {"completed", "failed"}:
-            scene.status = "pending"  # content changed -> needs a fresh render (old clip is kept until then)
+        if before != after:
+            scene.approval_status = "draft"
+            if scene.status in {"completed", "failed"}:
+                scene.status = "pending"  # content changed -> needs a fresh render (old clip is kept until then)
         scene.scene_cost_usd = estimate_scene_cost(scene.video_provider, scene.duration_sec)
         scene.recommendation_reason = VIDEO_PROVIDERS[scene.video_provider].best_for
         episode.estimated_cost_usd = sum((s.scene_cost_usd or 0 for s in episode.scenes), Decimal("0"))
@@ -2183,6 +2192,14 @@ def rewrite_episode(request: Request, episode_id: int, csrf: str = Form("")):
         db.close()
 
 
+def _approved_scene_count(db: Session, episode_id: int) -> int:
+    return (
+        db.query(EpisodeScene)
+        .filter(EpisodeScene.episode_id == episode_id, EpisodeScene.approval_status == "approved")
+        .count()
+    )
+
+
 @app.post("/studio/episodes/{episode_id}/render")
 def render_episode(request: Request, episode_id: int, csrf: str = Form("")):
     db = db_session()
@@ -2194,6 +2211,13 @@ def render_episode(request: Request, episode_id: int, csrf: str = Form("")):
         episode = _own_episode(db, user, episode_id)
         if episode is None:
             return RedirectResponse("/studio", status_code=303)
+        if _approved_scene_count(db, episode.id) == 0:
+            flash(
+                request,
+                "ยังไม่มีฉากที่อนุมัติ กรุณาตรวจและกดอนุมัติฉาก หรือกดปุ่ม 'อนุมัติทั้งหมด' ก่อนสั่งเรนเดอร์",
+                "warn",
+            )
+            return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
         message = _queue_episode(db, user, episode, None)
         if message:
             flash(request, message, "warn")
@@ -2227,7 +2251,11 @@ def render_series_all_colab(
             return RedirectResponse("/settings/vault", status_code=303)
         q = quality if quality in {"ss_cinema", "production", "fast"} else "ss_cinema"
         queued = 0
+        skipped_unapproved = 0
         for ep in sorted(series.episodes, key=lambda e: e.episode_number):
+            if _approved_scene_count(db, ep.id) == 0:
+                skipped_unapproved += 1
+                continue
             busy = (
                 db.query(RenderJob)
                 .filter(RenderJob.episode_id == ep.id, RenderJob.completed_at.is_(None))
@@ -2243,6 +2271,13 @@ def render_series_all_colab(
             ))
             ep.status = "queued"
             queued += 1
+        if queued == 0 and skipped_unapproved > 0:
+            flash(
+                request,
+                "ยังไม่มีฉากที่อนุมัติในซีรีส์นี้ กรุณาเข้าแต่ละตอนเพื่อกดอนุมัติฉาก หรือกด 'อนุมัติทั้งหมด' ก่อนสั่งเรนเดอร์",
+                "warn",
+            )
+            return RedirectResponse(f"/studio/series/{series.id}", status_code=303)
         db.commit()
         flash(request, f"เข้าคิวเรนเดอร์ทั้งซีรีส์ ({queued} ตอน · โหมด {q}) บน Colab L4 แล้ว ปล่อยทิ้งไว้ได้เลย", "ok")
         return RedirectResponse("/queue", status_code=303)
@@ -2266,6 +2301,13 @@ def render_episode_colab(
         episode = _own_episode(db, user, episode_id)
         if episode is None:
             return RedirectResponse("/studio", status_code=303)
+        if _approved_scene_count(db, episode.id) == 0:
+            flash(
+                request,
+                "ยังไม่มีฉากที่อนุมัติ กรุณาตรวจและกดอนุมัติฉาก หรือกดปุ่ม 'อนุมัติทั้งหมด' ก่อนสั่งเรนเดอร์",
+                "warn",
+            )
+            return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
         has_key = (
             db.query(ApiKey)
             .filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway")
@@ -2321,6 +2363,9 @@ def rerender_scene(request: Request, episode_id: int, scene_id: int, csrf: str =
         scene = db.get(EpisodeScene, scene_id) if episode else None
         if episode is None or scene is None or scene.episode_id != episode.id:
             return RedirectResponse("/studio", status_code=303)
+        if (scene.approval_status or "draft") != "approved":
+            flash(request, f"ฉาก {scene.scene_order} ยังไม่ได้รับการอนุมัติ กรุณากดอนุมัติฉากนี้ก่อนสั่งเรนเดอร์ใหม่", "warn")
+            return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
         scene.status = "pending"
         message = _queue_episode(db, user, episode, scene.id)
         if message:
@@ -2985,3 +3030,11 @@ def media(request: Request, rel_path: str):
         return _range_file_response(request, target, cache_control="private, max-age=3600")
     finally:
         db.close()
+
+
+# --- split routers (render control / workflow) ---
+from app.routes_render import router as _render_router  # noqa: E402
+from app.routes_workflow import router as _workflow_router  # noqa: E402
+
+app.include_router(_render_router)
+app.include_router(_workflow_router)

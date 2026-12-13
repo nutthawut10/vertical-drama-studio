@@ -103,15 +103,51 @@
     let sawActive = isWaiting || isActiveStatus(initialStatus);
     const shouldPoll = sawActive;
     let timer = 0;
+    let renderStateOk = true;
 
     async function poll() {
       try {
-        const response = await fetch("/api/episodes/" + episodeId + "/progress", {
-          headers: { Accept: "application/json" },
-        });
-        if (!response.ok) return;
-        const payload = await response.json();
+        const [response, rs] = await Promise.all([
+          fetch("/api/episodes/" + episodeId + "/progress", { headers: { Accept: "application/json" } }),
+          renderStateOk
+            ? fetch("/studio/episodes/" + episodeId + "/render-state", { headers: { Accept: "application/json" } }).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        let state = null;
+        if (rs) {
+          if (rs.status === 404) renderStateOk = false;
+          else if (rs.ok) state = await rs.json().catch(() => null);
+        }
+        if (!response.ok && !state) return;
+        const payload = response.ok ? await response.json() : {};
+        if (state) {
+          if (state.status) payload.status = state.status;
+          if (typeof state.progress === "number") payload.progress = state.progress;
+        }
         const status = payload.status || "";
+        const cancelled = !!(state && (state.cancelled || state.step === "cancelled"));
+
+        let notes = document.getElementById("render-notes");
+        if (!notes && state && Array.isArray(state.scene_notes) && state.scene_notes.length) {
+          notes = document.createElement("ul");
+          notes.id = "render-notes";
+          notes.className = "render-notes";
+          notes.setAttribute("aria-live", "polite");
+          card.appendChild(notes);
+        }
+        if (notes && state && Array.isArray(state.scene_notes)) {
+          notes.replaceChildren(...state.scene_notes.slice(-6).map((n) => {
+            const li = document.createElement("li");
+            li.textContent = typeof n === "string" ? n : (n.note || n.text || JSON.stringify(n));
+            return li;
+          }));
+        }
+
+        if (cancelled || (sawActive && status === "draft")) {
+          clearInterval(timer);
+          window.location.reload();
+          return;
+        }
 
         if (isActiveStatus(status)) {
           sawActive = true;
@@ -275,6 +311,169 @@
       applySafeZone(currentRatio);
     });
   }
+
+  /* ── Toasts ──────────────────────────────────────────────────────────── */
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.querySelectorAll("#toast-stack .flash").forEach((toast, index) => {
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "toast-close";
+    close.setAttribute("aria-label", "ปิดการแจ้งเตือน");
+    close.textContent = "×";
+    toast.appendChild(close);
+    let hideTimer = 0;
+    const dismiss = () => {
+      clearTimeout(hideTimer);
+      toast.classList.add("is-leaving");
+      setTimeout(() => toast.remove(), reducedMotion ? 0 : 220);
+    };
+    const arm = () => {
+      // Errors/warnings linger longer so they can be read.
+      const ms = toast.classList.contains("danger") ? 12000 : toast.classList.contains("warn") ? 9000 : 6000;
+      hideTimer = setTimeout(dismiss, ms + index * 600);
+    };
+    close.addEventListener("click", dismiss);
+    toast.addEventListener("mouseenter", () => clearTimeout(hideTimer));
+    toast.addEventListener("mouseleave", arm);
+    toast.addEventListener("focusin", () => clearTimeout(hideTimer));
+    arm();
+  });
+
+  /* ── Confirm modal (data-confirm) ────────────────────────────────────── */
+  let modalOpen = false;
+
+  function confirmDialog({ message, tone, title }) {
+    return new Promise((resolve) => {
+      modalOpen = true;
+      const opener = document.activeElement;
+      const backdrop = document.createElement("div");
+      backdrop.className = "modal-backdrop";
+      const dialog = document.createElement("div");
+      dialog.className = "modal";
+      dialog.setAttribute("role", "alertdialog");
+      dialog.setAttribute("aria-modal", "true");
+      dialog.setAttribute("aria-labelledby", "modal-title");
+      dialog.setAttribute("aria-describedby", "modal-msg");
+      const h = document.createElement("h2");
+      h.id = "modal-title";
+      h.textContent = title || "ยืนยันการทำรายการ";
+      const p = document.createElement("p");
+      p.id = "modal-msg";
+      p.textContent = message;
+      const actions = document.createElement("div");
+      actions.className = "modal-actions";
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "btn-ios-quiet";
+      cancel.textContent = "ยกเลิก";
+      const ok = document.createElement("button");
+      ok.type = "button";
+      ok.className = tone === "danger" ? "btn-danger-solid" : "btn-ios-primary";
+      ok.textContent = "ยืนยัน";
+      actions.append(cancel, ok);
+      dialog.append(h, p, actions);
+      backdrop.appendChild(dialog);
+      document.body.appendChild(backdrop);
+      document.body.classList.add("modal-open");
+      (tone === "danger" ? cancel : ok).focus();
+
+      const close = (result) => {
+        document.removeEventListener("keydown", onKey, true);
+        backdrop.remove();
+        document.body.classList.remove("modal-open");
+        modalOpen = false;
+        if (opener && typeof opener.focus === "function") opener.focus();
+        resolve(result);
+      };
+      const onKey = (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          close(false);
+        } else if (event.key === "Tab") {
+          const items = [cancel, ok];
+          const idx = items.indexOf(document.activeElement);
+          event.preventDefault();
+          const next = event.shiftKey ? (idx <= 0 ? items.length - 1 : idx - 1) : (idx + 1) % items.length;
+          items[next].focus();
+        }
+      };
+      document.addEventListener("keydown", onKey, true);
+      cancel.addEventListener("click", () => close(false));
+      ok.addEventListener("click", () => close(true));
+      backdrop.addEventListener("mousedown", (event) => {
+        if (event.target === backdrop) close(false);
+      });
+    });
+  }
+
+  /* ── Form submit: confirm, double-submit guard, loading state ────────── */
+  const confirmedForms = new WeakSet();
+
+  function clearLoading() {
+    document.querySelectorAll("form[data-submitting]").forEach((form) => {
+      delete form.dataset.submitting;
+      form.removeAttribute("aria-busy");
+    });
+    document.querySelectorAll(".is-loading").forEach((el) => {
+      el.classList.remove("is-loading");
+      el.removeAttribute("aria-disabled");
+    });
+  }
+  window.addEventListener("pageshow", clearLoading);
+
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
+    const submitter = event.submitter || null;
+    const owner = (submitter && submitter.dataset.confirm) ? submitter : (form.dataset.confirm ? form : null);
+
+    if (owner && !confirmedForms.has(form)) {
+      event.preventDefault();
+      if (modalOpen) return;
+      confirmDialog({
+        message: owner.dataset.confirm,
+        tone: owner.dataset.confirmTone || (owner.classList.contains("btn-ios-danger") || owner.classList.contains("btn-danger-solid") ? "danger" : ""),
+        title: owner.dataset.confirmTitle,
+      }).then((yes) => {
+        if (!yes) return;
+        confirmedForms.add(form);
+        if (typeof form.requestSubmit === "function") {
+          form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
+        } else {
+          form.submit();
+        }
+      });
+      return;
+    }
+    confirmedForms.delete(form);
+
+    if (form.dataset.submitting === "1") {
+      event.preventDefault();
+      return;
+    }
+    form.dataset.submitting = "1";
+    form.setAttribute("aria-busy", "true");
+    if (submitter && !form.hasAttribute("data-no-loading")) {
+      // Defer so the submitter's name/value/formaction are still part of the submission.
+      setTimeout(() => {
+        submitter.classList.add("is-loading");
+        submitter.setAttribute("aria-disabled", "true");
+      }, 0);
+    }
+  });
+
+  /* ── Lazy media defaults ─────────────────────────────────────────────── */
+  const saveData = !!(navigator.connection && navigator.connection.saveData) ||
+    window.matchMedia("(prefers-reduced-data: reduce)").matches;
+  document.querySelectorAll("video").forEach((v) => {
+    if (saveData) v.preload = "none";
+    else if (!v.getAttribute("preload")) v.preload = "metadata";
+  });
+  document.querySelectorAll("img:not([loading])").forEach((img) => {
+    img.loading = "lazy";
+    img.decoding = "async";
+  });
 
   /* ── Copy Buttons ────────────────────────────────────────────────────── */
   document.querySelectorAll("[data-copy-target]").forEach((btn) => {

@@ -39,6 +39,16 @@ def ensure_schema() -> None:
                     "NOT NULL DEFAULT 'colab_wan21'"
                 )
             )
+        scene_cols = {row[0] for row in conn.execute(text("SHOW COLUMNS FROM episode_scenes"))}
+        if "approval_status" not in scene_cols:
+            conn.execute(
+                text("ALTER TABLE episode_scenes ADD COLUMN approval_status VARCHAR(16) NOT NULL DEFAULT 'draft'")
+            )
+            conn.execute(text("UPDATE episode_scenes SET approval_status = 'approved'"))
+        if "shot_plan" not in scene_cols:
+            conn.execute(text("ALTER TABLE episode_scenes ADD COLUMN shot_plan TEXT NULL"))
+        if "qa_notes" not in scene_cols:
+            conn.execute(text("ALTER TABLE episode_scenes ADD COLUMN qa_notes VARCHAR(500) NULL"))
 
 
 def ensure_owner(db) -> User | None:

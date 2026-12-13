@@ -14,7 +14,9 @@ def ffmpeg_path() -> str:
 
 
 def _run(args: list[str]) -> None:
-    subprocess.run(args, check=True, capture_output=True, text=True)
+    from app.services import cancel_registry
+
+    cancel_registry.run(args)
 
 
 def _wrap(draw, text: str, font, width: int) -> list[str]:

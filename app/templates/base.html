@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="th">
+<html lang="th" class="no-js">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,7 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/ios-theme.css?v={{ asset_v }}-ui2">
+  <link rel="stylesheet" href="/static/css/ios-theme.css?v={{ asset_v }}-ui3">
+  <script>document.documentElement.className=document.documentElement.className.replace("no-js","js");</script>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 </head>
 <body>
@@ -65,9 +66,11 @@
   </header>
 
   <main id="main-content" class="wrap page">
-    {% for item in flash_messages %}
-      <div class="flash {{ item.k }}" role="status" aria-live="polite">{{ item.m }}</div>
-    {% endfor %}
+    <div class="toast-stack" id="toast-stack" role="region" aria-label="การแจ้งเตือน">
+      {% for item in flash_messages %}
+        <div class="flash {{ item.k }}" role="{{ 'alert' if item.k in ['danger', 'warn'] else 'status' }}">{{ item.m }}</div>
+      {% endfor %}
+    </div>
     {% block content %}{% endblock %}
   </main>
 
@@ -87,7 +90,7 @@
     </div>
   </footer>
 
-  <script src="/static/js/studio.js?v={{ asset_v }}-ui2" defer></script>
+  <script src="/static/js/studio.js?v={{ asset_v }}-ui3" defer></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

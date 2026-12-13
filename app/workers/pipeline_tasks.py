@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import time
 import traceback
 from datetime import datetime
 from decimal import Decimal
@@ -14,7 +15,9 @@ from app.config import settings
 from app.database import SessionLocal
 from app.models import ApiKey, Episode, EpisodeScene, RenderJob, SeriesCharacter
 from app.security import decrypt_secret
+from app.services import cancel_registry
 from app.services.ai_gateway_video import try_generate_colab_video
+from app.services.cancel_registry import JobCancelled
 from app.services.character_sheet import draw_reference_sheet, is_real_portrait
 from app.services.ffmpeg_composer import burn_master, export_ratios, mix_voice, probe_duration, render_animatic, upscale_and_match
 from app.services.nas_storage import upload_many
@@ -32,6 +35,114 @@ from app.services.video_providers import VIDEO_PROVIDERS
 
 _stop = threading.Event()
 _thread: threading.Thread | None = None
+
+_CANCEL_STEPS = {"cancelling", "cancelled"}
+_CANCEL_NOTE = "ยกเลิกโดยผู้ใช้"
+_PENDING_APPROVAL_NOTE = "รออนุมัติ"
+_last_db_check: dict[int, float] = {}
+
+
+class NonRetryableError(RuntimeError):
+    """Failure that retrying cannot fix (e.g. nothing approved to render)."""
+
+
+def _cancel_requested(job_id: int, *, force: bool = False) -> bool:
+    """True when the user cancelled this job (in-process flag first, DB flag every ~1.5s as fallback)."""
+    if cancel_registry.is_cancelled(job_id):
+        return True
+    now = time.monotonic()
+    if not force and now - _last_db_check.get(job_id, 0.0) < 1.5:
+        return False
+    _last_db_check[job_id] = now
+    db = SessionLocal()
+    try:
+        step = db.query(RenderJob.current_step).filter(RenderJob.id == job_id).scalar()
+    finally:
+        db.close()
+    if step in _CANCEL_STEPS:
+        cancel_registry.request_cancel(job_id)
+        return True
+    return False
+
+
+def _check_cancel(job_id: int, *, force: bool = False) -> None:
+    if _cancel_requested(job_id, force=force):
+        raise JobCancelled(_CANCEL_NOTE)
+
+
+def _restore_episode_status(db: Session, episode: Episode) -> None:
+    """After a cancel: back to 'ready' when a final video already exists, else 'draft'."""
+    active = (
+        db.query(RenderJob)
+        .filter(
+            RenderJob.episode_id == episode.id,
+            RenderJob.completed_at.is_(None),
+            RenderJob.current_step.notin_(list(_CANCEL_STEPS)),
+        )
+        .count()
+    )
+    if active:
+        return
+    if episode.status in {"queued", "rendering"}:
+        episode.status = "ready" if episode.final_video_9_16 else "draft"
+
+
+def _reset_generating_scenes(db: Session, episode_id: int) -> None:
+    for scene in db.query(EpisodeScene).filter(EpisodeScene.episode_id == episode_id, EpisodeScene.status == "generating"):
+        scene.status = "pending"
+        scene.render_note = _CANCEL_NOTE
+
+
+def _mark_cancelled(job_id: int) -> None:
+    db = SessionLocal()
+    try:
+        job = db.get(RenderJob, job_id)
+        if job is None:
+            return
+        job.current_step = "cancelled"
+        job.completed_at = datetime.utcnow()
+        job.error_log = _CANCEL_NOTE
+        episode = job.episode
+        _reset_generating_scenes(db, episode.id)
+        db.flush()
+        _restore_episode_status(db, episode)
+        db.commit()
+    finally:
+        db.close()
+
+
+def cancel_episode_jobs(db: Session, episode_id: int) -> int:
+    """Cancel every active/queued render job of an episode. Returns number of jobs cancelled."""
+    jobs = (
+        db.query(RenderJob)
+        .filter(RenderJob.episode_id == episode_id, RenderJob.completed_at.is_(None))
+        .all()
+    )
+    episode = db.get(Episode, episode_id)
+    live = set(cancel_registry.active_jobs())
+    count = 0
+    running_ids: list[int] = []
+    for job in jobs:
+        if job.current_step in {"cancelled"}:
+            continue
+        count += 1
+        if job.current_step == "queued" or job.id not in live:
+            # not started yet (or orphaned with no live worker): finish it right away
+            job.current_step = "cancelled"
+            job.completed_at = datetime.utcnow()
+            job.error_log = _CANCEL_NOTE
+        else:
+            job.current_step = "cancelling"
+            running_ids.append(job.id)
+    if episode is not None:
+        _reset_generating_scenes(db, episode_id) if not running_ids else None
+        db.flush()
+        if not running_ids:
+            _restore_episode_status(db, episode)
+    db.commit()
+    for job_id in running_ids:
+        cancel_registry.request_cancel(job_id)
+    return count
 
 
 def start_worker() -> None:
@@ -51,6 +162,21 @@ def stop_worker() -> None:
 def recover_interrupted_jobs() -> None:
     db = SessionLocal()
     try:
+        # Finalize jobs that were mid-cancel when the process stopped; never resurrect cancelled jobs.
+        cancelling = (
+            db.query(RenderJob)
+            .filter(RenderJob.current_step == "cancelling", RenderJob.completed_at.is_(None))
+            .all()
+        )
+        for job in cancelling:
+            job.current_step = "cancelled"
+            job.completed_at = datetime.utcnow()
+            job.error_log = _CANCEL_NOTE
+            if job.episode is not None:
+                _reset_generating_scenes(db, job.episode.id)
+                db.flush()
+                _restore_episode_status(db, job.episode)
+
         jobs = (
             db.query(RenderJob)
             .filter(RenderJob.current_step == "running", RenderJob.completed_at.is_(None))
@@ -103,6 +229,8 @@ def _touch(job_id: int, step: str, progress: int) -> None:
         job = db.get(RenderJob, job_id)
         if job is None:
             return
+        if job.current_step in _CANCEL_STEPS or cancel_registry.is_cancelled(job_id):
+            raise JobCancelled(_CANCEL_NOTE)
         job.current_step = step
         job.progress_percent = progress
         db.commit()
@@ -111,17 +239,26 @@ def _touch(job_id: int, step: str, progress: int) -> None:
 
 
 def execute_job(job_id: int) -> None:
+    cancel_registry.begin(job_id)
     try:
+        _check_cancel(job_id, force=True)
         _ensure_script(job_id)
         _touch(job_id, "character_ref", 18)
         _ensure_characters(job_id)
         _touch(job_id, "video_scenes", 30)
         _render_scenes(job_id)
         _touch(job_id, "ffmpeg_merge", 86)
+        _check_cancel(job_id)
         _merge(job_id)
+        _check_cancel(job_id, force=True)
         _finish(job_id)
+    except JobCancelled:
+        _mark_cancelled(job_id)
     except Exception as exc:
         _fail_or_retry(job_id, exc)
+    finally:
+        cancel_registry.end(job_id)
+        _last_db_check.pop(job_id, None)
 
 
 def _user_secret(db: Session, user_id: int, provider: str) -> str:
@@ -272,9 +409,21 @@ def _render_scenes(job_id: int) -> None:
         job = db.get(RenderJob, job_id)
         episode = job.episode
         series = episode.series
-        scenes = sorted(episode.scenes, key=lambda s: s.scene_order)
+        all_scenes = sorted(episode.scenes, key=lambda s: s.scene_order)
+        if not all_scenes:
+            raise NonRetryableError("ตอนนี้ยังไม่มีฉากให้เรนเดอร์")
+        # Workflow gate: only scenes approved by a human are sent to the video model.
+        scenes = [s for s in all_scenes if getattr(s, "approval_status", "approved") == "approved"]
+        for held in all_scenes:
+            if held not in scenes:
+                if held.status != "completed":
+                    held.status = "pending"
+                held.render_note = _PENDING_APPROVAL_NOTE
+        db.commit()
+        if job.target_scene_id and not any(s.id == job.target_scene_id for s in scenes):
+            raise NonRetryableError("ฉากที่เลือกยังไม่ได้รับการอนุมัติ กรุณาอนุมัติฉากก่อนเรนเดอร์")
         if not scenes:
-            raise RuntimeError("ตอนนี้ยังไม่มีฉากให้เรนเดอร์")
+            raise NonRetryableError("ยังไม่มีฉากที่อนุมัติ กรุณาอนุมัติฉากก่อนเรนเดอร์ (หรือกด อนุมัติทั้งหมด)")
         secrets = {
             name: _user_secret(db, series.user_id, name)
             for name in ("openrouter", "ai_gateway", "elevenlabs", "gemini")
@@ -312,6 +461,7 @@ def _render_scenes(job_id: int) -> None:
         run_quality = run_mode.split(":", 1)[1] if run_mode.startswith("colab-gpu:") else "ss_cinema"
         run_sub = load_episode_subtitle_style(series.id, episode.id)
         for index, scene in enumerate(scenes, start=1):
+            _check_cancel(job_id, force=True)
             if job.target_scene_id and scene.id != job.target_scene_id and scene.clip_path and Path(scene.clip_path).exists():
                 actual += scene.scene_cost_usd or 0
                 continue
@@ -367,16 +517,21 @@ def _render_scenes(job_id: int) -> None:
                 google_key=secrets.get("gemini", ""),
             )
             voiced_ok = spoken.startswith(("edge-tts", "google", "gateway-mms")) or spoken == "elevenlabs"
+            _check_cancel(job_id, force=True)
             audio_dur = probe_duration(audio) if voiced_ok else 0.0
             target_dur = max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0)
             target_dur = min(30.0, target_dur)
 
+            scene_prompt = (scene.visual_prompt or "").strip() or (
+                "Vertical 9:16 cinematic live-action Thai drama scene, " + (scene.dialogue_text or "").strip()[:200]
+            ).strip(" ,")
             if local_only:
                 ok, note = False, "พรีวิวในเครื่อง ไม่ได้เรียก API"
             elif use_colab:
                 ok, note = try_generate_colab_video(
                     api_key=secrets.get("ai_gateway", ""),
-                    prompt=scene.visual_prompt,
+                    cancel_check=lambda _j=job_id: _cancel_requested(_j),
+                    prompt=scene_prompt,
                     duration_sec=target_dur,
                     destination=raw,
                     appearance_notes=appearances.get(resolved_cid, ""),
@@ -391,10 +546,11 @@ def _render_scenes(job_id: int) -> None:
                 ok, note = try_download_remote(
                     provider=scene.video_provider,
                     api_key=key,
-                    prompt=scene.visual_prompt,
+                    prompt=scene_prompt,
                     duration_sec=int(round(target_dur)),
                     destination=raw,
                 )
+            _check_cancel(job_id, force=True)
             if not ok:
                 speaker_name = ""
                 if scene.speaker_character_id:
@@ -424,6 +580,10 @@ def _render_scenes(job_id: int) -> None:
             sigs[str(scene.id)] = sig
             _save_sigs(folder, sigs)
             progress = 30 + int(50 * index / total)
+            db.refresh(job)
+            if job.current_step in _CANCEL_STEPS:
+                db.commit()
+                raise JobCancelled(_CANCEL_NOTE)
             job.current_step = "tts_audio" if index == total else "video_scenes"
             job.progress_percent = progress
             db.commit()
@@ -433,7 +593,7 @@ def _render_scenes(job_id: int) -> None:
         db.close()
 
 
-def _update_scene_note(db: Session, scene: Scene, note: str) -> None:
+def _update_scene_note(db: Session, scene: EpisodeScene, note: str) -> None:
     try:
         scene.render_note = str(note or "")[:255]
         db.commit()
@@ -453,9 +613,13 @@ def _merge(job_id: int) -> None:
     try:
         job = db.get(RenderJob, job_id)
         episode = job.episode
-        scenes = sorted(episode.scenes, key=lambda s: s.scene_order)
+        scenes = [
+            s
+            for s in sorted(episode.scenes, key=lambda s: s.scene_order)
+            if getattr(s, "approval_status", "approved") == "approved"
+        ]
         clips = [Path(s.clip_path) for s in scenes if s.clip_path]
-        if len(clips) != len(scenes):
+        if not scenes or len(clips) != len(scenes):
             raise RuntimeError("คลิปบางฉากยังไม่พร้อม")
         folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
         master = folder / "final_9x16.mp4"
@@ -496,6 +660,8 @@ def _finish(job_id: int) -> None:
     db = SessionLocal()
     try:
         job = db.get(RenderJob, job_id)
+        if job.current_step in _CANCEL_STEPS:
+            raise JobCancelled(_CANCEL_NOTE)
         job.current_step = "ready"
         job.progress_percent = 100
         job.completed_at = datetime.utcnow()
@@ -512,8 +678,13 @@ def _fail_or_retry(job_id: int, exc: Exception) -> None:
         job = db.get(RenderJob, job_id)
         if job is None:
             return
+        if job.current_step in _CANCEL_STEPS:
+            _mark_cancelled(job_id)
+            return
         job.retry_count += 1
         job.error_log = "".join(traceback.format_exception_only(type(exc), exc))[:2000]
+        if isinstance(exc, NonRetryableError):
+            job.retry_count = 3
         if job.retry_count < 3:
             job.current_step = "queued"
             job.progress_percent = 0

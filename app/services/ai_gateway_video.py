@@ -13,6 +13,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.services import cancel_registry
+from app.services.cancel_registry import JobCancelled
 from app.services.ffmpeg_composer import (
     stitch_shots_crossfade,
     target_dimensions,
@@ -173,6 +175,42 @@ def _encode_reference_image(image_path: Path | None, aspect_ratio: str = "9:16")
         return ""
 
 
+def _is_cancelled(cancel_check: Callable[[], bool] | None) -> bool:
+    try:
+        if cancel_check is not None and cancel_check():
+            return True
+    except Exception:
+        pass
+    return cancel_registry.is_cancelled()
+
+
+def _sleep_interruptible(seconds: float, cancel_check: Callable[[], bool] | None, step: float = 0.5) -> bool:
+    """Sleep in small steps; return True if cancelled while waiting."""
+    end = time.monotonic() + max(0.0, seconds)
+    while True:
+        if _is_cancelled(cancel_check):
+            return True
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(step, remaining))
+
+
+def cancel_gateway_job(job_id: str, *, api_key: str, origin: str = GATEWAY_ORIGIN) -> bool:
+    """Best-effort DELETE /v1/videos/{job_id} so the Colab GPU stops working on a cancelled job."""
+    if not job_id or not api_key:
+        return False
+    try:
+        resp = httpx.delete(
+            f"{origin.rstrip('/')}/v1/videos/{job_id}",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=6,
+        )
+        return resp.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
 def _generate_single_shot(
     *,
     api_key: str,
@@ -187,8 +225,11 @@ def _generate_single_shot(
     max_wait_sec: int,
     poll_interval_sec: int,
     reference_image_b64: str = "",
+    cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[bool, str, str, bool]:
     """คืน (ok, message, job_id, retryable)."""
+    if _is_cancelled(cancel_check):
+        raise JobCancelled("ยกเลิกโดยผู้ใช้")
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     num_frames = snap_wan_frames(duration_sec)
     payload: dict[str, object] = {
@@ -230,9 +271,14 @@ def _generate_single_shot(
     if not polling_url or not _allowed_url(polling_url, origin):
         return False, "AI Gateway ไม่คืนที่อยู่ติดตามงาน", job_id, False
 
+    if _is_cancelled(cancel_check):
+        cancel_gateway_job(job_id, api_key=api_key, origin=origin)
+        raise JobCancelled("ยกเลิกโดยผู้ใช้")
     deadline = time.monotonic() + max_wait_sec
     while time.monotonic() < deadline:
-        time.sleep(poll_interval_sec)
+        if _sleep_interruptible(poll_interval_sec, cancel_check):
+            cancel_gateway_job(job_id, api_key=api_key, origin=origin)
+            raise JobCancelled("ยกเลิกโดยผู้ใช้")
         try:
             polled = httpx.get(polling_url, headers=headers, timeout=30)
         except httpx.HTTPError:
@@ -311,6 +357,7 @@ def try_generate_colab_video(
     poll_interval_sec: int = 12,
     retries: int = 3,
     on_progress: Callable[[str], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[bool, str]:
     """สร้างวิดีโอระดับ Production ผ่าน ai.nutthawut.dev: I2V, Multi-shot ต่อเนื่อง, Seed lock, Shot resume และ Color grade ครั้งเดียว."""
     api_key = api_key.strip()
@@ -328,6 +375,10 @@ def try_generate_colab_video(
     target_w, target_h = target_dimensions(aspect_ratio, hd=False)
     shot_durations = split_scene_durations(duration_sec, max_shot_sec=max_shot_sec)
 
+    if not (prompt or "").strip():
+        return False, "พรอมป์ฉากว่าง ไม่ส่งให้โมเดลวิดีโอ"
+    if _is_cancelled(cancel_check):
+        raise JobCancelled("ยกเลิกโดยผู้ใช้")
     # Enhance prompt ONCE for continuity across the whole scene
     base_en_prompt = enhance_prompt_via_gateway(
         api_key=api_key,
@@ -356,11 +407,12 @@ def try_generate_colab_video(
                 max_wait_sec=max_wait_sec,
                 poll_interval_sec=poll_interval_sec,
                 reference_image_b64=ref_b64,
+                cancel_check=cancel_check,
             )
             if ok or not retryable:
                 break
-            if attempt + 1 < retries:
-                time.sleep(min(30, 5 * (2 ** attempt)))
+            if attempt + 1 < retries and _sleep_interruptible(min(30, 5 * (2 ** attempt)), cancel_check):
+                raise JobCancelled("ยกเลิกโดยผู้ใช้")
         if not ok:
             raw_tmp.unlink(missing_ok=True)
             return False, f"{info} ใช้พรีวิวในเครื่อง"
@@ -383,6 +435,8 @@ def try_generate_colab_video(
     succeeded_all = False
     try:
         for idx, dur in enumerate(shot_durations):
+            if _is_cancelled(cancel_check):
+                raise JobCancelled("ยกเลิกโดยผู้ใช้")
             angle = _SHOT_ANGLES[idx % len(_SHOT_ANGLES)]
             shot_prompt = f"{base_en_prompt} Camera framing and motion: {angle}."
             shot_seed = (base_seed + idx * 17) & 0x7FFFFFFF
@@ -416,11 +470,12 @@ def try_generate_colab_video(
                     max_wait_sec=max_wait_sec,
                     poll_interval_sec=poll_interval_sec,
                     reference_image_b64=ref_b64,
+                    cancel_check=cancel_check,
                 )
                 if ok or not retryable:
                     break
-                if attempt + 1 < retries:
-                    time.sleep(min(30, 5 * (2 ** attempt)))
+                if attempt + 1 < retries and _sleep_interruptible(min(30, 5 * (2 ** attempt)), cancel_check):
+                    raise JobCancelled("ยกเลิกโดยผู้ใช้")
             if not ok:
                 # Keep work_dir intact so next retry resumes from the failed shot!
                 return False, f"Shot {idx + 1}/{len(shot_durations)} ไม่สำเร็จ ({info}) ใช้พรีวิวในเครื่อง"

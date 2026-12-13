@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.services import cancel_registry
 from app.services.video_providers import VIDEO_PROVIDERS
 
 _ORIGIN = "https://openrouter.ai"
@@ -21,6 +22,9 @@ def try_download_remote(
 ) -> tuple[bool, str]:
     """ขอคลิปจาก OpenRouter ถ้ามีคีย์. ไม่มีคีย์หรืองานไม่เสร็จในรอบนี้ ให้พรีวิวในเครื่องทำงานแทน."""
     spec = VIDEO_PROVIDERS.get(provider)
+    if not (prompt or "").strip():
+        return False, "พรอมป์ฉากว่าง ไม่ส่งให้โมเดลวิดีโอ ใช้พรีวิวในเครื่อง"
+    cancel_registry.check()
     if not api_key:
         return False, "ยังไม่มีคีย์ OpenRouter จึงเรนเดอร์พรีวิวในเครื่อง"
     if spec is None or spec.key_provider != "openrouter":
@@ -46,7 +50,9 @@ def try_download_remote(
     if not _openrouter_url(polling_url):
         return False, "OpenRouter ไม่คืนที่อยู่ติดตามงาน ใช้พรีวิวในเครื่อง"
     for _ in range(15):
-        time.sleep(8)
+        for _tick in range(16):
+            cancel_registry.check()
+            time.sleep(0.5)
         try:
             polled = httpx.get(polling_url, headers=headers, timeout=30)
         except httpx.HTTPError:

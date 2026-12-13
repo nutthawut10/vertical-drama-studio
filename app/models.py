@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from decimal import Decimal
 
@@ -174,6 +175,9 @@ class EpisodeScene(Base):
     clip_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     audio_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     render_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    approval_status: Mapped[str] = mapped_column(String(16), default="draft", nullable=False)
+    shot_plan: Mapped[str | None] = mapped_column(Text, nullable=True)
+    qa_notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(
         _enum("scene_status", "pending", "generating", "completed", "failed"),
         default="pending",
@@ -181,6 +185,16 @@ class EpisodeScene(Base):
 
     episode: Mapped[Episode] = relationship(back_populates="scenes")
     speaker: Mapped[SeriesCharacter | None] = relationship()
+
+    @property
+    def shot_plan_data(self) -> dict | None:
+        if not self.shot_plan:
+            return None
+        try:
+            data = json.loads(self.shot_plan)
+        except (TypeError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
 
 
 class RenderJob(Base):
