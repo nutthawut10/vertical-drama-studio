@@ -280,42 +280,53 @@
     {% endfor %}
     <div class="phone" id="preview-frame" data-videos='{{ {"9:16": ("/media/" ~ videos["9:16"] ~ vq) if videos["9:16"] else "", "4:5": ("/media/" ~ videos["4:5"] ~ vq) if videos["4:5"] else "", "16:9": ("/media/" ~ videos["16:9"] ~ vq) if videos["16:9"] else ""}|tojson }}' data-cues='{{ cue_ns.items|tojson }}'>
       {% if video_rel %}
-        <video id="preview-video" controls playsinline preload="metadata" aria-label="วิดีโอตัวอย่างตอน {{ episode.title }}" src="/media/{{ video_rel }}{{ vq }}"></video>
+        <video id="preview-video" controls playsinline preload="metadata" aria-label="{{ episode.title }}" src="/media/{{ video_rel }}{{ vq }}"></video>
       {% else %}
+        {% set first_sc = scenes[0] if scenes else None %}
+        {% set preview_bg = (storyboard_images.get(first_sc.id) if first_sc and storyboard_images else '') or (char_thumbs.get(first_sc.speaker_character_id) if first_sc and first_sc.speaker_character_id and char_thumbs else '') or ((char_thumbs.values()|list)[0] if char_thumbs else '') %}
         <div class="phone-still" id="preview-still">
-          <span class="phone-ep">ยังไม่มีวิดีโอ</span>
-          <p>{{ scenes[0].dialogue_text if scenes else 'ยังไม่มีภาพ' }}</p>
+          {% if preview_bg %}
+            <img class="phone-still-bg" src="{{ preview_bg }}" alt="" loading="lazy">
+          {% endif %}
+          <div class="phone-still-scrim" aria-hidden="true"></div>
+          <div class="phone-still-body">
+            <span class="phone-ep">{{ L('Draft Preview · Not rendered', 'พรีวิวร่าง · ยังไม่ได้เรนเดอร์') }}</span>
+            <p>{{ first_sc.dialogue_text if first_sc else L('No scenes yet', 'ยังไม่มีฉาก') }}</p>
+            <span class="phone-still-hint">{{ L('Run Local Preview or Render Colab to generate video', 'กดพรีวิวในเครื่อง หรือเรนเดอร์ Colab เพื่อสร้างวิดีโอ') }}</span>
+          </div>
         </div>
       {% endif %}
-      <div class="safe-zone" id="safe-overlay" aria-hidden="true"></div>
-      <div class="safe-label" id="safe-label" aria-hidden="true">safe zone</div>
+      <div class="safe-zone hidden" id="safe-overlay" aria-hidden="true"></div>
+      <div class="safe-label hidden" id="safe-label" aria-hidden="true">safe zone</div>
       <div id="live-sub-overlay" aria-hidden="true" style="position:absolute;left:8%;right:8%;bottom:16%;text-align:center;pointer-events:none;z-index:5;display:none">
-        <span style="font-family:'Prompt',sans-serif;font-size:{{ (sub_style.font_size * 0.28)|round|int }}px;color:{{ sub_style.primary_hex }};font-weight:{% if sub_style.bold %}700{% else %}500{% endif %};{% if sub_style.box %}background:rgba(0,0,0,0.65);padding:3px 9px;border-radius:6px;{% else %}text-shadow:0 2px 4px rgba(0,0,0,0.95);{% endif %}">{{ (scenes[0].dialogue_text if scenes and scenes[0].dialogue_text else 'ตัวอย่างซับไตเติล')[:42] }}</span>
+        <span style="font-family:'Prompt',sans-serif;font-size:{{ (sub_style.font_size * 0.28)|round|int }}px;color:{{ sub_style.primary_hex }};font-weight:{% if sub_style.bold %}700{% else %}500{% endif %};{% if sub_style.box %}background:rgba(0,0,0,0.65);padding:3px 9px;border-radius:6px;{% else %}text-shadow:0 2px 4px rgba(0,0,0,0.95);{% endif %}">{{ (scenes[0].dialogue_text if scenes and scenes[0].dialogue_text else 'Subtitle preview')[:42] }}</span>
       </div>
     </div>
-    <div class="toggle-row mt-8" style="justify-content:center" role="group" aria-label="เลือกสัดส่วนวิดีโอ">
-      <button type="button" class="aspect-btn active" data-ratio="9:16" aria-label="สัดส่วน 9 ต่อ 16">9:16</button>
-      <button type="button" class="aspect-btn" data-ratio="4:5" aria-label="สัดส่วน 4 ต่อ 5">4:5</button>
-      <button type="button" class="aspect-btn" data-ratio="16:9" aria-label="สัดส่วน 16 ต่อ 9">16:9</button>
-      <button type="button" class="aspect-btn" id="toggle-safe-zone" aria-pressed="true" aria-label="สลับการแสดงกรอบ safe zone">ซ่อนกรอบ</button>
-      <button type="button" class="aspect-btn" id="toggle-live-sub" aria-pressed="false" aria-label="แสดงตัวอย่างซับบนวิดีโอ">ซับตัวอย่าง</button>
+    <div class="toggle-row mt-8" style="justify-content:center" role="group" aria-label="Aspect ratio">
+      <button type="button" class="aspect-btn active" data-ratio="9:16">9:16</button>
+      <button type="button" class="aspect-btn" data-ratio="4:5">4:5</button>
+      <button type="button" class="aspect-btn" data-ratio="16:9">16:9</button>
+      <button type="button" class="aspect-btn" id="toggle-safe-zone" aria-pressed="false">{{ L('Safe Frame', 'กรอบ Safe') }}</button>
+      <button type="button" class="aspect-btn" id="toggle-live-sub" aria-pressed="false">{{ L('Subtitles', 'ซับตัวอย่าง') }}</button>
     </div>
-    <div class="wx-player-bar" role="group" aria-label="ควบคุมการเล่นวิดีโอ">
+    <div class="wx-player-bar" role="group" aria-label="Playback controls">
       <span id="preview-timecode" class="tiny">00:00 / 00:00</span>
-      <select id="preview-speed" aria-label="ความเร็วการเล่น">
+      <select id="preview-speed" aria-label="Playback speed">
         <option value="0.75">0.75x</option>
         <option value="1" selected>1x</option>
         <option value="1.25">1.25x</option>
         <option value="1.5">1.5x</option>
       </select>
-      <button type="button" id="preview-fs" class="aspect-btn" aria-label="เต็มหน้าจอ">{{ L('Fullscreen', 'เต็มจอ') }}</button>
+      <button type="button" id="preview-fs" class="aspect-btn" aria-label="Fullscreen">{{ L('Fullscreen', 'เต็มจอ') }}</button>
+      <a class="aspect-btn" href="/studio/episodes/{{ episode.id }}/subtitles.srt" download>.srt</a>
     </div>
-    <div class="row mt-8" style="justify-content:center" aria-label="ดาวน์โหลดไฟล์">
+    {% if videos["9:16"] or videos["4:5"] or videos["16:9"] %}
+    <div class="row mt-8" style="justify-content:center" aria-label="Downloads">
       {% if videos["9:16"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['9:16'] }}{{ vq }}" download>9:16</a>{% endif %}
       {% if videos["4:5"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['4:5'] }}{{ vq }}" download>4:5</a>{% endif %}
       {% if videos["16:9"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['16:9'] }}{{ vq }}" download>16:9</a>{% endif %}
-      <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ episode.id }}/subtitles.srt" download>.srt</a>
     </div>
+    {% endif %}
   </section>
 
   <section style="display:grid;gap:10px">
@@ -366,7 +377,7 @@
     </details>
 
     <details class="compact-panel" id="audio-panel">
-      <summary>{{ L('Music (BGM Auto-Duck) &amp; Continuity', 'ดนตรีประกอบ (BGM Auto-Duck) &amp; ความต่อเนื่องภาพ') }}</summary>
+      <summary>{{ L('Music (BGM Auto-Duck) & Continuity', 'ดนตรีประกอบ (BGM Auto-Duck) & ความต่อเนื่องภาพ') }}</summary>
       <div class="panel-body">
         {% set acfg = audio_settings|default({'bgm_mood':'none','bgm_volume':0.16,'auto_duck':True,'chain_frames':True,'sfx_enabled':True,'lip_sync':False}) %}
         <form method="post" action="/studio/episodes/{{ episode.id }}/audio-settings">
@@ -424,7 +435,7 @@
     {% set ep_pack = export_pack|default(None) %}
     <section class="ios-card" id="teaser-card" aria-label="Teaser และ Export Pack" style="padding:12px 16px">
       <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <strong style="font-size:13.5px">{{ L('Episode Teaser &amp; Export Pack', 'Teaser 15–30 วิ &amp; Export Pack') }}</strong>
+        <strong style="font-size:13.5px">{{ L('Episode Teaser & Export Pack', 'Teaser 15–30 วิ & Export Pack') }}</strong>
         <form method="post" action="/studio/episodes/{{ episode.id }}/teaser" style="margin:0">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <button class="btn-ios-primary btn-small" type="submit" {% if not scenes %}disabled{% endif %}>สร้าง Teaser &amp; ชุดโพสต์</button>
@@ -466,7 +477,7 @@
     <section class="ios-card" id="hook-card" style="padding:12px 16px">
       <div class="row" style="justify-content:space-between;gap:8px">
         <div class="row" style="gap:8px">
-          <strong style="font-size:13.5px">{{ L('Hook &amp; Cliffhanger Score', 'คะแนน Hook &amp; ปมท้ายตอน') }}</strong>
+          <strong style="font-size:13.5px">{{ L('Hook & Cliffhanger Score', 'คะแนน Hook & ปมท้ายตอน') }}</strong>
           {% if hook_score %}
             <span class="badge {% if hook_score.hook_score >= 75 %}green{% elif hook_score.hook_score >= 50 %}orange{% else %}red{% endif %}">Hook {{ hook_score.hook_score }}/100</span>
             <span class="badge {% if hook_score.cliffhanger_score >= 75 %}green{% elif hook_score.cliffhanger_score >= 50 %}orange{% else %}red{% endif %}">Cliffhanger {{ hook_score.cliffhanger_score }}/100</span>

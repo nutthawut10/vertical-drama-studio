@@ -470,48 +470,87 @@ h3 { margin: 6px 0 4px; font-size: 15.5px; line-height: 1.35; font-weight: 600; 
   background: #fff;
 }
 .phone-still {
-  padding: 64px 18px 108px;
+  position: relative;
+  padding: 20px 18px 26px;
   color: #fff;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  background: radial-gradient(circle at 30% 20%, #1e3a5f 0%, #0f172a 60%, #020617 100%);
+  overflow: hidden;
+  background: linear-gradient(160deg, #18181b 0%, #09090b 100%);
+}
+.phone-still-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+  filter: brightness(0.82) contrast(1.04);
+  z-index: 0;
+}
+.phone-still-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.28) 0%, rgba(0, 0, 0, 0.08) 38%, rgba(0, 0, 0, 0.86) 100%);
+  z-index: 1;
+  pointer-events: none;
+}
+.phone-still-body {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .phone-still p {
   margin: 0;
-  font-size: 16.5px;
-  font-weight: 700;
-  line-height: 1.42;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.75);
 }
 .phone-still .phone-ep {
+  display: inline-block;
+  align-self: flex-start;
   font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: rgba(255, 255, 255, 0.78);
-  margin-bottom: 6px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(8px);
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.phone-still-hint {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.68);
+  line-height: 1.35;
 }
 .safe-zone {
   position: absolute;
-  inset: 0;
+  inset: 38px 34px 76px 14px;
   pointer-events: none;
-  border-top: 48px solid rgba(239, 68, 68, 0.14);
-  border-bottom: 92px solid rgba(239, 68, 68, 0.14);
-  border-right: 44px solid rgba(239, 68, 68, 0.14);
+  border: 1px dashed rgba(255, 255, 255, 0.34);
+  border-radius: 10px;
+  z-index: 4;
   transition: opacity 0.18s ease;
 }
-.safe-zone.hidden { opacity: 0; }
+.safe-zone.hidden, .safe-label.hidden { opacity: 0; }
 .safe-label {
   position: absolute;
-  top: 52px;
-  left: 10px;
-  background: rgba(15, 23, 42, 0.72);
-  color: #fff;
+  top: 44px;
+  left: 20px;
+  background: rgba(9, 9, 11, 0.72);
+  color: rgba(255, 255, 255, 0.88);
   font-size: 10px;
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 5px;
+  z-index: 4;
   pointer-events: none;
+  transition: opacity 0.18s ease;
 }
 .side-icons {
   position: absolute;

@@ -231,14 +231,21 @@
     const visible = allowed && safeZoneUserVisible;
 
     if (safeOverlay) safeOverlay.classList.toggle("hidden", !visible);
-    if (safeLabel) safeLabel.style.display = visible ? "" : "none";
+    if (safeLabel) {
+      safeLabel.classList.toggle("hidden", !visible);
+      safeLabel.style.display = visible ? "" : "none";
+    }
 
     if (safeToggle) {
+      const isTh = document.documentElement.lang === "th";
       safeToggle.disabled = !allowed;
       safeToggle.setAttribute("aria-disabled", String(!allowed));
       safeToggle.setAttribute("aria-pressed", String(visible));
-      safeToggle.textContent = visible ? "ซ่อนกรอบ" : "แสดงกรอบ";
-      safeToggle.title = allowed ? "สลับการแสดงกรอบ Safe Zone (9:16)" : "Safe Zone ใช้ได้เฉพาะสัดส่วน 9:16";
+      safeToggle.classList.toggle("active", visible);
+      safeToggle.textContent = isTh ? (visible ? "ซ่อนกรอบ" : "กรอบ Safe") : (visible ? "Hide Safe" : "Safe Frame");
+      safeToggle.title = isTh
+        ? (allowed ? "สลับการแสดงกรอบ Safe Zone (9:16)" : "Safe Zone ใช้ได้เฉพาะสัดส่วน 9:16")
+        : (allowed ? "Toggle 9:16 safe zone guide" : "Safe zone is only available in 9:16");
     }
   }
 
