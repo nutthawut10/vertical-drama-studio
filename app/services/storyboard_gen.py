@@ -117,6 +117,12 @@ def generate_storyboard_image(
     gw_origin = (origin or settings.ai_gateway_url).rstrip("/")
     norm_target, target_backend, model, kf_engine = resolve_image_route(image_target)
     ref_b64 = _encode_ref_portrait(reference_image_path)
+    if ref_b64 and "face identity lock" not in clean_prompt.lower() and "exact same face" not in clean_prompt.lower():
+        clean_prompt = (
+            "STRICT FACE IDENTITY LOCK: The main actor MUST have the exact same face, eyes, nose, lips, "
+            "jawline, skin tone, and hairstyle as the attached reference portrait photo — do not alter or replace their face. "
+            + clean_prompt
+        )
 
     first_timeout = 30 if target_backend in ("vast", "colab") else 60
     status, body, err = _post_storyboard_once(

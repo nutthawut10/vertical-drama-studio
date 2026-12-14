@@ -481,6 +481,7 @@ def try_generate_colab_video(
     location_context: str = "",
     shot_plan: list[str] | None = None,
     reference_image_path: Path | None = None,
+    character_portrait_path: Path | None = None,
     aspect_ratio: str = "9:16",
     num_steps: int | None = None,
     quality: str = "ss_cinema",
@@ -508,7 +509,14 @@ def try_generate_colab_video(
     origin = origin.rstrip("/")
     preset = QUALITY_SETTINGS.get(quality, QUALITY_SETTINGS["ss_cinema"])
     steps = int(num_steps if num_steps is not None else preset["steps"])
-    ref_b64 = _encode_reference_image(reference_image_path, aspect_ratio=aspect_ratio)
+    # For Tela MiniMax-H3 Ref2VA (--ref <Picture 1>), prefer the clean user-prepared character portrait
+    # over a multi-person Stage-1 storyboard frame so face identity stays 100% locked.
+    primary_ref_path = (
+        character_portrait_path
+        if (quality == "tela_h3_ref2va" and character_portrait_path is not None and character_portrait_path.is_file())
+        else reference_image_path
+    )
+    ref_b64 = _encode_reference_image(primary_ref_path, aspect_ratio=aspect_ratio)
     is_i2v = bool(ref_b64)
     guidance = float(preset["i2v_guidance_scale"] if is_i2v else preset["guidance_scale"])
     max_shot_sec = float(preset["max_shot_sec"])

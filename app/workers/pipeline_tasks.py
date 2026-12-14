@@ -93,7 +93,7 @@ def _prepare_scene_keyframe_and_context(
     ai_gateway_key: str,
     prev_end_state: str = "",
     on_note=None,
-) -> tuple[str, str, str, list[str], Path | None, str]:
+) -> tuple[str, str, str, list[str], Path | None, str, Path | None]:
     """Compile full Story+Location+Character+ShotPlan context AND auto-generate Stage 1 Scene Keyframe PNG for 100% locked I2V."""
     from app.services.workflow_graph import compile_deterministic_prompt as _compile_p
 
@@ -152,16 +152,24 @@ def _prepare_scene_keyframe_and_context(
         "realistic hand-prop interaction (holding envelopes, phones, or microphones cleanly), "
         "expressive eye emotion and subtle micro-expressions, zero text, zero subtitles, zero watermark."
     )
+    face_lock_directive = (
+        "STRICT FACE IDENTITY LOCK: The main actor MUST have the EXACT same face, facial bone structure, "
+        "eyes, eyebrows, nose, lips, skin tone, and hairstyle as the attached reference portrait photo — "
+        "NEVER replace or redesign the actor's face. "
+        if best_ref is not None
+        else ""
+    )
     kf_prompt = (
         f"Vertical 9:16 photorealistic live-action Thai {'cinema' if dark_scene else 'TV lakorn'} frame. "
-        f"Scene action: {base_vis}. "
+        + face_lock_directive
+        + f"Scene action: {base_vis}. "
         + (f"Environment & location set: {loc_prompt}. " if loc_prompt else "")
         + (f"Character ({char_obj.name}): {appearances.get(resolved_cid, '')}. " if char_obj else "")
         + (f"Dialogue emotion & expression: {dlg_ctx[:180]}. " if dlg_ctx else "")
         + (f"Opening shot framing: {shot_beats[0]}. " if shot_beats else "")
         + kf_look
     )
-    kf_sig = hashlib.sha1(f"{kf_prompt}|{best_ref}|{ref_slot_used}".encode("utf-8")).hexdigest()[:16]
+    kf_sig = hashlib.sha1(f"v2-facelock|{kf_prompt}|{best_ref}|{ref_slot_used}".encode("utf-8")).hexdigest()[:16]
     need_kf = (not sb_path.is_file()) or (sb_path.stat().st_size < 5000) or (not sb_sig_path.is_file()) or (sb_sig_path.read_text(encoding="utf-8").strip() != kf_sig)
     if need_kf and ai_gateway_key.strip():
         try:
@@ -184,7 +192,90 @@ def _prepare_scene_keyframe_and_context(
 
     effective_ref = sb_path if (sb_path.is_file() and sb_path.stat().st_size >= 5000) else best_ref
     ref_tag = f"keyframe+{ref_slot_used or 'portrait'}" if effective_ref == sb_path else (ref_slot_used or "portrait")
-    return scene_prompt, combined_appearance, loc_prompt, shot_beats, effective_ref, ref_tag
+    return scene_prompt, combined_appearance, loc_prompt, shot_beats, effective_ref, ref_tag, best_ref
+
+
+def try_lip_sync_via_gateway(
+    *,
+    api_key: str,
+    video_path: Path,
+    audio_path: Path,
+    destination: Path,
+    engine: str = "latentsync",
+    target_backend: str = "auto",
+    origin: str | None = None,
+) -> tuple[bool, str, str]:
+    """Run neural Lip-Sync via AI Gateway with transport size guard, backend routing, and automatic fallback.
+
+    Returns `(applied, engine_label, error_reason)`.
+    """
+    import base64 as _b64
+    import httpx as _hx
+    from app.services.ffmpeg_composer import _run as _ff_run, ffmpeg_path as _ff_bin
+
+    secret = (api_key or "").strip()
+    if not secret or not video_path.is_file() or not audio_path.is_file():
+        return False, "", "missing_input"
+
+    gw_origin = (origin or settings.ai_gateway_url).rstrip("/")
+    lip_eng = (engine or "latentsync").strip() or "latentsync"
+    pref_bk = (target_backend or "auto").strip().lower()
+    if pref_bk not in ("auto", "colab", "vast"):
+        pref_bk = "auto"
+
+    # Transport size guard: if video > 10MB (e.g. high-bitrate 1080p), transcode a clean 720p CRF22
+    # transport copy so base64 never exceeds WebSocket / HTTP limits while preserving exact FPS & PTS.
+    send_video = video_path
+    tmp_slim: Path | None = None
+    try:
+        if video_path.stat().st_size > 10 * 1024 * 1024:
+            tmp_slim = destination.with_suffix(".lipsync_in.mp4")
+            try:
+                _ff_run([
+                    _ff_bin(), "-y", "-i", str(video_path),
+                    "-vf", "scale='min(720,iw)':-2:flags=lanczos",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+                    "-an", "-movflags", "+faststart", str(tmp_slim),
+                ])
+                if tmp_slim.is_file() and tmp_slim.stat().st_size > 1000:
+                    send_video = tmp_slim
+            except Exception:
+                tmp_slim.unlink(missing_ok=True)
+                tmp_slim = None
+
+        vid_b64 = _b64.b64encode(send_video.read_bytes()).decode("ascii")
+        aud_b64 = _b64.b64encode(audio_path.read_bytes()).decode("ascii")
+        backends_to_try = [pref_bk] if pref_bk == "auto" else [pref_bk, "auto"]
+        last_err = ""
+        for bk in backends_to_try:
+            try:
+                resp = _hx.post(
+                    f"{gw_origin}/v1/videos/lip-sync",
+                    headers={"Authorization": f"Bearer {secret}"},
+                    json={
+                        "video_base64": vid_b64,
+                        "audio_base64": aud_b64,
+                        "engine": lip_eng,
+                        "target_backend": bk,
+                    },
+                    timeout=320,
+                )
+            except Exception as exc:
+                last_err = exc.__class__.__name__
+                continue
+            if resp.status_code != 200:
+                last_err = f"HTTP {resp.status_code}"
+                continue
+            data = resp.json() if resp.content else {}
+            if data.get("applied") and data.get("video_base64"):
+                destination.write_bytes(_b64.b64decode(data["video_base64"]))
+                real_engine = str(data.get("engine") or lip_eng).strip()
+                return True, real_engine, ""
+            last_err = str(data.get("note") or data.get("detail") or "not_applied")[:80]
+        return False, "", last_err or "unavailable"
+    finally:
+        if tmp_slim is not None:
+            tmp_slim.unlink(missing_ok=True)
 
 
 def _match_location(series_id: int, visual_prompt: str) -> str:
@@ -914,7 +1005,7 @@ def _render_scenes(job_id: int) -> None:
             target_dur = min(30.0, target_dur)
 
             wf_node = _wf_nodes.get(scene.id, {})
-            scene_prompt, combined_appearance, loc_prompt, shot_beats, effective_ref, ref_slot_used = _prepare_scene_keyframe_and_context(
+            scene_prompt, combined_appearance, loc_prompt, shot_beats, effective_ref, ref_slot_used, char_portrait_ref = _prepare_scene_keyframe_and_context(
                 series_id=series.id,
                 episode_id=episode.id,
                 folder=folder,
@@ -931,6 +1022,7 @@ def _render_scenes(job_id: int) -> None:
                 on_note=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
             )
             use_chain = bool(audio_cfg.get("chain_frames", True)) and wf_node.get("transition_to_next", "last_frame_chain") == "last_frame_chain"
+            scene_backend = "auto"
             if local_only:
                 ok, note = False, "พรีวิวในเครื่อง ไม่ได้เรียก API"
             elif use_colab:
@@ -956,6 +1048,7 @@ def _render_scenes(job_id: int) -> None:
                     location_context=loc_prompt,
                     shot_plan=shot_beats,
                     reference_image_path=effective_ref,
+                    character_portrait_path=char_portrait_ref,
                     aspect_ratio="9:16",
                     quality=quality,
                     seed_key=f"s{series.id}-e{episode.id}-c{scene.id}",
@@ -969,7 +1062,12 @@ def _render_scenes(job_id: int) -> None:
                     upscale_res=locked_upscale_res,
                 )
                 if ok and ref_slot_used:
-                    note = f"{note} · ref:{ref_slot_used}"
+                    used_ref_tag = (
+                        f"portrait:{ref_slot_used.split('+', 1)[-1]}"
+                        if (quality == "tela_h3_ref2va" and char_portrait_ref is not None and char_portrait_ref.is_file())
+                        else ref_slot_used
+                    )
+                    note = f"{note} · ref:{used_ref_tag}"
             else:
                 key = secrets.get(spec.key_provider if spec else "", "")
                 ok, note = try_download_remote(
@@ -1011,25 +1109,20 @@ def _render_scenes(job_id: int) -> None:
                 mix_voice(raw, audio if voiced_ok else None, voiced)
                 if need_lipsync:
                     lip_eng = locked_lipsync if locked_lipsync != "off" else "latentsync"
-                    try:
-                        _lr = _hx.post(
-                            f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/lip-sync",
-                            headers={"Authorization": f"Bearer {secrets['ai_gateway'].strip()}"},
-                            json={
-                                "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
-                                "audio_base64": _b64.b64encode(audio.read_bytes()).decode("ascii"),
-                                "engine": lip_eng,
-                            },
-                            timeout=300,
-                        )
-                        if _lr.status_code == 200:
-                            _ld = _lr.json() or {}
-                            if _ld.get("applied") and _ld.get("video_base64"):
-                                voiced.write_bytes(_b64.b64decode(_ld["video_base64"]))
-                                pic_src = voiced
-                                note = f"{note} · {lip_eng}"
-                    except Exception:
-                        pass
+                    _update_scene_note(db, scene, f"กำลังทำ Lip-Sync ปากตรงเสียง ({lip_eng})...")
+                    ls_ok, ls_engine, ls_err = try_lip_sync_via_gateway(
+                        api_key=secrets["ai_gateway"],
+                        video_path=voiced,
+                        audio_path=audio,
+                        destination=voiced,
+                        engine=lip_eng,
+                        target_backend=scene_backend,
+                    )
+                    if ls_ok:
+                        pic_src = voiced
+                        note = f"{note} · {ls_engine}"
+                    else:
+                        note = f"{note} · lip-sync:skip({ls_err[:36]})"
                 if need_4k_upscale:
                     try:
                         _ur = _hx.post(
@@ -1263,7 +1356,7 @@ def _render_scenes_split_cluster(
                     target_dur = min(30.0, max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0))
 
                     wf_node = wf_nodes.get(scene.id, {})
-                    scene_prompt, combined_appearance, loc_prompt, shot_beats, effective_ref, ref_slot_used = _prepare_scene_keyframe_and_context(
+                    scene_prompt, combined_appearance, loc_prompt, shot_beats, effective_ref, ref_slot_used, char_portrait_ref = _prepare_scene_keyframe_and_context(
                         series_id=series_id,
                         episode_id=episode_id,
                         folder=folder,
@@ -1291,6 +1384,7 @@ def _render_scenes_split_cluster(
                         location_context=loc_prompt,
                         shot_plan=shot_beats,
                         reference_image_path=effective_ref,
+                        character_portrait_path=char_portrait_ref,
                         aspect_ratio="9:16",
                         quality=run_quality,
                         seed_key=f"s{series_id}-e{episode_id}-c{scene.id}",
@@ -1304,7 +1398,12 @@ def _render_scenes_split_cluster(
                         upscale_res=locked_upscale_res,
                     )
                     if ok and ref_slot_used:
-                        note = f"[{srv_tag} · {eff_video_model}] {note} · ref:{ref_slot_used}"
+                        used_ref_tag = (
+                            f"portrait:{ref_slot_used.split('+', 1)[-1]}"
+                            if (run_quality == "tela_h3_ref2va" and char_portrait_ref is not None and char_portrait_ref.is_file())
+                            else ref_slot_used
+                        )
+                        note = f"[{srv_tag} · {eff_video_model}] {note} · ref:{used_ref_tag}"
                     elif ok:
                         note = f"[{srv_tag} · {eff_video_model}] {note}"
                     _check_cancel(job_id, force=True)
@@ -1323,25 +1422,20 @@ def _render_scenes_split_cluster(
                         mix_voice(raw, audio if voiced_ok else None, voiced)
                         if need_lipsync:
                             lip_eng = locked_lipsync if locked_lipsync != "off" else "latentsync"
-                            try:
-                                _lr = _hx.post(
-                                    f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/lip-sync",
-                                    headers={"Authorization": f"Bearer {secrets['ai_gateway'].strip()}"},
-                                    json={
-                                        "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
-                                        "audio_base64": _b64.b64encode(audio.read_bytes()).decode("ascii"),
-                                        "engine": lip_eng,
-                                    },
-                                    timeout=300,
-                                )
-                                if _lr.status_code == 200:
-                                    _ld = _lr.json() or {}
-                                    if _ld.get("applied") and _ld.get("video_base64"):
-                                        voiced.write_bytes(_b64.b64decode(_ld["video_base64"]))
-                                        pic_src = voiced
-                                        note = f"{note} · {lip_eng}"
-                            except Exception:
-                                pass
+                            _update_scene_note_by_id(sid, f"[{srv_tag}] กำลังทำ Lip-Sync ปากตรงเสียง ({lip_eng})...")
+                            ls_ok, ls_engine, ls_err = try_lip_sync_via_gateway(
+                                api_key=secrets["ai_gateway"],
+                                video_path=voiced,
+                                audio_path=audio,
+                                destination=voiced,
+                                engine=lip_eng,
+                                target_backend=pinned_backend,
+                            )
+                            if ls_ok:
+                                pic_src = voiced
+                                note = f"{note} · {ls_engine}"
+                            else:
+                                note = f"{note} · lip-sync:skip({ls_err[:36]})"
                         if need_4k_upscale:
                             try:
                                 _ur = _hx.post(
