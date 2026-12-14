@@ -747,7 +747,7 @@ def generate_series_trailer_sync(
 ) -> dict[str, Any]:
     """Build complete Movie/Series Trailer (9:16 + 16:9 + Poster + Social Pack) synchronously."""
     from app.database import SessionLocal
-    from app.models import ApiKey, DramaSeries
+    from app.models import ApiKey, SeriesProject
     from app.security import decrypt_secret
 
     trailer_type = trailer_type if trailer_type in TRAILER_TYPES else "series"
@@ -759,7 +759,7 @@ def generate_series_trailer_sync(
     db = SessionLocal()
     work_dir = trailer_dir(series_id) / ".work"
     try:
-        series = db.get(DramaSeries, series_id)
+        series = db.get(SeriesProject, series_id)
         if series is None:
             raise RuntimeError("ไม่พบซีรีส์ที่ต้องการ")
         readiness = check_series_trailer_readiness(series)
