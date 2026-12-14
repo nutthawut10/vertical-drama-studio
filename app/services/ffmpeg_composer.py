@@ -552,8 +552,8 @@ def reburn_subtitles_on_video(
     if has_wm:
         fc = (
             f"[0:v]{ass_filter}[vsub];"
-            f"[1:v]scale=132:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"
-            f"[vsub][wm]overlay=W-w-26:26[vout]"
+            f"[1:v]scale=188:-1,format=rgba,colorchannelmixer=aa=0.90[wm];"
+            f"[vsub][wm]overlay=W-w-22:24[vout]"
         )
         _run(
             [
@@ -698,8 +698,8 @@ def burn_master(
     if has_wm and burn_cues:
         fc = (
             f"[0:v]{ass_filter}[vsub];"
-            f"[1:v]scale=132:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"
-            f"[vsub][wm]overlay=W-w-26:26[vout]"
+            f"[1:v]scale=188:-1,format=rgba,colorchannelmixer=aa=0.90[wm];"
+            f"[vsub][wm]overlay=W-w-22:24[vout]"
         )
         _run(
             [
@@ -712,8 +712,8 @@ def burn_master(
         )
     elif has_wm:
         fc = (
-            "[1:v]scale=132:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"
-            "[0:v][wm]overlay=W-w-26:26[vout]"
+            "[1:v]scale=188:-1,format=rgba,colorchannelmixer=aa=0.90[wm];"
+            "[0:v][wm]overlay=W-w-22:24[vout]"
         )
         _run(
             [
