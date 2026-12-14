@@ -375,6 +375,26 @@ def voice_sample_ref_text(series_id: int, character_id: int) -> str:
     return ""
 
 
+def _classify_gateway_tts_header(model_hdr: str, provider_hdr: str, fallback: str) -> str:
+    """Map AI Gateway X-TTS-Model / X-TTS-Provider response headers to Drama Studio's provider label."""
+    mh = (model_hdr or "").strip().lower()
+    ph = (provider_hdr or "").strip().lower()
+    combined = f"{ph} {mh}"
+    if "eleven_flash" in combined or "flash_v2_5" in combined:
+        return "elevenlabs-flash"
+    if "eleven" in combined:
+        return "elevenlabs-v2"
+    if "qwen" in combined:
+        return "gateway-qwen3"
+    if "gemini" in combined or "google" in combined:
+        return "google-gemini"
+    if "f5" in combined or "clone" in combined:
+        return "gateway-f5"
+    if "mms" in combined or "colab" in combined:
+        return "gateway-mms"
+    return fallback
+
+
 def _gateway_tts(
     text: str,
     lang: str,
@@ -390,6 +410,7 @@ def _gateway_tts(
     style_hint: str = "",
     model: str = "",
     target_backend: str = "",
+    meta_out: dict[str, str] | None = None,
 ) -> bool:
     """เรียก POST /v1/audio/speech บน AI Gateway (ElevenLabs v2/Flash, Qwen3-TTS, Google Gemini 2.5 TTS หรือ Colab F5-TTS-Thai) แล้วแปลงเป็น MP3."""
     import base64
@@ -425,6 +446,9 @@ def _gateway_tts(
         return False
     if r.status_code != 200 or not r.content:
         return False
+    if meta_out is not None:
+        meta_out["model"] = str(r.headers.get("X-TTS-Model") or r.headers.get("x-tts-model") or "").strip()
+        meta_out["provider"] = str(r.headers.get("X-TTS-Provider") or r.headers.get("x-tts-provider") or "").strip()
     ctype = (r.headers.get("content-type") or "").lower()
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -836,6 +860,7 @@ def synthesize(
     gw_key = (ai_gateway_key or "").strip()
 
     # 1. Per-task Voice Target routing (elevenlabs_v2 | elevenlabs_flash | qwen3_vast | gemini_pro | colab_f5)
+    gw_meta: dict[str, str] = {}
     if vt in ("elevenlabs_v2", "elevenlabs_flash"):
         el_model = "eleven_flash_v2_5" if vt == "elevenlabs_flash" else "eleven_multilingual_v2"
         lbl = "elevenlabs-flash" if vt == "elevenlabs_flash" else "elevenlabs-v2"
@@ -845,9 +870,10 @@ def synthesize(
         if gw_key and _gateway_tts(
             spoken, lang, gw_key, ai_gateway_url, destination,
             emotion=emotion, voice=voice, provider="elevenlabs", model=el_model, style_hint=raw_cue,
+            meta_out=gw_meta,
         ):
             _normalize_neural_voice(destination)
-            return lbl
+            return _classify_gateway_tts_header(gw_meta.get("model", ""), gw_meta.get("provider", ""), lbl)
 
     elif vt == "qwen3_vast" and gw_key:
         if _gateway_tts(
@@ -857,9 +883,10 @@ def synthesize(
             voice_sample_path=voice_sample_path if has_sample else None,
             voice_ref_text=voice_ref_text,
             style_hint=raw_cue,
+            meta_out=gw_meta,
         ):
             _normalize_neural_voice(destination)
-            return "gateway-qwen3"
+            return _classify_gateway_tts_header(gw_meta.get("model", ""), gw_meta.get("provider", ""), "gateway-qwen3")
 
     elif vt == "gemini_pro":
         g_voice = voice if str(voice or "").startswith("google-") else (
@@ -872,9 +899,10 @@ def synthesize(
             spoken, lang, gw_key, ai_gateway_url, destination,
             emotion=emotion, voice=g_voice, provider="google",
             model="gemini-2.5-pro-preview-tts", style_hint=raw_cue,
+            meta_out=gw_meta,
         ):
             _normalize_neural_voice(destination)
-            return "google-gemini"
+            return _classify_gateway_tts_header(gw_meta.get("model", ""), gw_meta.get("provider", ""), "google-gemini")
 
     elif vt == "colab_f5" and gw_key:
         if _gateway_tts(
@@ -882,9 +910,11 @@ def synthesize(
             emotion=emotion, voice=voice, provider="colab", target_backend="colab",
             voice_sample_path=voice_sample_path if has_sample else None,
             voice_ref_text=voice_ref_text, style_hint=raw_cue,
+            meta_out=gw_meta,
         ):
             _master_voice(destination, emotion=emotion)
-            return "gateway-f5" if has_sample else "gateway-mms"
+            fallback_lbl = "gateway-f5" if has_sample else "gateway-mms"
+            return _classify_gateway_tts_header(gw_meta.get("model", ""), gw_meta.get("provider", ""), fallback_lbl)
 
     # 2. Reliable secondary fallback: Google Gemini TTS (direct or AI Gateway)
     if str(voice or "").startswith("google-") or (vt and vt != "gemini_pro"):
@@ -898,9 +928,10 @@ def synthesize(
             spoken, lang, gw_key, ai_gateway_url, destination,
             emotion=emotion, voice=g_voice, provider="google",
             model=tm if "gemini" in tm else "", style_hint=raw_cue,
+            meta_out=gw_meta,
         ):
             _normalize_neural_voice(destination)
-            return "google-gemini"
+            return _classify_gateway_tts_header(gw_meta.get("model", ""), gw_meta.get("provider", ""), "google-gemini")
 
     # 3. Character-level gateway-clone / gateway-th / gateway-en fallback
     if str(voice or "").startswith("gateway-") and vt != "colab_f5" and gw_key:
@@ -909,9 +940,11 @@ def synthesize(
             emotion=emotion, target_backend="colab",
             voice_sample_path=voice_sample_path if has_sample else None,
             voice_ref_text=voice_ref_text,
+            meta_out=gw_meta,
         ):
             _master_voice(destination, emotion=emotion)
-            return "gateway-f5" if has_sample else "gateway-mms"
+            fallback_lbl = "gateway-f5" if has_sample else "gateway-mms"
+            return _classify_gateway_tts_header(gw_meta.get("model", ""), gw_meta.get("provider", ""), fallback_lbl)
 
     # 4. Direct ElevenLabs key fallback if user has one saved
     if vt not in ("elevenlabs_v2", "elevenlabs_flash") and eleven_key.strip():

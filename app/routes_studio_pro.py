@@ -142,12 +142,15 @@ def preview_scene_voice(request: Request, episode_id: int, scene_id: int, csrf: 
             return JSONResponse({"ok": False, "error": "สร้างเสียงไม่สำเร็จ"}, status_code=500)
         scene.audio_path = str(audio)
         db.commit()
+        from app.services.tts_engine import voice_display_label
+
         dur = round(probe_duration(audio), 2)
         rel = _rel(str(audio))
         return JSONResponse({
             "ok": True,
             "audio_url": f"/media/{rel}?v={int(time.time())}",
             "provider": provider,
+            "provider_label": voice_display_label(provider, voice_id),
             "duration_s": dur,
         })
     finally:
@@ -1512,6 +1515,7 @@ def launch_vast_gpu_route(
         db.close()
 
 
+
 @router.post("/settings/vast/instances/{instance_id}/{action}")
 def control_vast_instance_route(
     request: Request,
@@ -1542,5 +1546,338 @@ def control_vast_instance_route(
             pass
         flash(request, msg, "ok" if ok else "warn")
         return RedirectResponse(safe_redirect_target(back), status_code=303)
+    finally:
+        db.close()
+
+
+def _wants_json(request: Request) -> bool:
+    return "application/json" in (request.headers.get("accept") or "").lower()
+
+
+@router.post("/studio/episodes/{episode_id}/scenes/{scene_id}/edit-clip")
+def edit_scene_clip_route(
+    request: Request,
+    episode_id: int,
+    scene_id: int,
+    trim_start: float = Form(0.0),
+    trim_end: float = Form(0.0),
+    speed: float = Form(1.0),
+    volume_db: float = Form(0.0),
+    csrf: str = Form(""),
+):
+    """ตัดต่อคลิปฉากเดิม (ตัดหัว/ท้าย, ปรับความเร็ว 0.5x–2.0x, ปรับระดับเสียง -12..+12 dB) พร้อมเก็บสำรองเวอร์ชันเก่าอัตโนมัติ."""
+    from app.main import _own_episode, _rel, check_csrf, current_user, db_session, flash, go_login
+    from app.services.clip_editor import edit_scene_clip
+    from app.services.clip_versions import archive_clip_version
+
+    wants_json = _wants_json(request)
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401) if wants_json else go_login()
+        if not check_rate_limit(f"ai:gen:{user.id}", 30, 60):
+            msg = "ส่งคำขอถี่เกินไป กรุณารอสักครู่แล้วลองใหม่"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=429)
+            flash(request, msg, "warn")
+            return RedirectResponse(f"/studio/episodes/{episode_id}#scene-{scene_id}", status_code=303)
+        episode = _own_episode(db, user, episode_id)
+        scene = db.get(EpisodeScene, scene_id) if episode else None
+        if episode is None or scene is None or scene.episode_id != episode.id:
+            if wants_json:
+                return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+            return RedirectResponse("/studio", status_code=303)
+        clip_p = Path(scene.clip_path) if scene.clip_path else None
+        if clip_p is None or not clip_p.is_file():
+            msg = "ฉากนี้ยังไม่มีคลิปวิดีโอ กรุณาเรนเดอร์ก่อนตัดต่อ"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=400)
+            flash(request, msg, "warn")
+            return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
+
+        archive_clip_version(episode.series_id, episode.id, scene.id, clip_p)
+        ok, note = edit_scene_clip(
+            clip_p,
+            trim_start=trim_start,
+            trim_end=trim_end,
+            speed=speed,
+            volume_db=volume_db,
+        )
+        if not ok:
+            if wants_json:
+                return JSONResponse({"ok": False, "error": note}, status_code=400)
+            flash(request, note, "warn")
+            return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
+
+        new_dur = round(probe_duration(clip_p), 2)
+        if new_dur >= 0.5:
+            scene.duration_sec = max(1, int(round(new_dur)))
+        scene.render_note = note[:255]
+        db.commit()
+        rel = _rel(str(clip_p))
+        if wants_json:
+            return JSONResponse({
+                "ok": True,
+                "clip_url": f"/media/{rel}?v={int(time.time())}" if rel else "",
+                "duration_s": new_dur,
+                "note": note,
+            })
+        flash(request, f"ฉาก {scene.scene_order}: {note} (สามารถกู้คืนเวอร์ชันเดิมได้ตลอดเวลา)", "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/episodes/{episode_id}/scenes/{scene_id}/regen-voice-remix")
+def regen_voice_and_remix_route(
+    request: Request,
+    episode_id: int,
+    scene_id: int,
+    dialogue_text: str = Form(""),
+    speaker_character_id: str = Form(""),
+    voice_override: str = Form(""),
+    csrf: str = Form(""),
+):
+    """สร้างเสียงพากย์ใหม่ (รองรับเปลี่ยนบท/เสียง) และผสมลงคลิปเดิมทันทีโดยไม่ต้องเรนเดอร์วิดีโอใหม่."""
+    from app.main import _own_episode, _rel, check_csrf, current_user, db_session, flash, go_login
+    from app.services.clip_editor import remix_voice_into_clip
+    from app.services.clip_versions import archive_clip_version
+    from app.services.compute_router import load_compute_prefs
+    from app.services.tts_engine import voice_display_label
+
+    wants_json = _wants_json(request)
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401) if wants_json else go_login()
+        if not check_rate_limit(f"ai:gen:{user.id}", 30, 60):
+            msg = "ส่งคำขอถี่เกินไป กรุณารอสักครู่แล้วลองใหม่"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=429)
+            flash(request, msg, "warn")
+            return RedirectResponse(f"/studio/episodes/{episode_id}#scene-{scene_id}", status_code=303)
+        episode = _own_episode(db, user, episode_id)
+        scene = db.get(EpisodeScene, scene_id) if episode else None
+        if episode is None or scene is None or scene.episode_id != episode.id:
+            if wants_json:
+                return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+            return RedirectResponse("/studio", status_code=303)
+
+        chars = {c.id: c for c in episode.series.characters}
+        if dialogue_text.strip():
+            scene.dialogue_text = dialogue_text.strip()
+        if speaker_character_id.strip():
+            try:
+                cid = int(speaker_character_id.strip())
+                if cid in chars:
+                    scene.speaker_character_id = cid
+            except ValueError:
+                pass
+
+        text = (scene.dialogue_text or "").strip()
+        if not text:
+            msg = "ฉากนี้ยังไม่มีบทพูด"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=400)
+            flash(request, msg, "warn")
+            return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
+
+        char = chars.get(scene.speaker_character_id) if scene.speaker_character_id else None
+        if char is None and ":" in text:
+            prefix = text.split(":", 1)[0].strip()
+            char = next((c for c in episode.series.characters if (c.name or "").strip() == prefix), None)
+
+        voice_id = voice_override.strip() or (char.voice_id if (char and char.voice_id) else "th-TH-PremwadeeNeural")
+
+        def _key(prov: str) -> str:
+            row = (
+                db.query(ApiKey)
+                .filter(ApiKey.user_id == episode.series.user_id, ApiKey.provider == prov)
+                .one_or_none()
+            )
+            return decrypt_secret(row.encrypted_key) if row else ""
+
+        c_prefs = load_compute_prefs(episode.series.user_id)
+        folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
+        folder.mkdir(parents=True, exist_ok=True)
+        audio = folder / f"scene_{scene.scene_order:02d}.mp3"
+        sample_p = voice_sample_path_for(episode.series_id, char.id) if char else None
+        sample_txt = voice_sample_ref_text(episode.series_id, char.id) if char else ""
+
+        provider = synthesize(
+            text,
+            voice_id,
+            audio,
+            _key("elevenlabs"),
+            ai_gateway_key=_key("ai_gateway"),
+            ai_gateway_url=settings.ai_gateway_url,
+            google_key=_key("gemini"),
+            voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
+            voice_ref_text=sample_txt,
+            tts_model=str(c_prefs.get("tts_model") or ""),
+            voice_target=str(c_prefs.get("voice_target") or ""),
+        )
+        if provider == "silent" or not audio.is_file() or audio.stat().st_size == 0:
+            msg = "สร้างเสียงพากย์ใหม่ไม่สำเร็จ"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=500)
+            flash(request, msg, "danger")
+            return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
+
+        scene.audio_path = str(audio)
+        prov_label = voice_display_label(provider, voice_id) or provider
+        remixed = False
+        remix_note = ""
+        clip_url = ""
+        clip_p = Path(scene.clip_path) if scene.clip_path else None
+        if clip_p is not None and clip_p.is_file():
+            archive_clip_version(episode.series_id, episode.id, scene.id, clip_p)
+            ok_mix, mix_msg = remix_voice_into_clip(clip_p, audio)
+            if ok_mix:
+                remixed = True
+                remix_note = mix_msg
+                new_clip_dur = probe_duration(clip_p)
+                if new_clip_dur >= 0.5:
+                    scene.duration_sec = max(1, int(round(new_clip_dur)))
+                scene.render_note = f"{mix_msg} · {prov_label}"[:255]
+                rel_c = _rel(str(clip_p))
+                clip_url = f"/media/{rel_c}?v={int(time.time())}" if rel_c else ""
+            else:
+                remix_note = mix_msg
+        else:
+            scene.render_note = f"พากย์เสียงใหม่แล้ว · {prov_label}"[:255]
+
+        db.commit()
+        dur = round(probe_duration(audio), 2)
+        rel_a = _rel(str(audio))
+        audio_url = f"/media/{rel_a}?v={int(time.time())}" if rel_a else ""
+        if wants_json:
+            return JSONResponse({
+                "ok": True,
+                "audio_url": audio_url,
+                "clip_url": clip_url,
+                "remixed": remixed,
+                "provider": provider,
+                "provider_label": prov_label,
+                "duration_s": dur,
+                "note": remix_note or prov_label,
+            })
+        if remixed:
+            flash(request, f"ฉาก {scene.scene_order}: สร้างเสียงใหม่ ({prov_label}) และผสมลงคลิปเรียบร้อยแล้ว", "ok")
+        else:
+            flash(request, f"ฉาก {scene.scene_order}: สร้างเสียงใหม่ ({prov_label} · {dur:.1f}s) เรียบร้อยแล้ว", "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/episodes/{episode_id}/reassemble")
+def reassemble_episode_route(
+    request: Request,
+    episode_id: int,
+    csrf: str = Form(""),
+):
+    """ประกอบวิดีโอตอนใหม่จากคลิปฉากที่มีอยู่แล้วด้วย FFmpeg (~10 วินาที ไม่ต้องรัน GPU ใหม่)."""
+    from app.main import _own_episode, _rel, check_csrf, current_user, db_session, flash, go_login
+    from app.services.bgm_engine import mix_bgm_ducking
+    from app.services.ffmpeg_composer import burn_master, export_ratios
+    from app.services.subtitle_style import load_episode_subtitle_style
+
+    wants_json = _wants_json(request)
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401) if wants_json else go_login()
+        if not check_rate_limit(f"ai:gen:{user.id}", 15, 60):
+            msg = "ส่งคำขอถี่เกินไป กรุณารอสักครู่"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=429)
+            flash(request, msg, "warn")
+            return RedirectResponse(f"/studio/episodes/{episode_id}", status_code=303)
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            if wants_json:
+                return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+            return RedirectResponse("/studio", status_code=303)
+
+        busy = (
+            db.query(RenderJob)
+            .filter(RenderJob.episode_id == episode.id, RenderJob.completed_at.is_(None))
+            .first()
+        )
+        if busy is not None:
+            msg = "ตอนนี้กำลังมีงานเรนเดอร์ทำงานอยู่ กรุณารอให้เสร็จก่อนประกอบวิดีโอใหม่"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=409)
+            flash(request, msg, "warn")
+            return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+
+        ordered = sorted(episode.scenes, key=lambda s: s.scene_order)
+        ready_scenes = [s for s in ordered if s.clip_path and Path(s.clip_path).is_file()]
+        if not ready_scenes:
+            msg = "ยังไม่มีคลิปฉากที่เรนเดอร์ไว้สำหรับประกอบวิดีโอ"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=400)
+            flash(request, msg, "warn")
+            return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+
+        folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
+        folder.mkdir(parents=True, exist_ok=True)
+        master = folder / "final_9x16.mp4"
+        out_4_5 = folder / "final_4x5.mp4"
+        out_16_9 = folder / "final_16x9.mp4"
+
+        sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
+        burn_subs = bool(sub_style.get("enabled", True))
+        clips = [Path(s.clip_path) for s in ready_scenes]
+        try:
+            burn_master(
+                clips,
+                [s.dialogue_text or "" for s in ready_scenes] if burn_subs else [],
+                [max(1, int(round(probe_duration(Path(s.clip_path)) or (s.duration_sec or 4)))) for s in ready_scenes],
+                master,
+                (720, 1280),
+                subtitle_style=sub_style,
+            )
+            audio_cfg = load_episode_audio_settings(episode.series_id, episode.id)
+            if audio_cfg.get("bgm_mood", "none") != "none":
+                mix_bgm_ducking(
+                    master,
+                    master,
+                    str(audio_cfg["bgm_mood"]),
+                    float(audio_cfg.get("bgm_volume", 0.16)),
+                    bool(audio_cfg.get("auto_duck", True)),
+                    custom_bgm_path=folder / "custom_bgm.mp3",
+                )
+            export_ratios(master, out_4_5, out_16_9)
+        except Exception as exc:
+            msg = f"ประกอบวิดีโอไม่สำเร็จ ({exc.__class__.__name__}: {str(exc)[:120]})"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=500)
+            flash(request, msg, "danger")
+            return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+
+        episode.final_video_9_16 = str(master)
+        episode.final_video_4_5 = str(out_4_5)
+        episode.final_video_16_9 = str(out_16_9)
+        episode.status = "ready"
+        db.commit()
+
+        rel_m = _rel(str(master))
+        video_url = f"/media/{rel_m}?v={int(time.time())}" if rel_m else ""
+        if wants_json:
+            return JSONResponse({
+                "ok": True,
+                "clip_count": len(clips),
+                "video_url": video_url,
+            })
+        flash(request, f"ประกอบวิดีโอใหม่จาก {len(clips)} ฉากเสร็จเรียบร้อยแล้ว (9:16 · 4:5 · 16:9 พร้อมดาวน์โหลด)", "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
     finally:
         db.close()

@@ -735,7 +735,7 @@
         const res = await fetch(url, { method: "POST", body: fd, credentials: "same-origin" });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) {
-          if (meta) meta.textContent = `❌ ${data.error || "สร้างเสียงไม่สำเร็จ"}`;
+          if (meta) meta.textContent = `ไม่สำเร็จ: ${data.error || "สร้างเสียงไม่สำเร็จ"}`;
           return;
         }
         if (audio) {
@@ -743,9 +743,9 @@
           audio.style.display = "inline-block";
           audio.play().catch(() => {});
         }
-        if (meta) meta.textContent = `✓ ${data.provider || "tts"} · ${data.duration_s || 0}s`;
+        if (meta) meta.textContent = `${data.provider_label || data.provider || "tts"} · ${data.duration_s || 0}s`;
       } catch (_err) {
-        if (meta) meta.textContent = "❌ เชื่อมต่อไม่สำเร็จ";
+        if (meta) meta.textContent = "เชื่อมต่อไม่สำเร็จ";
       } finally {
         btn.disabled = false;
         btn.textContent = orig;
@@ -801,6 +801,66 @@
     });
   }
 
+  /* ── Per-Scene Re-Gen Voice & Re-Mix (.js-regen-voice-form) ──────────── */
+  document.querySelectorAll(".js-regen-voice-form").forEach((form) => {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const sid = form.dataset.scene;
+      const btn = form.querySelector('button[type="submit"]');
+      const meta = document.getElementById(`regen-voice-meta-${sid}`);
+      const audio = document.getElementById(`voice-audio-${sid}`);
+      const video = document.getElementById(`scene-video-${sid}`);
+      const isTh = document.documentElement.lang === "th";
+      const orig = btn ? btn.textContent : "";
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = isTh ? "กำลังเจนเสียง..." : "Generating...";
+      }
+      if (meta) meta.textContent = "";
+      try {
+        const fd = new FormData(form);
+        const dlgEl = document.getElementById(`dlg-${sid}`);
+        if (dlgEl && dlgEl.value) fd.set("dialogue_text", dlgEl.value);
+        const spkEl = document.getElementById(`spk-${sid}`);
+        if (spkEl && spkEl.value) fd.set("speaker_character_id", spkEl.value);
+        const res = await fetch(form.action, {
+          method: "POST",
+          body: fd,
+          headers: { Accept: "application/json" },
+          credentials: "same-origin",
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          if (meta) meta.textContent = data.error || (isTh ? "สร้างเสียงไม่สำเร็จ" : "Voice generation failed");
+          return;
+        }
+        const bust = `?v=${Date.now()}`;
+        if (audio && data.audio_url) {
+          audio.src = data.audio_url.includes("?") ? data.audio_url : data.audio_url + bust;
+          audio.style.display = "inline-block";
+          audio.play().catch(() => {});
+        }
+        if (video && data.clip_url) {
+          video.src = data.clip_url.includes("?") ? data.clip_url : data.clip_url + bust;
+          video.load();
+        }
+        if (meta) {
+          const prov = data.provider_label || data.provider || "tts";
+          const dur = data.duration_s ? ` · ${data.duration_s}s` : "";
+          const mix = data.remixed ? (isTh ? " · ใส่คลิปแล้ว" : " · remixed") : "";
+          meta.textContent = `${prov}${dur}${mix}`;
+        }
+      } catch (_err) {
+        if (meta) meta.textContent = isTh ? "เชื่อมต่อไม่สำเร็จ" : "Connection error";
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = orig;
+        }
+      }
+    });
+  });
+
   /* ── Storyboard Image Preview (.btn-gen-storyboard-img) ──────────────── */
   document.querySelectorAll(".btn-gen-storyboard-img").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -820,7 +880,7 @@
         const res = await fetch(url, { method: "POST", body: fd, credentials: "same-origin" });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok || !data.image_url) {
-          if (meta) meta.textContent = `❌ ${data.error || "สร้างภาพไม่สำเร็จ"}`;
+          if (meta) meta.textContent = `ไม่สำเร็จ: ${data.error || "สร้างภาพไม่สำเร็จ"}`;
           return;
         }
         if (img) {
@@ -829,9 +889,9 @@
           img.src = data.image_url;
           img.style.display = "block";
         }
-        if (meta) meta.textContent = `✓ ${data.note || "สร้างภาพ Storyboard แล้ว"}`;
+        if (meta) meta.textContent = `${data.note || "สร้างภาพ Storyboard แล้ว"}`;
       } catch (_err) {
-        if (meta) meta.textContent = "❌ เชื่อมต่อไม่สำเร็จ";
+        if (meta) meta.textContent = "เชื่อมต่อไม่สำเร็จ";
       } finally {
         btn.disabled = false;
         btn.textContent = orig;

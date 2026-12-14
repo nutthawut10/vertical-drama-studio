@@ -38,8 +38,11 @@
   @media (max-width:420px){
     .studio-header,.wx-toolbar{gap:8px}
     .studio-header > .row,.wx-toolbar > .row{width:100%}
-    .studio-header select,.wx-player-bar select{max-width:100%}
+    .studio-header select,.wx-player-bar select,.sc-clip-editor select,.sc-clip-editor input{max-width:100%;min-width:0}
   }
+  .sc-clip-editor .panel-body{display:grid;gap:12px;padding:12px}
+  .sc-clip-editor .sc-ce-block{display:grid;gap:8px}
+  .sc-clip-editor .sc-ce-divider{border-top:1px solid var(--ios-line);padding-top:10px}
 </style>
 <nav aria-label="เส้นทางนำทาง" style="margin:0 0 6px">
   <p class="tiny" style="margin:0"><a href="/studio/series/{{ episode.series.id }}">← กลับไปที่ {{ episode.series.title }}</a></p>
@@ -136,7 +139,13 @@
         <span class="badge" style="background:var(--ios-blue-soft);color:var(--ios-blue)" title="ประมาณการเวลาเรนเดอร์ GPU เฉพาะฉากที่อนุมัติแล้วและยังไม่เสร็จ">ETA ~{{ render_eta_min }} นาที ({{ pending_shots }} ช็อต)</span>
       {% endif %}
     </div>
-    <div class="row" style="gap:6px">
+    <div class="row" style="gap:6px;flex-wrap:wrap">
+      {% if cnt.clips > 0 %}
+      <form method="post" action="/studio/episodes/{{ episode.id }}/reassemble" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn-ios-quiet btn-small" type="submit" {% if is_busy %}disabled{% endif %} title="{{ L('Fast FFmpeg re-assembly of existing scene clips (~10s, no GPU)', 'รวมคลิปฉากที่มีอยู่เป็นวิดีโอเต็มตอนใหม่ทันที (~10 วิ ไม่ต้องเรนเดอร์ GPU ใหม่)') }}">{{ L('Re-Assemble Video (~10s)', 'ประกอบวิดีโอใหม่ (เร็ว ~10 วิ)') }}</button>
+      </form>
+      {% endif %}
       <form method="post" action="/studio/episodes/{{ episode.id }}/storyboard" style="margin:0">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="btn-ios-quiet btn-small" type="submit" {% if not scenes or is_busy %}disabled{% endif %}>สร้าง Storyboard ด้วย AI</button>
@@ -572,7 +581,7 @@
 
       {% if clip_rel %}
         <div class="sc-media-preview">
-          <video controls preload="none" playsinline aria-label="Scene {{ scene.scene_order }}" src="/media/{{ clip_rel }}"></video>
+          <video id="scene-video-{{ scene.id }}" controls preload="none" playsinline aria-label="Scene {{ scene.scene_order }}" src="/media/{{ clip_rel }}"></video>
         </div>
       {% endif %}
 
@@ -615,17 +624,101 @@
       {% endif %}
 
       {% set vers = (scene_versions|default({})).get(scene.id) %}
-      {% if vers %}
-        <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/restore-version" class="row" style="gap:6px;margin:0 0 10px;align-items:center;flex-wrap:wrap">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <select name="version_name" aria-label="Clip version" style="width:auto;max-width:100%;min-width:0;padding:4px 8px;font-size:11.5px">
-            {% for v in vers %}
-              <option value="{{ v.name }}">{{ L('Version', 'เวอร์ชัน') }} {{ v.label }} ({{ v.size_mb }} MB)</option>
-            {% endfor %}
-          </select>
-          <button class="btn-ios-quiet btn-small" type="submit">{{ L('Restore Clip', 'กู้คืนคลิปเดิม') }}</button>
-        </form>
-      {% endif %}
+      {% set ce_voices = voice_options if (voice_options is defined and voice_options) else [
+        ('th-female-lead', 'ไทย หญิง · นางเอกอบอุ่น-คมชัด (Persona)', 'th'),
+        ('th-female-rival', 'ไทย หญิง · ตัวร้ายเฉียบคม-เยือกเย็น (Persona)', 'th'),
+        ('th-female-soft', 'ไทย หญิง · อ่อนหวาน-นุ่มนวล (Persona)', 'th'),
+        ('th-male-lead', 'ไทย ชาย · พระเอกสุขุม-อบอุ่น (Persona)', 'th'),
+        ('th-male-patriarch', 'ไทย ชาย · ผู้อาวุโสทุ้ม-ทรงอำนาจ (Persona)', 'th'),
+        ('th-male-rival', 'ไทย ชาย · ตัวร้ายเจ้าเล่ห์-คม (Persona)', 'th'),
+        ('google-kore', 'ไทย หญิง · Google Gemini Kore', 'th'),
+        ('google-leda', 'ไทย หญิง · Google Gemini Leda', 'th'),
+        ('google-aoede', 'ไทย หญิง · Google Gemini Aoede', 'th'),
+        ('th-TH-PremwadeeNeural', 'ไทย หญิง · Premwadee', 'th'),
+        ('th-TH-NiwatNeural', 'ไทย ชาย · Niwat', 'th'),
+        ('en-US-JennyNeural', 'English Female · Jenny', 'en'),
+        ('en-US-GuyNeural', 'English Male · Guy', 'en')
+      ] %}
+      <details class="compact-panel sc-clip-editor" style="margin:0 0 10px;box-shadow:none">
+        <summary style="padding:8px 12px;font-size:12.5px">{{ L('Edit Clip & Re-Gen Voice', 'ตัดต่อคลิป & พากย์เสียงใหม่ (Edit Clip / Re-Gen Voice)') }}</summary>
+        <div class="panel-body">
+          <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/regen-voice-remix" class="sc-ce-block js-regen-voice-form" data-scene="{{ scene.id }}" data-no-loading>
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <div class="row" style="justify-content:space-between;gap:6px;flex-wrap:wrap">
+              <strong style="font-size:12.5px">{{ L('Re-Gen Voice & Re-Mix', 'พากย์เสียงใหม่ & ใส่คลิปทันที') }}</strong>
+              <span id="regen-voice-meta-{{ scene.id }}" class="tiny"></span>
+            </div>
+            <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+              <div class="field" style="margin:0;flex:1 1 180px;min-width:0">
+                <label for="vo-{{ scene.id }}" class="tiny">{{ L('Voice Override (optional)', 'เลือกเสียงพากย์แทน (ไม่บังคับ)') }}</label>
+                <select id="vo-{{ scene.id }}" name="voice_override" style="font-size:12px;padding:5px 8px">
+                  <option value="">{{ L('Character default voice', 'ใช้เสียงประจำตัวละคร (ค่าเริ่มต้น)') }}</option>
+                  {% for vid, vlbl, _vlang in ce_voices %}
+                    <option value="{{ vid }}">{{ vlbl }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <button class="btn-ios-primary btn-small" type="submit">{{ L('Re-Gen Voice & Mix', 'เจนเสียงใหม่ & ใส่คลิป') }}</button>
+            </div>
+            <p class="tiny" style="margin:0">{{ L('Generates fresh audio with your active Voice Target and remixes it into the rendered clip automatically.', 'สร้างเสียงพากย์ใหม่ตามระบบเสียงที่ตั้งไว้ และผสมลงคลิปเดิมทันทีโดยไม่ต้องเรนเดอร์ภาพใหม่') }}</p>
+          </form>
+
+          <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/edit-clip" class="sc-ce-block sc-ce-divider">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <div class="row" style="justify-content:space-between;gap:6px;flex-wrap:wrap">
+              <strong style="font-size:12.5px">{{ L('Trim / Speed / Volume', 'ตัดต่อความยาว / ความเร็ว / ความดัง') }}</strong>
+              {% if not clip_rel %}<span class="badge gray">{{ L('Render clip first', 'ต้องเรนเดอร์คลิปก่อน') }}</span>{% endif %}
+            </div>
+            <div class="grid-2" style="gap:8px">
+              <div class="field" style="margin:0;min-width:0">
+                <label for="ts-{{ scene.id }}" class="tiny">{{ L('Trim Start (s)', 'วินาทีเริ่ม (trim_start)') }}</label>
+                <input id="ts-{{ scene.id }}" name="trim_start" type="number" step="0.1" min="0" value="0" {% if not clip_rel %}disabled{% endif %} style="font-size:12px;padding:5px 8px">
+              </div>
+              <div class="field" style="margin:0;min-width:0">
+                <label for="te-{{ scene.id }}" class="tiny">{{ L('Trim End (s, 0 = full)', 'วินาทีจบ (0 = ไม่ตัดท้าย)') }}</label>
+                <input id="te-{{ scene.id }}" name="trim_end" type="number" step="0.1" min="0" value="0" {% if not clip_rel %}disabled{% endif %} style="font-size:12px;padding:5px 8px">
+              </div>
+              <div class="field" style="margin:0;min-width:0">
+                <label for="spd-{{ scene.id }}" class="tiny">{{ L('Speed', 'ความเร็ว') }}</label>
+                <select id="spd-{{ scene.id }}" name="speed" {% if not clip_rel %}disabled{% endif %} style="font-size:12px;padding:5px 8px">
+                  <option value="0.75">0.75x</option>
+                  <option value="0.9">0.9x</option>
+                  <option value="1.0" selected>1.0x</option>
+                  <option value="1.15">1.15x</option>
+                  <option value="1.25">1.25x</option>
+                  <option value="1.5">1.5x</option>
+                </select>
+              </div>
+              <div class="field" style="margin:0;min-width:0">
+                <label for="vol-{{ scene.id }}" class="tiny">{{ L('Volume', 'ระดับเสียง') }}</label>
+                <select id="vol-{{ scene.id }}" name="volume_db" {% if not clip_rel %}disabled{% endif %} style="font-size:12px;padding:5px 8px">
+                  <option value="-6">-6 dB</option>
+                  <option value="-3">-3 dB</option>
+                  <option value="0" selected>0 dB</option>
+                  <option value="3">+3 dB</option>
+                  <option value="6">+6 dB</option>
+                </select>
+              </div>
+            </div>
+            <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <span class="tiny">{{ L('Previous version is archived automatically before editing.', 'ระบบสำรองคลิปเดิมให้อัตโนมัติก่อนตัดต่อ สามารถกู้คืนได้ทุกเมื่อ') }}</span>
+              <button class="btn-ios-primary btn-small" type="submit" {% if not clip_rel %}disabled title="{{ L('Render this scene first to edit its clip', 'ต้องเรนเดอร์คลิปฉากนี้ก่อนจึงจะตัดต่อได้') }}"{% endif %}>{{ L('Edit Clip', 'ตัดต่อคลิป') }}</button>
+            </div>
+          </form>
+
+          {% if vers %}
+          <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/restore-version" class="row sc-ce-divider" style="gap:6px;margin:0;align-items:center;flex-wrap:wrap">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <select name="version_name" aria-label="Clip version" style="width:auto;max-width:100%;min-width:0;padding:4px 8px;font-size:11.5px">
+              {% for v in vers %}
+                <option value="{{ v.name }}">{{ L('Version', 'เวอร์ชัน') }} {{ v.label }} ({{ v.size_mb }} MB)</option>
+              {% endfor %}
+            </select>
+            <button class="btn-ios-quiet btn-small" type="submit">{{ L('Restore Clip', 'กู้คืนคลิปเดิม') }}</button>
+          </form>
+          {% endif %}
+        </div>
+      </details>
 
       <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}" class="sc-form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
