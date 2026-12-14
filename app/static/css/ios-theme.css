@@ -1075,13 +1075,13 @@ body.modal-open { overflow: hidden; }
   .btn-ios-primary, .btn-danger-solid, .nav-links a, .nav-toggle { min-height: 44px; }
   .nav-toggle { width: 44px; height: 44px; }
   input, select, textarea { font-size: 16px; }
-  .studio-header, .studio-header .row, .wx-toolbar, .char-row {
+  .studio-header, .char-row {
     flex-direction: column;
     align-items: stretch;
   }
-  .studio-header .row > form,
-  .studio-header .row > form > button,
-  .studio-header .row > a { width: 100%; }
+  .wx-toolbar {
+    gap: 8px;
+  }
   #preview-frame, .phone {
     width: 100%;
     max-width: 100% !important;
@@ -2237,6 +2237,90 @@ html[data-theme="dark"] .btn-ios-primary:hover:not(:disabled) {
   .sc-meta-grid { grid-template-columns: 1fr; }
 }
 
+/* ── Clean Studio Workspace Header (Desktop + Fold 7 Cover/Unfolded) ──── */
+.sh-compute-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+}
+.sh-compute-seg {
+  display: inline-grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 3px;
+  padding: 3px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--ios-input-bg);
+  border: 1px solid var(--ios-line);
+  max-width: 100%;
+}
+.sh-seg-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ios-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  min-height: 28px;
+  line-height: 1.1;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.sh-seg-btn:hover { color: var(--ios-text); }
+.sh-seg-btn.is-active {
+  background: var(--ios-text);
+  color: var(--ios-surface);
+}
+.sh-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+}
+.sh-meta-row .badge {
+  width: auto;
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+.sh-hook {
+  margin: 6px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.sh-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.sh-actions form { margin: 0; }
+.sh-render-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+.sh-quality-sel {
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
 /* ── Global Anti-Overflow & Galaxy Z Fold 7 Responsive System ───────────── */
 html, body {
   overflow-x: clip;
@@ -2246,6 +2330,56 @@ html, body {
   min-width: 0;
 }
 
+/* Mobile & Galaxy Z Fold 7 Cover Screen (<= 640px) */
+@media (max-width: 640px) {
+  .sh-compute-seg {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+  }
+  .sh-seg-btn {
+    padding: 5px 4px;
+    font-size: 11px;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sh-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+  }
+  .sh-actions .sh-act-half,
+  .sh-actions .sh-act-full,
+  .sh-actions .sh-render-form {
+    width: 100%;
+    min-width: 0;
+  }
+  .sh-actions .sh-act-full,
+  .sh-actions .sh-render-form {
+    grid-column: 1 / -1;
+  }
+  .sh-actions .sh-render-form {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .sh-actions button,
+  .sh-actions .wx-kill {
+    width: 100%;
+    min-height: 36px;
+    justify-content: center;
+    font-size: 12.5px;
+    padding: 6px 10px;
+  }
+  .sh-quality-sel {
+    width: 100% !important;
+    min-height: 36px;
+    font-size: 12.5px;
+  }
+}
+
 /* Galaxy Z Fold 7 — Cover Screen (Folded: 360px–440px, tall 21:9) */
 @media (max-width: 440px) {
   :root { --nav-h: 52px; }
@@ -2253,17 +2387,13 @@ html, body {
   .page { padding: 12px 0 calc(86px + env(safe-area-inset-bottom, 0px)); }
   .ios-navbar { padding: 0 10px; gap: 6px; min-height: 52px; }
   .brand { font-size: 14px; white-space: nowrap; }
-  .colab-pill { padding: 3px 8px; font-size: 11px; max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .colab-pill { padding: 3px 8px; font-size: 11px; max-width: 114px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lang-switch { padding: 2px; font-size: 11px; }
 
   .studio-header { gap: 10px; }
   .studio-header h1 { font-size: 20px; line-height: 1.25; }
-  .studio-header > .row,
-  .studio-header form.row { width: 100%; }
-  .studio-header select,
-  .studio-header input { width: 100% !important; max-width: 100%; min-height: 38px; font-size: 13px; }
-  .studio-header button,
-  .studio-header a.btn-small { min-height: 36px; flex: 1 1 auto; justify-content: center; }
+  .sh-compute-bar .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sh-meta-row .badge { font-size: 11px; padding: 2px 8px; }
 
   .grid-2, .grid-3, .grid-4, .video-grid, .sc-meta-grid {
     grid-template-columns: 1fr !important;

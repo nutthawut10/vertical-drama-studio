@@ -536,9 +536,18 @@
         if (!data || typeof data !== "object") return;
         if (data.online) {
           const info = String(data.gpu_info || "");
-          const tier =
-            data.gpu_tier ||
-            (/A100/i.test(info) ? "A100" : /L4/i.test(info) ? "L4" : /T4/i.test(info) ? "T4" : "GPU");
+          const rawTier = String(data.gpu_tier || "").trim();
+          let tier = rawTier;
+          if (!tier || tier.length > 13) {
+            const prefix = /cluster|2x/i.test(rawTier) ? "2x " : (/vast/i.test(rawTier) ? "Vast " : (/colab/i.test(rawTier) ? "Colab " : ""));
+            const chip = /5090/i.test(info + " " + rawTier) ? "5090"
+              : (/4090/i.test(info + " " + rawTier) ? "4090"
+              : (/H100/i.test(info + " " + rawTier) ? "H100"
+              : (/A100/i.test(info + " " + rawTier) ? "A100"
+              : (/L4/i.test(info + " " + rawTier) ? "L4"
+              : (/T4/i.test(info + " " + rawTier) ? "T4" : "GPU")))));
+            tier = `${prefix}${chip}`.trim();
+          }
           colabPill.innerHTML = `<span class="status-dot" aria-hidden="true"></span>${tier}`;
           colabPill.classList.add("is-online");
           colabPill.classList.remove("is-offline");
