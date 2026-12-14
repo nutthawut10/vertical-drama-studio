@@ -24,7 +24,7 @@ _IMAGE_TARGET_ROUTE: dict[str, tuple[str, str, str]] = {
     # image_target -> (target_backend, model, keyframe_engine)
     "vast_flux_pulid": ("vast", "flux1-dev-pulid", "flux1-dev-pulid"),
     "vast_flux_faceid": ("vast", "flux1-dev-faceid", "flux1-dev-faceid"),
-    "gateway_imagen": ("auto", "imagen-3", "gateway-imagen"),
+    "gateway_imagen": ("gateway_imagen", "gemini-2.5-flash-image", "gateway-imagen"),
     "colab_gpu": ("colab", "sdxl-turbo", "colab-gpu"),
 }
 
@@ -116,8 +116,9 @@ def generate_storyboard_image(
 
     gw_origin = (origin or settings.ai_gateway_url).rstrip("/")
     norm_target, target_backend, model, kf_engine = resolve_image_route(image_target)
-    ref_b64 = _encode_ref_portrait(reference_image_path) if norm_target in ("vast_flux_pulid", "vast_flux_faceid", "colab_gpu") else ""
+    ref_b64 = _encode_ref_portrait(reference_image_path)
 
+    first_timeout = 30 if target_backend in ("vast", "colab") else 60
     status, body, err = _post_storyboard_once(
         api_key=secret,
         origin=gw_origin,
@@ -128,21 +129,23 @@ def generate_storyboard_image(
         model=model,
         keyframe_engine=kf_engine,
         ref_b64=ref_b64,
+        timeout=first_timeout,
     )
 
     used_fallback = False
-    if status in (502, 503, 504) and target_backend != "auto":
-        # Pinned GPU (Vast.ai or Colab) is offline/unreachable -> fallback to Gateway auto (e.g. Imagen / other online node)
+    if status in (502, 503, 504) and target_backend != "gateway_imagen":
+        # Pinned GPU (Vast.ai or Colab) timed out or offline -> fast fallback to Gemini Imagen Cloud (with face ref!)
         status2, body2, err2 = _post_storyboard_once(
             api_key=secret,
             origin=gw_origin,
             prompt=clean_prompt,
             aspect_ratio=aspect_ratio,
             image_target="gateway_imagen",
-            target_backend="auto",
-            model="imagen-3",
+            target_backend="gateway_imagen",
+            model="gemini-2.5-flash-image",
             keyframe_engine="gateway-imagen",
-            ref_b64="",
+            ref_b64=ref_b64,
+            timeout=60,
         )
         if status2 == 200 and body2 and str(body2.get("image_base64") or "").strip():
             status, body, err = status2, body2, ""
