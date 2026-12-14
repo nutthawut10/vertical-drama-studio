@@ -1,0 +1,148 @@
+{% set c_prefs = compute_prefs|default({'backend': 'auto'}) %}
+{% set c_mode = c_prefs.get('backend', 'auto') %}
+{% set v_info = vast_info|default({}) %}
+{% set fx = v_info.get('usd_thb_rate', 34.5) or 34.5 %}
+{% set back_url = compute_back|default('/dashboard') %}
+<section class="ios-card mt-16" aria-label="Compute Engine" style="padding:16px 18px">
+  <div class="row" style="justify-content:space-between;gap:10px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--ios-line)">
+    <div>
+      <strong style="font-size:15px">{{ L('Video Compute Engine', 'เลือกเครื่องประมวลผลวิดีโอ (GPU)') }}</strong>
+      <p class="tiny" style="margin:2px 0 0">
+        {% if c_mode == 'auto' %}
+          {{ L('Auto mode: uses Vast.ai Cloud GPU when online, falls back to Colab Pro+.', 'โหมดอัตโนมัติ: ใช้ Vast.ai Cloud ก่อนหากออนไลน์ แล้วสลับไป Colab Pro+ อัตโนมัติ') }}
+        {% elif c_mode == 'vast' %}
+          {{ L('Vast.ai mode: routes all video renders to Vast.ai Cloud GPU.', 'โหมด Vast.ai: ส่งงานเรนเดอร์วิดีโอทั้งหมดไปที่ Vast.ai GPU Cloud') }}
+        {% else %}
+          {{ L('Colab mode: routes all video renders to Colab Pro+ worker.', 'โหมด Colab: ส่งงานเรนเดอร์วิดีโอทั้งหมดไปที่ Colab Pro+') }}
+        {% endif %}
+      </p>
+    </div>
+    <form method="post" action="/settings/compute" class="row" style="margin:0;gap:4px;flex-wrap:wrap" aria-label="Select GPU backend">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="back" value="{{ back_url }}">
+      <button type="submit" name="backend" value="auto" class="btn-small {% if c_mode == 'auto' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">{{ L('Auto', 'อัตโนมัติ') }}</button>
+      <button type="submit" name="backend" value="colab" class="btn-small {% if c_mode == 'colab' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">Colab Pro+</button>
+      <button type="submit" name="backend" value="vast" class="btn-small {% if c_mode == 'vast' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">Vast.ai Cloud</button>
+    </form>
+  </div>
+
+  <div class="grid-2 mt-12" style="gap:12px">
+    <div style="border:1px solid var(--ios-line);border-radius:12px;padding:12px 14px;background:var(--ios-input-bg)">
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <strong style="font-size:13.5px">Colab Pro+</strong>
+          <code style="font-size:11px">{{ gateway.node_name }}</code>
+        </div>
+        {% if not gateway.configured %}
+          <span class="badge orange">{{ L('Key missing', 'ยังไม่มีคีย์') }}</span>
+        {% elif gateway.online %}
+          <span class="badge green">Online</span>
+        {% elif gateway.wake_status == 'waking' %}
+          <span class="badge orange">{{ L('Starting...', 'กำลังปลุก...') }}</span>
+        {% else %}
+          <span class="badge gray">Offline</span>
+        {% endif %}
+      </div>
+      <div class="tiny mt-8" style="min-height:20px">
+        {% if gateway.online %}
+          {{ gateway.gpu_info or 'GPU Ready' }}{% if gateway.vram_total_mb %} · VRAM {{ gateway.vram_used_mb }}/{{ gateway.vram_total_mb }} MB{% endif %}
+        {% else %}
+          {{ L('Free / Pro+ notebook worker via AI Gateway.', 'เครื่อง Colab Pro+ เชื่อมต่อผ่าน AI Gateway') }}
+        {% endif %}
+        {% if gateway.queued_jobs %} · {{ gateway.queued_jobs }} {{ L('queued', 'งานในคิว') }}{% endif %}
+      </div>
+      <div class="row mt-12" style="gap:6px;flex-wrap:wrap">
+        {% if gateway.configured %}
+          <form method="post" action="/settings/colab/refresh" style="margin:0">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back_url }}">
+            <button class="btn-ios-quiet btn-small" type="submit">{{ L('Refresh', 'เช็กสถานะ') }}</button>
+          </form>
+          {% if gateway.online %}
+            <form method="post" action="/settings/colab/stop" style="margin:0" data-confirm="{{ L('Put the Colab worker to sleep now?', 'หยุดพักเครื่อง Colab ตอนนี้หรือไม่?') }}" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back_url }}">
+              <button class="btn-ios-danger btn-small" type="submit">{{ L('Sleep', 'หยุดพัก') }}</button>
+            </form>
+          {% else %}
+            <form method="post" action="/settings/colab/start" style="margin:0">
+              <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back_url }}">
+              <button class="btn-ios-primary btn-small" type="submit">{{ L('Wake Colab', 'ปลุกเครื่อง') }}</button>
+            </form>
+          {% endif %}
+        {% endif %}
+        <a class="btn-ios-quiet btn-small" href="{{ gateway.colab_notebook_url or (ai_gateway_url ~ '/#nodes') }}" target="_blank" rel="noopener">{{ L('Open Colab ↗', 'เปิด Colab ↗') }}</a>
+      </div>
+    </div>
+
+    <div style="border:1px solid var(--ios-line);border-radius:12px;padding:12px 14px;background:var(--ios-input-bg)">
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <strong style="font-size:13.5px">Vast.ai GPU Cloud</strong>
+          {% if v_info.get('target_gpu') %}<code style="font-size:11px">{{ v_info.target_gpu }}</code>{% endif %}
+        </div>
+        {% if v_info.get('vast_online') %}
+          <span class="badge green">Online · {{ v_info.vast_gpu or 'GPU' }}</span>
+        {% elif v_info.get('configured') %}
+          <span class="badge gray">{{ L('Standby', 'พร้อมเช่า') }}</span>
+        {% else %}
+          <span class="badge orange">{{ L('Not configured', 'ยังไม่ตั้งค่า') }}</span>
+        {% endif %}
+      </div>
+      <div class="tiny mt-8" style="min-height:20px">
+        {% if v_info.get('configured') %}
+          {% set bal = v_info.get('balance_usd') %}
+          {% if bal is not none %}
+            {{ L('Balance', 'ยอดเงิน') }}: <strong>${{ '%.2f'|format(bal) }}</strong> (฿{{ '%.0f'|format(bal * fx) }})
+          {% endif %}
+          {% set offer = v_info.get('cheapest_offer') %}
+          {% if offer %}
+            {% if bal is not none %} · {% endif %}{{ L('Best', 'ถูกสุด') }}: {{ offer.gpu_name }} ${{ '%.2f'|format(offer.dph_total) }}/hr (฿{{ '%.0f'|format(offer.dph_total * fx) }}/{{ L('hr', 'ชม.') }})
+          {% endif %}
+        {% else %}
+          {{ L('Configure Vast.ai API key on ai.nutthawut.dev/#vast to launch on-demand GPUs.', 'ตั้งค่า Vast.ai API Key ที่ ai.nutthawut.dev/#vast เพื่อเปิดเช่า GPU ได้ทันที') }}
+        {% endif %}
+      </div>
+      {% set v_insts = v_info.get('instances') or [] %}
+      {% if v_insts %}
+      <div class="mt-8" style="display:grid;gap:6px">
+        {% for inst in v_insts[:3] %}
+        {% set st = (inst.get('actual_status') or inst.get('status_msg') or 'unknown')|lower %}
+        <div class="row" style="justify-content:space-between;gap:6px;padding:6px 8px;border-radius:8px;background:var(--ios-card,#fff);border:1px solid var(--ios-line)">
+          <div class="tiny" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            <strong>#{{ inst.id }}</strong> {{ inst.gpu_name or 'GPU' }}
+            <span class="badge {% if st == 'running' %}green{% elif st in ['loading', 'starting'] %}orange{% else %}gray{% endif %}" style="margin-left:4px">{{ st }}</span>
+            {% if inst.dph_total %} · ${{ '%.2f'|format(inst.dph_total) }}/hr{% endif %}
+          </div>
+          <div class="row" style="gap:4px">
+            {% if st == 'running' %}
+              <form method="post" action="/settings/vast/instances/{{ inst.id }}/stop" style="margin:0">
+                <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back_url }}">
+                <button class="btn-ios-quiet btn-small" type="submit" style="padding:3px 8px;font-size:11px">{{ L('Stop', 'หยุด') }}</button>
+              </form>
+            {% else %}
+              <form method="post" action="/settings/vast/instances/{{ inst.id }}/start" style="margin:0">
+                <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back_url }}">
+                <button class="btn-ios-primary btn-small" type="submit" style="padding:3px 8px;font-size:11px">{{ L('Start', 'เปิด') }}</button>
+              </form>
+            {% endif %}
+            <form method="post" action="/settings/vast/instances/{{ inst.id }}/destroy" style="margin:0" data-confirm="{{ L('Destroy Vast.ai instance #' ~ inst.id ~ '? This stops billing permanently.', 'ทำลายเครื่อง Vast.ai #' ~ inst.id ~ ' ถาวรหรือไม่? (หยุดคิดเงินทันที)') }}" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back_url }}">
+              <button class="btn-ios-danger btn-small" type="submit" style="padding:3px 8px;font-size:11px">{{ L('Destroy', 'ลบเครื่อง') }}</button>
+            </form>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      <div class="row mt-12" style="gap:6px;flex-wrap:wrap">
+        {% if v_info.get('configured') %}
+          {% set offer = v_info.get('cheapest_offer') %}
+          <form method="post" action="/settings/vast/launch" style="margin:0" data-confirm="{% if offer %}{{ L('Launch cheapest Vast.ai GPU (' ~ offer.gpu_name ~ ' at $' ~ ('%.2f'|format(offer.dph_total)) ~ '/hr)?', 'เปิดเช่า Vast.ai GPU ที่ถูกที่สุด (' ~ offer.gpu_name ~ ' ~฿' ~ ('%.0f'|format(offer.dph_total * fx)) ~ '/ชม.) หรือไม่?') }}{% else %}{{ L('Launch cheapest Vast.ai GPU now?', 'เปิดเช่าเครื่อง Vast.ai GPU ที่ถูกที่สุดตอนนี้หรือไม่?') }}{% endif %}">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="{{ back_url }}">
+            <button class="btn-ios-primary btn-small" type="submit">{{ L('Launch Cheapest GPU', 'เปิดเช่า GPU ถูกสุด') }}</button>
+          </form>
+        {% endif %}
+        <a class="btn-ios-quiet btn-small" href="{{ ai_gateway_url }}/#vast" target="_blank" rel="noopener">{{ L('Manage Vast.ai ↗', 'จัดการ Vast.ai ↗') }}</a>
+      </div>
+    </div>
+  </div>
+</section>

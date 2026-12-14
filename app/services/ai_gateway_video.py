@@ -114,7 +114,7 @@ def enhance_prompt_via_gateway(
         f"{motion_rule}"
         "No subtitles, no text on screen, no markdown. Output the English prompt only."
     )
-    for model_name in ("gemini-2.5-flash", "openai/gpt-oss-120b", "auto"):
+    for model_name in ("gemini-3-flash-preview", "gemini-2.5-flash", "openai/gpt-oss-120b", "auto"):
         try:
             resp = httpx.post(
                 f"{origin.rstrip('/')}/v1/chat/completions",
@@ -229,6 +229,7 @@ def _generate_single_shot(
     poll_interval_sec: int,
     reference_image_b64: str = "",
     quality: str = "ss_cinema",
+    target_backend: str = "auto",
     cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[bool, str, str, bool]:
     """คืน (ok, message, job_id, retryable)."""
@@ -248,6 +249,7 @@ def _generate_single_shot(
         "decode_noise_scale": 0.025,
         "negative_prompt": NEGATIVE_PROMPT_DEFAULT,
         "enhance_prompt": False,
+        "target_backend": target_backend if target_backend in ("auto", "colab", "vast") else "auto",
     }
     if seed is not None:
         payload["seed"] = int(seed)
@@ -366,6 +368,7 @@ def try_generate_colab_video(
     on_progress: Callable[[str], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
     chain_frames: bool = True,
+    target_backend: str = "auto",
 ) -> tuple[bool, str]:
     """สร้างวิดีโอระดับ Production ผ่าน ai.nutthawut.dev: I2V, Multi-shot ต่อเนื่อง, Seed lock, Shot resume และ Color grade ครั้งเดียว."""
     api_key = api_key.strip()
@@ -416,6 +419,7 @@ def try_generate_colab_video(
                 poll_interval_sec=poll_interval_sec,
                 reference_image_b64=ref_b64,
                 quality=quality,
+                target_backend=target_backend,
                 cancel_check=cancel_check,
             )
             if ok or not retryable:
@@ -491,6 +495,7 @@ def try_generate_colab_video(
                     reference_image_b64=shot_ref_b64,
                     quality=quality,
                     cancel_check=cancel_check,
+                    target_backend=target_backend,
                 )
                 if ok or not retryable:
                     break

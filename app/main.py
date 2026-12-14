@@ -91,6 +91,7 @@ from app.services.subtitle_style import (
     load_episode_subtitle_style,
     save_episode_subtitle_style,
 )
+from app.services.compute_router import fetch_vast_status, load_compute_prefs
 from app.services.location_bible import list_locations
 from app.services.ops_notify import disk_usage_summary, load_notify_settings
 from app.services.teaser_export import load_export_pack
@@ -263,6 +264,13 @@ def set_language(request: Request, lang: str = "en", next: str = "/"):
 
 
 _GW_CACHE: dict[int, tuple[float, dict]] = {}
+
+
+def _user_gateway_key(db: Session, user: User | None) -> str:
+    if user is None:
+        return ""
+    row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
+    return decrypt_secret(row.encrypted_key) if row else ""
 
 
 def _gateway_status(db: Session, user: User | None, *, force_refresh: bool = False) -> dict:
@@ -914,6 +922,8 @@ def dashboard(request: Request):
             ready_count=ready_count,
             queued_count=queued_count,
             gateway=_gateway_status(db, user),
+            compute_prefs=load_compute_prefs(user.id),
+            vast_info=fetch_vast_status(_user_gateway_key(db, user)),
             platforms=PLATFORM_LABELS,
             disk_info=disk_usage_summary(),
         )
@@ -939,7 +949,7 @@ def vault_page(request: Request):
             cards.append({
                 "provider": provider,
                 "label": {
-                    "ai_gateway": "AI Gateway (LLM + Colab L4)",
+                    "ai_gateway": "AI Gateway (LLM + Colab / Vast.ai GPU)",
                     "gemini": "Google Gemini API (เสียงพากย์ TTS)",
                     "openrouter": "OpenRouter (ปิดใช้งานชั่วคราว)",
                     "elevenlabs": "ElevenLabs (เสียงพากย์)",
@@ -948,7 +958,7 @@ def vault_page(request: Request):
                     "meta": "Meta (Reels)",
                 }.get(provider, provider),
                 "detail": {
-                    "ai_gateway": "วางคีย์ sk-gw-... จาก ai.nutthawut.dev ใช้ทั้งเขียนบท LLM, แปลพรอมป์ และสร้างวิดีโอผ่าน Colab Pro+ L4 ฟรี",
+                    "ai_gateway": "วางคีย์ sk-gw-... จาก ai.nutthawut.dev ใช้ทั้งเขียนบท LLM, พากย์เสียง Pro-TTS และสร้างวิดีโอผ่าน Colab Pro+ หรือ Vast.ai GPU Cloud",
                     "openrouter": "สำรองไว้สำหรับกรณีต้องการเปิดใช้งานภายหลัง (OPENROUTER_ENABLED=true)",
                     "elevenlabs": "ถ้าใส่คีย์ ระบบพากย์ด้วย ElevenLabs ถ้าเว้นว่างจะใช้เสียงไทย Edge-TTS ในเครื่องฟรี",
                     "gemini": "คีย์จาก Google AI Studio ใช้ทำเสียงพากย์ Gemini TTS (เลือกเสียง Google ในหน้าตัวละคร) งานวิดีโอยังใช้ Colab",
@@ -966,6 +976,8 @@ def vault_page(request: Request):
             db,
             cards=cards,
             gateway=_gateway_status(db, user),
+            compute_prefs=load_compute_prefs(user.id),
+            vast_info=fetch_vast_status(_user_gateway_key(db, user)),
             notify_cfg=load_notify_settings(user.id),
         )
     finally:
@@ -1972,6 +1984,8 @@ def workspace(request: Request, episode_id: int):
             pending_shots=pending_shots,
             video_v=video_v,
             gateway=_gateway_status(db, user),
+            compute_prefs=load_compute_prefs(user.id),
+            vast_info=fetch_vast_status(_user_gateway_key(db, user)),
             caption_preview=caption_preview,
             pinned_preview=pinned_preview,
             sub_style=load_episode_subtitle_style(episode.series_id, episode.id),

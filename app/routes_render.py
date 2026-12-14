@@ -188,8 +188,12 @@ def colab_live_status(request: Request):
             return JSONResponse(empty)
 
         secret = decrypt_secret(row.encrypted_key)
-        info = {**empty, "status": "OFFLINE"}
+        info = {**empty, "status": "OFFLINE", "compute_backend": "auto", "vast_online": False, "vast_gpu": "", "active_backend": "none"}
         if secret:
+            from app.services.compute_router import fetch_vast_status, load_compute_prefs
+
+            c_backend = load_compute_prefs(user.id).get("backend", "auto")
+            info["compute_backend"] = c_backend
             try:
                 r = httpx.get(
                     f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/status",
@@ -205,7 +209,7 @@ def colab_live_status(request: Request):
                     gpu_tier = str(body.get("gpu_tier") or "").strip() or (
                         _infer_gpu_tier(gpu_info, vram_total) if online else ""
                     )
-                    info = {
+                    info.update({
                         "online": online,
                         "node_name": str(body.get("node_name") or "colab-video-ads"),
                         "gpu_info": gpu_info,
@@ -214,8 +218,33 @@ def colab_live_status(request: Request):
                         "vram_total_mb": vram_total,
                         "worker_version": str(body.get("worker_version") or ""),
                         "status": str(body.get("status") or ("ONLINE" if online else "OFFLINE")),
-                    }
+                        "active_backend": "colab" if online else "none",
+                    })
             except httpx.HTTPError:
+                pass
+            try:
+                vast = fetch_vast_status(secret)
+                vast_online = bool(vast.get("vast_online"))
+                vast_gpu = str(vast.get("vast_gpu") or "")
+                vast_node = str(vast.get("vast_node") or "")
+                info["vast_online"] = vast_online
+                info["vast_gpu"] = vast_gpu
+                info["vast_node"] = vast_node
+                if c_backend == "vast":
+                    info["online"] = vast_online
+                    info["status"] = "ONLINE" if vast_online else "OFFLINE"
+                    info["node_name"] = vast_node or "vast-gpu"
+                    info["gpu_info"] = vast_gpu
+                    info["gpu_tier"] = f"Vast {vast_gpu}" if vast_online and vast_gpu else ("Vast" if vast_online else "")
+                    info["active_backend"] = "vast" if vast_online else "none"
+                elif c_backend == "auto" and vast_online:
+                    info["online"] = True
+                    info["status"] = "ONLINE"
+                    info["node_name"] = vast_node or "vast-gpu"
+                    info["gpu_info"] = vast_gpu
+                    info["gpu_tier"] = f"Vast {vast_gpu}" if vast_gpu else "Vast"
+                    info["active_backend"] = "vast"
+            except Exception:
                 pass
         with _LIVE_CACHE_LOCK:
             _LIVE_STATUS_CACHE[user.id] = (now, info)

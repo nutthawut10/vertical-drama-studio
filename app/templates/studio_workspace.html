@@ -47,14 +47,26 @@
 <div class="studio-header">
   <div style="min-width:0">
     <h1 style="margin:0;word-break:break-word">{{ episode.title }}</h1>
-    <div class="row mt-8" style="gap:6px">
+    {% set c_mode = (compute_prefs.backend if (compute_prefs is defined and compute_prefs) else 'auto') %}
+    {% set v_on = (vast_info.vast_online if (vast_info is defined and vast_info) else False) %}
+    {% set v_gpu = (vast_info.vast_gpu if (vast_info is defined and vast_info) else '') %}
+    <div class="row mt-8" style="gap:6px;flex-wrap:wrap">
       {% if not gateway.configured %}
-        <span class="badge orange">Colab L4: ยังไม่ใส่คีย์</span>
-      {% elif gateway.online %}
-        <span class="badge green">Colab L4: ออนไลน์</span>
+        <span class="badge orange">{{ L('GPU: Key missing', 'GPU: ยังไม่ใส่คีย์') }}</span>
+      {% elif c_mode == 'vast' %}
+        {% if v_on %}<span class="badge green">Vast.ai: {{ v_gpu or 'Online' }}</span>{% else %}<span class="badge gray">Vast.ai: Offline</span>{% endif %}
+      {% elif c_mode == 'colab' %}
+        {% if gateway.online %}<span class="badge green">Colab: {{ gateway.gpu_info or 'Online' }}</span>{% else %}<span class="badge gray">Colab: Offline</span>{% endif %}
       {% else %}
-        <span class="badge gray">Colab L4: ออฟไลน์</span>
+        {% if v_on %}<span class="badge green">Auto → Vast.ai {{ v_gpu }}</span>{% elif gateway.online %}<span class="badge green">Auto → Colab {{ gateway.gpu_info }}</span>{% else %}<span class="badge gray">GPU: Offline</span>{% endif %}
       {% endif %}
+      <form method="post" action="/settings/compute" class="row" style="margin:0;gap:3px" aria-label="Switch compute backend">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="back" value="/studio/episodes/{{ episode.id }}">
+        <button type="submit" name="backend" value="auto" class="btn-small {% if c_mode == 'auto' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Auto</button>
+        <button type="submit" name="backend" value="colab" class="btn-small {% if c_mode == 'colab' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Colab</button>
+        <button type="submit" name="backend" value="vast" class="btn-small {% if c_mode == 'vast' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Vast.ai</button>
+      </form>
       <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}" id="status-badge">{{ status_labels.get(episode.status, episode.status) }}</span>
       <span class="badge gray">{{ scenes|length }} ฉาก</span>
       {% if episode.cliffhanger_hook %}<span class="tiny" style="overflow:hidden;text-overflow:ellipsis;max-width:min(44ch,100%);white-space:nowrap" title="{{ episode.cliffhanger_hook }}">ปม: {{ episode.cliffhanger_hook }}</span>{% endif %}
@@ -77,7 +89,7 @@
         <option value="production">Production (28 steps)</option>
         <option value="fast">Fast (20 steps)</option>
       </select>
-      <button class="btn-ios-primary btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{{ L('Render Colab', 'เรนเดอร์ Colab') }} GPU</button>
+      <button class="btn-ios-primary btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{% if c_mode == 'vast' %}{{ L('Render Vast.ai GPU', 'เรนเดอร์ Vast.ai GPU') }}{% elif c_mode == 'colab' %}{{ L('Render Colab GPU', 'เรนเดอร์ Colab GPU') }}{% else %}{{ L('Render GPU', 'เรนเดอร์ GPU') }}{% endif %}</button>
     </form>
     {% if is_busy %}
     <form method="post" action="/studio/episodes/{{ episode.id }}/cancel-render" style="margin:0" data-confirm="หยุดการเรนเดอร์ทั้งหมดของตอนนี้?" data-confirm-tone="danger">

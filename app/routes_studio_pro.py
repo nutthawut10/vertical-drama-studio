@@ -1240,3 +1240,107 @@ def export_series_bible_markdown(request: Request, series_id: int):
         )
     finally:
         db.close()
+
+
+@router.post("/settings/compute")
+def save_compute_backend_route(
+    request: Request,
+    backend: str = Form("auto"),
+    back: str = Form("/dashboard"),
+    csrf: str = Form(""),
+):
+    """บันทึกการเลือกเครื่องประมวลผลวิดีโอ (Auto / Colab Pro+ / Vast.ai GPU Cloud)."""
+    from app.i18n import safe_redirect_target
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+    from app.services.compute_router import save_compute_prefs
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        saved = save_compute_prefs(user.id, backend=backend)
+        try:
+            from app.routes_render import _LIVE_CACHE_LOCK, _LIVE_STATUS_CACHE
+            with _LIVE_CACHE_LOCK:
+                _LIVE_STATUS_CACHE.pop(user.id, None)
+        except Exception:
+            pass
+        labels = {
+            "auto": "Auto (Vast.ai หากออนไลน์ → Colab Pro+)",
+            "colab": "Colab Pro+ (colab-video-ads)",
+            "vast": "Vast.ai GPU Cloud (A100/H100)",
+        }
+        flash(request, f"ตั้งค่าโหมด GPU หลักเป็น {labels.get(saved['backend'], saved['backend'])} แล้ว", "ok")
+        return RedirectResponse(safe_redirect_target(back), status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/settings/vast/launch")
+def launch_vast_gpu_route(
+    request: Request,
+    gpu_name: str = Form(""),
+    back: str = Form("/settings/vault"),
+    csrf: str = Form(""),
+):
+    """สั่งเปิดเครื่อง Vast.ai GPU ที่คุ้มค่าที่สุดผ่าน AI Gateway (ai.nutthawut.dev/#vast)."""
+    from app.i18n import safe_redirect_target
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+    from app.services.compute_router import launch_vast_cheapest
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 6, 60)
+        row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
+        gw_key = decrypt_secret(row.encrypted_key) if row else ""
+        ok, msg = launch_vast_cheapest(gw_key, gpu_name=gpu_name)
+        try:
+            from app.routes_render import _LIVE_CACHE_LOCK, _LIVE_STATUS_CACHE
+            with _LIVE_CACHE_LOCK:
+                _LIVE_STATUS_CACHE.pop(user.id, None)
+        except Exception:
+            pass
+        flash(request, msg, "ok" if ok else "warn")
+        return RedirectResponse(safe_redirect_target(back), status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/settings/vast/instances/{instance_id}/{action}")
+def control_vast_instance_route(
+    request: Request,
+    instance_id: int,
+    action: str,
+    back: str = Form("/settings/vault"),
+    csrf: str = Form(""),
+):
+    """สั่ง Start / Stop / Destroy เครื่อง Vast.ai ผ่าน AI Gateway."""
+    from app.i18n import safe_redirect_target
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+    from app.services.compute_router import control_vast_instance
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
+        gw_key = decrypt_secret(row.encrypted_key) if row else ""
+        ok, msg = control_vast_instance(gw_key, instance_id, action)
+        try:
+            from app.routes_render import _LIVE_CACHE_LOCK, _LIVE_STATUS_CACHE
+            with _LIVE_CACHE_LOCK:
+                _LIVE_STATUS_CACHE.pop(user.id, None)
+        except Exception:
+            pass
+        flash(request, msg, "ok" if ok else "warn")
+        return RedirectResponse(safe_redirect_target(back), status_code=303)
+    finally:
+        db.close()

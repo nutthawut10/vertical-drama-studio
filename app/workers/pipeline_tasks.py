@@ -687,6 +687,9 @@ def _render_scenes(job_id: int) -> None:
             if local_only:
                 ok, note = False, "พรีวิวในเครื่อง ไม่ได้เรียก API"
             elif use_colab:
+                from app.services.compute_router import load_compute_prefs
+
+                c_backend = load_compute_prefs(series.user_id).get("backend", "auto")
                 ok, note = try_generate_colab_video(
                     api_key=secrets.get("ai_gateway", ""),
                     cancel_check=lambda _j=job_id: _cancel_requested(_j),
@@ -700,6 +703,7 @@ def _render_scenes(job_id: int) -> None:
                     seed_key=f"s{series.id}-e{episode.id}-c{scene.id}",
                     on_progress=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
                     chain_frames=use_chain,
+                    target_backend=c_backend,
                 )
                 if ok and ref_slot_used:
                     note = f"{note} · ref:{ref_slot_used}"
