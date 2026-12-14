@@ -143,6 +143,44 @@ def mix_voice(clip: Path, voice: Path | None, destination: Path) -> None:
     _run(args)
 
 
+def _wrap_subtitle_2lines(text: str, max_chars_per_line: int = 24) -> str:
+    """Wrap Thai/English subtitle text neatly into at most 2 short centered lines using ASS \\N."""
+    s = (text or "").strip()
+    if not s or len(s) <= max_chars_per_line:
+        return s
+    # Avoid breaking combining Thai vowel/tone marks when splitting mid-string
+    combining = set(
+        "\u0e31\u0e34\u0e35\u0e36\u0e37\u0e38\u0e39\u0e3a"
+        "\u0e47\u0e48\u0e49\u0e4a\u0e4b\u0e4c\u0e4d\u0e4e"
+    )
+    mid = len(s) // 2
+    # Prefer splitting at a space near the midpoint
+    best_space = -1
+    best_dist = 999
+    for idx, ch in enumerate(s):
+        if ch == " " and 4 <= idx <= len(s) - 4:
+            dist = abs(idx - mid)
+            if dist < best_dist:
+                best_dist = dist
+                best_space = idx
+    if best_space != -1 and best_dist <= max(8, len(s) // 4):
+        line1 = s[:best_space].strip()
+        line2 = s[best_space + 1 :].strip()
+    else:
+        split_at = mid
+        while split_at < len(s) - 2 and s[split_at] in combining:
+            split_at += 1
+        line1 = s[:split_at].strip()
+        line2 = s[split_at:].strip()
+    max_total = max_chars_per_line * 2 + 12
+    if len(line2) > max_total // 2 + 8:
+        cut = max_total // 2 + 8
+        while cut < len(line2) and line2[cut] in combining:
+            cut += 1
+        line2 = line2[:cut].rstrip(" ,") + "…"
+    return f"{line1}\\N{line2}" if (line1 and line2) else (line1 or line2)
+
+
 def _ass_for(
     lines: list[tuple[float, float, str]],
     width: int,
@@ -150,21 +188,28 @@ def _ass_for(
     bottom_margin: int,
     style: dict | None = None,
 ) -> str:
-    from app.services.subtitle_style import DEFAULT_STYLE, hex_to_ass
+    from app.services.subtitle_style import DEFAULT_STYLE, clean_subtitle_text, hex_to_ass
 
     st = {**DEFAULT_STYLE, **(style or {})}
     primary = hex_to_ass(st.get("primary_hex", "#FFFFFF"), "00")
-    outline_col = hex_to_ass(st.get("outline_hex", "#000000"), "30")
+    outline_col = hex_to_ass(st.get("outline_hex", "#000000"), "20")
     back_col = hex_to_ass("#000000", "70" if st.get("box") else "96")
     bold_flag = -1 if st.get("bold") else 0
     border_style = 3 if st.get("box") else 1
-    outline_w = int(st.get("outline") or 3)
-    font_size = int(st.get("font_size") or 52)
+    outline_w = int(st.get("outline") or 2)
+    shadow_w = 0 if st.get("box") else 1
+    font_size = int(st.get("font_size") or 46)
+    hide_speaker = bool(st.get("hide_speaker", True))
+    max_cpl = 24 if height >= width else 38
     events = []
     for start, end, text in lines:
-        safe = text.replace("\n", " ").replace("{", "(").replace("}", ")")
+        cleaned = clean_subtitle_text(text, hide_speaker=hide_speaker)
+        if not cleaned:
+            continue
+        safe = cleaned.replace("{", "(").replace("}", ")")
+        wrapped = _wrap_subtitle_2lines(safe, max_chars_per_line=max_cpl)
         events.append(
-            f"Dialogue: 0,{_ts(start)},{_ts(end)},Default,,0,0,0,,{safe}"
+            f"Dialogue: 0,{_ts(start)},{_ts(end)},Default,,0,0,0,,{wrapped}"
         )
     body = "\n".join(events)
     return f"""[Script Info]
@@ -176,7 +221,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Noto Sans Thai,{font_size},{primary},&H000000FF,{outline_col},{back_col},{bold_flag},0,0,0,100,100,0,0,{border_style},{outline_w},0,2,72,72,{bottom_margin},1
+Style: Default,Noto Sans Thai,{font_size},{primary},&H000000FF,{outline_col},{back_col},{bold_flag},0,0,0,100,100,0,0,{border_style},{outline_w},{shadow_w},2,64,64,{bottom_margin},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -202,7 +247,10 @@ def burn_master(
     destination: Path,
     size: tuple[int, int],
     subtitle_style: dict | None = None,
+    watermark_path: Path | None = None,
 ) -> None:
+    from app.services.subtitle_style import DEFAULT_STYLE, clean_subtitle_text
+
     destination.parent.mkdir(parents=True, exist_ok=True)
     work = destination.parent / f".build-{destination.stem}"
     if work.exists():
@@ -236,32 +284,66 @@ def burn_master(
     concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in scaled), encoding="utf-8")
     merged = work / "merged.mp4"
     _run([ffmpeg_path(), "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(merged)])
+    st = {**DEFAULT_STYLE, **(subtitle_style or {})}
+    hide_speaker = bool(st.get("hide_speaker", True))
     cursor = 0.0
     cues: list[tuple[float, float, str]] = []
     for text, duration in zip(dialogues, real_durations):
-        spoken = (text or "").strip()
-        if ":" in spoken:
-            spoken = spoken.split(":", 1)[1].strip()
+        spoken = clean_subtitle_text(text or "", hide_speaker=hide_speaker)
         if spoken:
             cues.append((cursor + 0.2, cursor + max(duration - 0.2, 0.8), spoken))
         cursor += duration
-    if not cues:
+    has_wm = watermark_path is not None and watermark_path.is_file() and watermark_path.stat().st_size > 0
+    if not cues and not has_wm:
         shutil.copyfile(merged, destination)
         shutil.rmtree(work, ignore_errors=True)
         return
-    # Safe zone: keep subtitles above the bottom caption bar.
-    margin = int(height * 0.22)
-    ass = work / "subs.ass"
-    ass.write_text(_ass_for(cues, width, height, margin, style=subtitle_style), encoding="utf-8")
     fonts = settings.font_path.parent
-    _run(
-        [
-            ffmpeg_path(), "-y", "-i", str(merged),
-            "-vf", f"ass={ass.as_posix()}:fontsdir={fonts.as_posix()}",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-            "-c:a", "copy", "-movflags", "+faststart", str(destination),
-        ]
-    )
+    ass_filter = ""
+    if cues:
+        # Safe zone: keep subtitles cleanly above TikTok / Reels / FB bottom caption bar.
+        margin = int(height * 0.24) if height >= width else int(height * 0.14)
+        ass = work / "subs.ass"
+        ass.write_text(_ass_for(cues, width, height, margin, style=st), encoding="utf-8")
+        ass_filter = f"ass={ass.as_posix()}:fontsdir={fonts.as_posix()}"
+    if has_wm and cues:
+        fc = (
+            f"[0:v]{ass_filter}[vsub];"
+            f"[1:v]scale=132:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"
+            f"[vsub][wm]overlay=W-w-26:26[vout]"
+        )
+        _run(
+            [
+                ffmpeg_path(), "-y", "-i", str(merged), "-i", str(watermark_path),
+                "-filter_complex", fc,
+                "-map", "[vout]", "-map", "0:a:0",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:a", "copy", "-movflags", "+faststart", str(destination),
+            ]
+        )
+    elif has_wm:
+        fc = (
+            "[1:v]scale=132:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"
+            "[0:v][wm]overlay=W-w-26:26[vout]"
+        )
+        _run(
+            [
+                ffmpeg_path(), "-y", "-i", str(merged), "-i", str(watermark_path),
+                "-filter_complex", fc,
+                "-map", "[vout]", "-map", "0:a:0",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:a", "copy", "-movflags", "+faststart", str(destination),
+            ]
+        )
+    else:
+        _run(
+            [
+                ffmpeg_path(), "-y", "-i", str(merged),
+                "-vf", ass_filter,
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:a", "copy", "-movflags", "+faststart", str(destination),
+            ]
+        )
     shutil.rmtree(work, ignore_errors=True)
 
 

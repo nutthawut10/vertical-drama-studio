@@ -7,14 +7,25 @@ from pathlib import Path
 from app.config import settings
 
 SUBTITLE_PRESETS = {
+    "lakorn_clean": {
+        "label": "ละครทีวี สะอาดตา (Clean White)",
+        "primary_hex": "#FFFFFF",
+        "outline_hex": "#000000",
+        "font_size": 46,
+        "bold": False,
+        "outline": 2,
+        "box": False,
+        "hide_speaker": True,
+    },
     "clean_white": {
-        "label": "ขาวสะอาด (ค่าเริ่มต้น)",
+        "label": "ขาวสะอาด (มาตรฐาน)",
         "primary_hex": "#FFFFFF",
         "outline_hex": "#000000",
         "font_size": 52,
         "bold": False,
         "outline": 3,
         "box": False,
+        "hide_speaker": True,
     },
     "cinema_yellow": {
         "label": "เหลืองทองภาพยนตร์",
@@ -24,6 +35,7 @@ SUBTITLE_PRESETS = {
         "bold": True,
         "outline": 3,
         "box": False,
+        "hide_speaker": True,
     },
     "tiktok_pop": {
         "label": "ตัวหนาเด่น TikTok",
@@ -33,6 +45,7 @@ SUBTITLE_PRESETS = {
         "bold": True,
         "outline": 5,
         "box": False,
+        "hide_speaker": True,
     },
     "dark_box": {
         "label": "กล่องดำโปร่งแสง",
@@ -42,6 +55,7 @@ SUBTITLE_PRESETS = {
         "bold": False,
         "outline": 2,
         "box": True,
+        "hide_speaker": True,
     },
     "minimal_soft": {
         "label": "มินิมอลนุ่มนวล",
@@ -51,21 +65,40 @@ SUBTITLE_PRESETS = {
         "bold": False,
         "outline": 2,
         "box": False,
+        "hide_speaker": True,
     },
 }
 
 DEFAULT_STYLE = {
     "language": "th",
-    "preset": "clean_white",
+    "preset": "lakorn_clean",
     "prompt_font": "",
-    "font_size": 52,
+    "font_size": 46,
     "primary_hex": "#FFFFFF",
     "outline_hex": "#000000",
     "bold": False,
-    "outline": 3,
+    "outline": 2,
     "box": False,
+    "hide_speaker": True,
     "enabled": True,
 }
+
+
+_EMOTION_TAG_RE = re.compile(r"\[[^\]]{1,48}\]")
+_SPEAKER_PREFIX_RE = re.compile(r"^[^:\n]{1,36}:\s*")
+
+
+def clean_subtitle_text(text: str, hide_speaker: bool = True) -> str:
+    """Clean burned-in subtitle text: strip speaker prefix and [emotion] tags when hide_speaker is True."""
+    s = (text or "").replace("\r", " ").replace("\n", " ").strip()
+    if not s:
+        return ""
+    if hide_speaker:
+        s = _EMOTION_TAG_RE.sub("", s).strip()
+        s = _SPEAKER_PREFIX_RE.sub("", s, count=1).strip()
+        s = _EMOTION_TAG_RE.sub("", s).strip()
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    return s
 
 
 def hex_to_ass(hex_color: str, alpha: str = "00") -> str:
@@ -133,20 +166,22 @@ def save_episode_subtitle_style(
     episode_id: int,
     *,
     language: str = "th",
-    preset: str = "clean_white",
+    preset: str = "lakorn_clean",
     prompt_font: str = "",
-    font_size: int = 52,
+    font_size: int = 46,
     enabled: bool = True,
+    hide_speaker: bool = True,
 ) -> dict:
-    base = SUBTITLE_PRESETS.get(preset, SUBTITLE_PRESETS["clean_white"])
+    base = SUBTITLE_PRESETS.get(preset, SUBTITLE_PRESETS["lakorn_clean"])
     cfg = {
         **DEFAULT_STYLE,
         **base,
         "language": "en" if language == "en" else "th",
-        "preset": preset if preset in SUBTITLE_PRESETS else "clean_white",
+        "preset": preset if preset in SUBTITLE_PRESETS else "lakorn_clean",
         "prompt_font": (prompt_font or "").strip()[:300],
         "font_size": max(36, min(int(font_size or base["font_size"]), 76)),
         "enabled": bool(enabled),
+        "hide_speaker": bool(hide_speaker),
     }
     if cfg["prompt_font"]:
         cfg = parse_prompt_font(cfg["prompt_font"], cfg)

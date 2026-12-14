@@ -102,8 +102,8 @@
     <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" class="sh-render-form">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <select name="quality" aria-label="คุณภาพการเรนเดอร์" class="sh-quality-sel">
-        <option value="a100_cinema" selected>LTX-2.5 / Wan 2.2 Cinema (1080P→4K · 36 steps)</option>
-        <option value="ss_cinema">SS Cinema (40 steps)</option>
+        <option value="a100_cinema" selected>Wan 2.1/2.2 14B Cinema (Vast A100)</option>
+        <option value="ss_cinema">LTX-Video Fast I2V (A100/L4)</option>
         <option value="production">Production (28 steps)</option>
         <option value="fast">Fast Draft (20 steps)</option>
       </select>
@@ -408,10 +408,14 @@
               <label for="sub-size">ขนาดตัวอักษร ({{ sub_style.font_size }}px)</label>
               <input id="sub-size" name="font_size" type="number" min="36" max="76" value="{{ sub_style.font_size }}">
             </div>
-            <div class="field">
+            <div class="field" style="display:grid;gap:6px">
               <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
                 <input type="checkbox" name="enabled" value="1" {% if sub_style.enabled %}checked{% endif %} style="width:auto">
-                <span>ฝังซับไตเติลลงวิดีโอ</span>
+                <span>{{ L('Burn subtitles into video', 'ฝังซับไตเติลลงวิดีโอ') }}</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                <input type="checkbox" name="hide_speaker" value="1" {% if sub_style.get('hide_speaker', True) %}checked{% endif %} style="width:auto">
+                <span>{{ L('Hide speaker names & emotion tags (TV Lakorn clean)', 'ซ่อนชื่อผู้พูดและแท็กอารมณ์ในซับ (สไตล์ละครทีวี)') }}</span>
               </label>
             </div>
           </div>
@@ -496,7 +500,7 @@
             </label>
             <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
               <input type="checkbox" name="lip_sync" value="1" {% if acfg.get('lip_sync', False) %}checked{% endif %} style="width:auto">
-              <span>{{ L('Lip-Sync Close-up (LatentSync / Vast.ai)', 'Lip-Sync ปากตรงเสียง (LatentSync / Vast.ai)') }}</span>
+              <span>{{ L('Lip-Sync Close-up (Vast.ai & Colab)', 'Lip-Sync ปากตรงเสียง (Vast.ai & Colab)') }}</span>
             </label>
           </div>
           <div class="row" style="gap:8px;flex-wrap:wrap">

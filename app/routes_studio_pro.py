@@ -317,6 +317,7 @@ def apply_episode_soundscape_route(request: Request, episode_id: int, csrf: str 
             out_16_9 = folder / "final_16x9.mp4"
             sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
             burn_subs = bool(sub_style.get("enabled", True))
+            wm_path = settings.storage_path / f"series_{episode.series_id}" / "channel_logo.png"
             burn_master(
                 [Path(s.clip_path) for s in ready_scenes],
                 [s.dialogue_text or "" for s in ready_scenes] if burn_subs else [],
@@ -324,6 +325,7 @@ def apply_episode_soundscape_route(request: Request, episode_id: int, csrf: str 
                 master,
                 (720, 1280),
                 subtitle_style=sub_style,
+                watermark_path=wm_path,
             )
             if audio_cfg.get("bgm_mood", "none") != "none":
                 mix_bgm_ducking(
@@ -2197,6 +2199,7 @@ def reassemble_episode_route(
 
         sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
         burn_subs = bool(sub_style.get("enabled", True))
+        wm_path = settings.storage_path / f"series_{episode.series_id}" / "channel_logo.png"
         clips = [Path(s.clip_path) for s in ready_scenes]
         try:
             burn_master(
@@ -2206,6 +2209,7 @@ def reassemble_episode_route(
                 master,
                 (720, 1280),
                 subtitle_style=sub_style,
+                watermark_path=wm_path,
             )
             audio_cfg = load_episode_audio_settings(episode.series_id, episode.id)
             if audio_cfg.get("bgm_mood", "none") != "none":
@@ -2241,5 +2245,84 @@ def reassemble_episode_route(
             })
         flash(request, f"ประกอบวิดีโอใหม่จาก {len(clips)} ฉากเสร็จเรียบร้อยแล้ว (9:16 · 4:5 · 16:9 พร้อมดาวน์โหลด)", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/upload-logo")
+async def upload_series_channel_logo(
+    request: Request,
+    series_id: int,
+    logo_file: UploadFile = File(...),
+    csrf: str = Form(""),
+):
+    """Upload transparent PNG/WebP channel watermark logo (max width 220px, RGBA preserved) overlaid on every episode."""
+    import io
+    from PIL import Image
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        raw = await logo_file.read()
+        if not raw or len(raw) > 8 * 1024 * 1024:
+            flash(request, "ไฟล์โลโก้ต้องมีขนาดไม่เกิน 8 MB (รองรับ PNG / WebP พื้นหลังโปร่งใส)", "warn")
+            return RedirectResponse(f"/studio/series/{series.id}#channel-logo-card", status_code=303)
+        dest = settings.storage_path / f"series_{series.id}" / "channel_logo.png"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp_png = dest.with_suffix(".tmp.png")
+        try:
+            with Image.open(io.BytesIO(raw)) as im:
+                fmt = (im.format or "").upper()
+                if fmt not in {"PNG", "WEBP"}:
+                    flash(request, "รองรับเฉพาะไฟล์ PNG หรือ WebP พื้นหลังโปร่งใสเท่านั้น", "warn")
+                    return RedirectResponse(f"/studio/series/{series.id}#channel-logo-card", status_code=303)
+                rgba = im.convert("RGBA")
+                if rgba.width > 220:
+                    new_h = max(1, int(round(rgba.height * (220.0 / rgba.width))))
+                    resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.LANCZOS)
+                    rgba = rgba.resize((220, new_h), resample)
+                rgba.save(tmp_png, format="PNG", optimize=True)
+            shutil.move(str(tmp_png), str(dest))
+            flash(request, "อัปโหลดโลโก้ช่อง (Channel Watermark) เรียบร้อยแล้ว — ระบบจะซ้อนมุมขวาบนให้อัตโนมัติทุกตอน", "ok")
+        except Exception as exc:
+            tmp_png.unlink(missing_ok=True)
+            flash(request, f"ไฟล์โลโก้ไม่ถูกต้อง ({exc.__class__.__name__})", "danger")
+        return RedirectResponse(f"/studio/series/{series.id}#channel-logo-card", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/delete-logo")
+def delete_series_channel_logo(
+    request: Request,
+    series_id: int,
+    csrf: str = Form(""),
+):
+    """Remove the channel watermark logo from a series."""
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        logo_p = settings.storage_path / f"series_{series.id}" / "channel_logo.png"
+        if logo_p.is_file():
+            logo_p.unlink(missing_ok=True)
+            flash(request, "ลบโลโก้ช่อง (Channel Watermark) ออกจากซีรีส์แล้ว", "ok")
+        else:
+            flash(request, "ยังไม่มีโลโก้ช่องในซีรีส์นี้", "info")
+        return RedirectResponse(f"/studio/series/{series.id}#channel-logo-card", status_code=303)
     finally:
         db.close()

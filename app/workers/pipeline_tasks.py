@@ -985,18 +985,20 @@ def _render_scenes(job_id: int) -> None:
             need_lipsync = (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) and voiced_ok and not local_only and secrets.get("ai_gateway")
             need_4k_upscale = (locked_upscale != "off" and str(locked_upscale_res).lower() == "4k") and not local_only and secrets.get("ai_gateway")
             if need_lipsync or need_4k_upscale:
+                import base64 as _b64
+                import httpx as _hx
+
                 mix_voice(raw, audio if voiced_ok else None, voiced)
                 if need_lipsync:
+                    lip_eng = locked_lipsync if locked_lipsync != "off" else "latentsync"
                     try:
-                        import base64 as _b64
-
-                        _lr = httpx.post(
+                        _lr = _hx.post(
                             f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/lip-sync",
                             headers={"Authorization": f"Bearer {secrets['ai_gateway'].strip()}"},
                             json={
                                 "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
                                 "audio_base64": _b64.b64encode(audio.read_bytes()).decode("ascii"),
-                                "engine": locked_lipsync if locked_lipsync != "off" else "latentsync",
+                                "engine": lip_eng,
                             },
                             timeout=300,
                         )
@@ -1005,14 +1007,12 @@ def _render_scenes(job_id: int) -> None:
                             if _ld.get("applied") and _ld.get("video_base64"):
                                 voiced.write_bytes(_b64.b64decode(_ld["video_base64"]))
                                 pic_src = voiced
-                                note = f"{note} · {locked_lipsync}"
+                                note = f"{note} · {lip_eng}"
                     except Exception:
                         pass
                 if need_4k_upscale:
                     try:
-                        import base64 as _b64
-
-                        _ur = httpx.post(
+                        _ur = _hx.post(
                             f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/upscale",
                             headers={"Authorization": f"Bearer {secrets['ai_gateway'].strip()}"},
                             json={
@@ -1272,7 +1272,7 @@ def _render_scenes_split_cluster(
                         target_backend=pinned_backend,
                         video_model=locked_video_model,
                         keyframe_engine=locked_keyframe,
-                        lipsync_engine=locked_lipsync if pinned_backend == "vast" else "off",
+                        lipsync_engine=(locked_lipsync if locked_lipsync != "off" else "latentsync") if (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) else "off",
                         upscale_engine=locked_upscale if pinned_backend == "vast" else "off",
                         upscale_res=locked_upscale_res,
                     )
@@ -1286,6 +1286,32 @@ def _render_scenes_split_cluster(
                         render_animatic(raw, max(1, int(round(target_dur))), scene.scene_order, episode_title, speaker_name, scene.dialogue_text or "")
                     if voiced.is_file():
                         archive_clip_version(series_id, episode_id, scene.id, voiced)
+                    pic_src = raw
+                    if (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) and voiced_ok and secrets.get("ai_gateway"):
+                        lip_eng = locked_lipsync if locked_lipsync != "off" else "latentsync"
+                        try:
+                            import base64 as _b64
+                            import httpx as _hx
+
+                            mix_voice(raw, audio, voiced)
+                            _lr = _hx.post(
+                                f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/lip-sync",
+                                headers={"Authorization": f"Bearer {secrets['ai_gateway'].strip()}"},
+                                json={
+                                    "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
+                                    "audio_base64": _b64.b64encode(audio.read_bytes()).decode("ascii"),
+                                    "engine": lip_eng,
+                                },
+                                timeout=300,
+                            )
+                            if _lr.status_code == 200:
+                                _ld = _lr.json() or {}
+                                if _ld.get("applied") and _ld.get("video_base64"):
+                                    voiced.write_bytes(_b64.b64decode(_ld["video_base64"]))
+                                    pic_src = voiced
+                                    note = f"{note} · {lip_eng}"
+                        except Exception:
+                            pass
                     scape = resolve_scene_soundscape(
                         dialogue=scene.dialogue_text or "",
                         visual_prompt=scene_prompt,
@@ -1295,7 +1321,7 @@ def _render_scenes_split_cluster(
                         scene_override=(sound_design_map or {}).get(scene.id),
                     )
                     ok_sc, sc_tag = mix_scene_soundscape(
-                        video_source=raw,
+                        video_source=pic_src,
                         voice_path=audio if voiced_ok else None,
                         destination=voiced,
                         ambience_key=scape["ambience"],
@@ -1372,6 +1398,7 @@ def _merge(job_id: int) -> None:
         sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
         local_preview = all(_local_preview_note(s.render_note or "") for s in scenes)
         burn_subs = bool(sub_style.get("enabled", True)) and not local_preview
+        wm_path = settings.storage_path / f"series_{episode.series_id}" / "channel_logo.png"
         burn_master(
             clips,
             [s.dialogue_text or "" for s in scenes] if burn_subs else [],
@@ -1379,6 +1406,7 @@ def _merge(job_id: int) -> None:
             master,
             (720, 1280),
             subtitle_style=sub_style,
+            watermark_path=wm_path,
         )
         # Mix ambient BGM bed with auto-ducking behind dialogue before exporting ratios
         audio_cfg = load_episode_audio_settings(episode.series_id, episode.id)

@@ -187,6 +187,35 @@
         </div>
       </details>
     </article>
+
+    <article class="ios-card" id="channel-logo-card" aria-label="Channel Logo Watermark">
+      <div class="row" style="justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+        <h2 style="margin:0">{{ L('Channel Logo Watermark', 'โลโก้ช่องประจำซีรีส์ (Watermark)') }}</h2>
+        <span class="badge {% if channel_logo_rel %}green{% else %}gray{% endif %}">
+          {% if channel_logo_rel %}{{ L('Active · Top-Right', 'เปิดใช้งาน · มุมขวาบน') }}{% else %}{{ L('Not set', 'ยังไม่ได้ตั้งค่า') }}{% endif %}
+        </span>
+      </div>
+      <p class="tiny" style="margin:0 0 10px">
+        {{ L('Transparent PNG or WebP (auto-scaled to max 220px width). Automatically overlaid in the top-right corner of every rendered episode.', 'รองรับไฟล์ PNG หรือ WebP พื้นหลังโปร่งใส (ปรับความกว้างไม่เกิน 220px อัตโนมัติ) ระบบจะซ้อนโลโก้มุมขวาบนให้ทุกตอนเมื่อเรนเดอร์หรือประกอบวิดีโอ') }}
+      </p>
+      {% if channel_logo_rel %}
+      <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px;padding:10px 12px;border-radius:10px;background:#111318;border:1px solid var(--ios-line)">
+        <img src="/media/{{ channel_logo_rel }}?v={{ channel_logo_ver|default(1) }}" alt="{{ series.title }} Channel Logo" style="max-width:132px;max-height:56px;width:auto;height:auto;object-fit:contain;display:block">
+        <div style="flex:1 1 140px;min-width:0">
+          <div class="tiny" style="color:#d1d5db">{{ L('Top-right broadcast overlay (88% opacity)', 'ซ้อนมุมขวาบนสไตล์ช่องละครทีวี (ความโปร่ง 88%)') }}</div>
+        </div>
+        <form method="post" action="/studio/series/{{ series.id }}/delete-logo" style="margin:0" data-confirm="{{ L('Remove channel watermark logo from this series?', 'ลบโลโก้ช่องออกจากซีรีส์นี้หรือไม่?') }}" data-confirm-tone="danger">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn-ios-danger btn-small" type="submit">{{ L('Remove Logo', 'ลบโลโก้') }}</button>
+        </form>
+      </div>
+      {% endif %}
+      <form method="post" action="/studio/series/{{ series.id }}/upload-logo" enctype="multipart/form-data" class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="file" name="logo_file" accept="image/png,image/webp" required aria-label="{{ L('Choose transparent PNG or WebP logo', 'เลือกไฟล์โลโก้ PNG หรือ WebP พื้นหลังโปร่งใส') }}" style="flex:1 1 180px;min-width:0;max-width:100%;font-size:12px;padding:5px 8px">
+        <button class="btn-ios-primary btn-small" type="submit">{{ L('Upload Logo', 'อัปโหลดโลโก้') }}</button>
+      </form>
+    </article>
   </section>
 
   <article class="ios-card">

@@ -1382,6 +1382,10 @@ def series_detail(request: Request, series_id: int):
         from app.i18n import get_lang
         from app.services.trailer_studio import check_series_trailer_readiness, read_trailer_meta
 
+        logo_file = settings.storage_path / f"series_{series.id}" / "channel_logo.png"
+        channel_logo_rel = _rel(str(logo_file)) if logo_file.is_file() else ""
+        channel_logo_ver = int(logo_file.stat().st_mtime) if logo_file.is_file() else 0
+
         db.commit()
         return render_page(
             request,
@@ -1398,6 +1402,8 @@ def series_detail(request: Request, series_id: int):
             trailer_meta=read_trailer_meta(series.id),
             compute_prefs=load_compute_prefs(user.id),
             vast_info=fetch_vast_status(_user_gateway_key(db, user)),
+            channel_logo_rel=channel_logo_rel,
+            channel_logo_ver=channel_logo_ver,
         )
     finally:
         db.close()
@@ -1712,10 +1718,11 @@ def save_subtitle_style_route(
     request: Request,
     episode_id: int,
     language: str = Form("th"),
-    preset: str = Form("clean_white"),
+    preset: str = Form("lakorn_clean"),
     prompt_font: str = Form(""),
-    font_size: int = Form(52),
+    font_size: int = Form(46),
     enabled: str = Form(""),
+    hide_speaker: str = Form(""),
     csrf: str = Form(""),
 ):
     db = db_session()
@@ -1735,6 +1742,7 @@ def save_subtitle_style_route(
             prompt_font=prompt_font,
             font_size=font_size,
             enabled=enabled == "1",
+            hide_speaker=hide_speaker == "1",
         )
         flash(request, f"บันทึกสไตล์ซับไตเติลและภาษา ({'ไทย' if language != 'en' else 'English'}) แล้ว", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
@@ -2662,7 +2670,12 @@ def render_episode_colab(
             flash(request, message, "warn")
         else:
             db.commit()
-            label = {"a100_cinema": "A100 Cinema 14B (720P→1080P · 45 steps)", "ss_cinema": "SS Cinema (40 steps)", "production": "Production (28 steps)", "fast": "Fast (20 steps)"}[q]
+            label = {
+                "a100_cinema": "Wan 2.1/2.2 14B Cinema (Vast A100)",
+                "ss_cinema": "LTX-Video Fast I2V (A100/L4)",
+                "production": "Production (28 steps)",
+                "fast": "Fast Draft (20 steps)",
+            }[q]
             srv_lbl = {"auto": "Auto", "split": "Split 2x (Colab + Vast.ai)", "colab": "Colab Pro+", "vast": "Vast.ai Cloud"}.get(chosen_bk, chosen_bk)
             flash(request, f"เข้าคิวเรนเดอร์ {label} บน {srv_lbl} แล้ว", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
