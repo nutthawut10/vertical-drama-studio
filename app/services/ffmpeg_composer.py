@@ -450,7 +450,7 @@ def upscale_and_match(
             "colorbalance=rs=0.02:bs=-0.02:rh=0.02:bh=-0.02",
         ]
     if actual > 0.5 and target > actual + 0.15:
-        factor = min(1.6, target / actual)
+        factor = min(1.18, target / actual)
         if factor > 1.02:
             vf_parts.append(f"setpts={factor:.4f}*PTS")
         stretched = actual * factor
@@ -498,8 +498,8 @@ def upscale_and_match(
     shutil.move(str(tmp), str(dest))
 
 
-def stitch_shots_crossfade(shots: list[Path], dest: Path, fade_sec: float = 0.35) -> None:
-    """Join several shots with a short cross-dissolve (video) and a continuous silent audio bed."""
+def stitch_shots_crossfade(shots: list[Path], dest: Path, fade_sec: float = 0.0) -> None:
+    """Join several shots with clean cinematic hard cuts (fade_sec<=0.01) or short cross-dissolve, plus silent audio bed."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not shots:
         raise ValueError("No shots to stitch")
@@ -510,16 +510,23 @@ def stitch_shots_crossfade(shots: list[Path], dest: Path, fade_sec: float = 0.35
     args = [ffmpeg_path(), "-y"]
     for shot in shots:
         args += ["-i", str(shot)]
-    filters: list[str] = []
-    cur = "[0:v]"
-    merged_len = durations[0]
-    for i in range(1, len(shots)):
-        f = max(0.05, min(fade_sec, durations[i] * 0.4, merged_len * 0.4))
-        offset = max(0.0, merged_len - f)
-        out = f"[v{i}]"
-        filters.append(f"{cur}[{i}:v]xfade=transition=fade:duration={f:.3f}:offset={offset:.3f}{out}")
-        cur = out
-        merged_len = merged_len + durations[i] - f
+    if fade_sec <= 0.01:
+        # Clean cinematic hard cut — zero double-exposure ghosting between shots!
+        merged_len = sum(durations)
+        v_inputs = "".join(f"[{i}:v]" for i in range(len(shots)))
+        filters = [f"{v_inputs}concat=n={len(shots)}:v=1:a=0[vout]"]
+        cur = "[vout]"
+    else:
+        filters = []
+        cur = "[0:v]"
+        merged_len = durations[0]
+        for i in range(1, len(shots)):
+            f = max(0.05, min(fade_sec, durations[i] * 0.4, merged_len * 0.4))
+            offset = max(0.0, merged_len - f)
+            out = f"[v{i}]"
+            filters.append(f"{cur}[{i}:v]xfade=transition=fade:duration={f:.3f}:offset={offset:.3f}{out}")
+            cur = out
+            merged_len = merged_len + durations[i] - f
     args += ["-f", "lavfi", "-t", f"{merged_len:.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
     args += [
         "-filter_complex", ";".join(filters),

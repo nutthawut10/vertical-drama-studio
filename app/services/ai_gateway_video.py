@@ -35,12 +35,12 @@ QUALITY_STEPS = {
 }
 
 QUALITY_SETTINGS: dict[str, dict[str, float | int | bool]] = {
-    "fast": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 3.0, "max_shot_sec": 5.0, "hd": False},
-    "production": {"steps": 28, "guidance_scale": 5.5, "i2v_guidance_scale": 3.5, "max_shot_sec": 5.0, "hd": False},
-    "ss_cinema": {"steps": 40, "guidance_scale": 6.0, "i2v_guidance_scale": 3.2, "max_shot_sec": 4.5, "hd": False},
-    "a100_cinema": {"steps": 36, "guidance_scale": 6.0, "i2v_guidance_scale": 3.2, "max_shot_sec": 4.5, "hd": True},
-    "tela_h3_ref2va": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 5.0, "hd": True},
-    "tela_h3_fl2va": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 5.0, "hd": True},
+    "fast": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 2.9, "max_shot_sec": 3.4, "hd": False},
+    "production": {"steps": 28, "guidance_scale": 5.5, "i2v_guidance_scale": 3.0, "max_shot_sec": 3.4, "hd": False},
+    "ss_cinema": {"steps": 32, "guidance_scale": 5.5, "i2v_guidance_scale": 3.0, "max_shot_sec": 3.4, "hd": False},
+    "a100_cinema": {"steps": 24, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 4.0, "hd": True},
+    "tela_h3_ref2va": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 4.0, "hd": True},
+    "tela_h3_fl2va": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 4.0, "hd": True},
 }
 
 NEGATIVE_PROMPT_DEFAULT = (
@@ -52,11 +52,11 @@ NEGATIVE_PROMPT_DEFAULT = (
 )
 
 _SHOT_ANGLES = (
-    "establishing medium-wide shot, smooth dolly push-in, subtle head turn and breathing",
-    "over-the-shoulder medium close-up, shallow depth of field, natural eye movement and expression shift",
-    "intimate tight close-up focusing on real human facial emotion, slow blink, subtle lip tension",
-    "side-profile cinematic angle, gentle handheld breathing motion, hair swaying slightly",
-    "atmospheric slow tracking shot, natural filmic lighting shift, confident purposeful movement",
+    "steady cinema framing matching the keyframe, subtle slow push-in, natural breathing, blinking, and speaking expression",
+    "consistent framing with gentle head turn and authentic eye micro-expression shift, natural lip movement",
+    "intimate emotional reaction beat, steady camera with subtle organic breathing motion, clear facial focus",
+    "calm smooth micro-tracking motion, composed posture and expressive gaze, stable background and lighting",
+    "poised dramatic finish, gentle slow push-in, natural human emotion and blinking",
 )
 
 
@@ -96,16 +96,13 @@ _DARK_SCENE_HINTS = (
 )
 
 _LAKORN_NATURAL_LOOK = (
-    "Prestigious Thai TV lakorn naturalism, warm natural interior daylight streaming softly through French windows, "
-    "authentic human skin pores and natural Thai skin tones, shot on ARRI Alexa 35 with 85mm f/1.8 shallow creamy bokeh, "
-    "realistic hand-prop interaction (holding envelopes, phones, or microphones cleanly with natural fingers), "
-    "expressive eye emotion and subtle facial micro-expressions, clean broadcast-grade color."
+    "Prestigious Thai TV lakorn live-action realism, warm natural interior daylight, "
+    "authentic Thai skin texture, ARRI Alexa 35 85mm f/1.8 shallow bokeh, subtle natural eye emotion and clean broadcast color."
 )
 
 _DARK_CINEMA_LOOK = (
-    "Live-action photorealistic Thai cinema, real human actors with authentic human skin pores and natural Thai skin tones, "
-    "rich dramatic atmospheric lighting with motivated rim light and deep shadows, shot on ARRI Alexa 35 with 85mm f/1.4 shallow bokeh, "
-    "realistic hand-prop interaction, expressive eye emotion and micro-expressions, subtle film grain."
+    "Live-action photorealistic Thai cinema, authentic Thai skin texture, "
+    "motivated cinematic rim lighting with clean shadows, ARRI Alexa 35 85mm f/1.4 shallow bokeh, subtle natural eye emotion."
 )
 
 
@@ -138,7 +135,7 @@ def build_cinematic_video_prompt(
         parts.append(f"Camera & shot direction: {shot_hint}")
     deterministic_full = " | ".join(p for p in parts if p)
     dark_scene = is_dark_cinematic_scene(visual_prompt, location_context, dialogue_context, shot_hint)
-    return _cinema_suffix(deterministic_full, is_i2v=is_i2v, dark_scene=dark_scene)[:1500]
+    return _cinema_suffix(deterministic_full, is_i2v=is_i2v, dark_scene=dark_scene)[:720]
 
 
 def enhance_prompt_via_gateway(
@@ -174,29 +171,25 @@ def enhance_prompt_via_gateway(
             is_i2v=is_i2v,
         )
     motion_rule = (
-        "CRITICAL FOR IMAGE-TO-VIDEO: The input keyframe already establishes the exact actor face, outfit, and setting. "
-        "Keep the EXACT same setting, props, injuries, and lighting from the input description — NEVER invent a plain studio or different room! "
-        "Describe clear, continuous physical motion matching the scene action and dialogue emotion (speaking lips/jaw movement, expressive eye micro-expressions, "
-        "breathing, realistic hand-prop interaction such as holding envelopes/phones/microphones cleanly, or atmospheric rain/mist/embers moving) plus smooth motivated camera motion. "
+        "CRITICAL FOR IMAGE-TO-VIDEO: The input image ALREADY defines the exact face, clothing, camera framing, and background. "
+        "DO NOT change camera angle drastically, DO NOT zoom out from a close-up, and DO NOT invent props not already in the scene. "
+        "Describe ONLY smooth, realistic, subtle human motion (natural speaking jaw/lips, blinking, breathing, subtle head turn, gentle ambient motion like rain or hair) and a steady or slow-pushing camera. "
         if is_i2v
-        else "Keep the exact setting, props, and character appearance; include vivid physical action, realistic hand-prop interaction, and smooth camera motion. "
+        else "Keep the exact setting and character appearance with ONE clear, coherent physical action and smooth steady camera motion. "
     )
     cinematography_rule = (
-        "3) Rich cinematic dark/stormy/night live-action Thai drama lighting with deep atmospheric shadows and motivated practical rim light, "
-        "real human actors with authentic skin pores and natural Thai skin tones, ARRI Alexa 35, 85mm f/1.4 shallow bokeh, expressive eye emotion and micro-expressions. "
+        "3) Rich cinematic night/stormy live-action Thai drama lighting with clean motivated rim light, authentic Thai skin tones, 85mm f/1.4 shallow bokeh. "
         if dark_scene
-        else "3) Prestigious Thai TV lakorn naturalism (broadcast drama realism): warm natural interior daylight streaming through French windows, "
-        "authentic human skin pores and natural Thai skin tones, ARRI Alexa 35, 85mm f/1.8 shallow creamy bokeh, realistic hand-prop interaction (holding envelopes/phones/microphones cleanly), "
-        "expressive eye emotion and micro-expressions. "
+        else "3) Prestigious Thai TV lakorn naturalism: warm natural daylight, authentic Thai skin tones, 85mm f/1.8 shallow bokeh, clean broadcast color. "
     )
     system_prompt = (
-        "You are an elite cinema director of photography writing ONE complete English video generation prompt (95-135 words) "
-        "for a live-action Thai blockbuster TV drama. STRICT RULES: "
-        "1) Preserve EVERY story detail from the input: exact location/environment, injuries/props/effects, character action, and emotional expression. "
-        "2) NEVER drop the background setting or replace it with a generic room. "
+        "You are an elite cinema director writing ONE concise, crystal-clear English video prompt (55-80 words MAX) "
+        "for a live-action Thai TV drama. STRICT RULES: "
+        "1) Keep the exact location, character identity, and emotion from the input — never invent extra people or random objects. "
+        "2) Focus on ONE coherent continuous action with stable framing so the video model never morphs or smears. "
         f"{cinematography_rule}"
         f"{motion_rule}"
-        "No subtitles, no text on screen, no markdown. Output ONE complete paragraph ending with a period."
+        "No subtitles, no text on screen, no markdown. Output ONE concise paragraph ending with a period."
     )
     # Prefer gemini-2.5-flash first (fast, non-truncating) with high max_tokens=4096 so thinking models never cut off mid-sentence!
     for model_name in ("gemini-2.5-flash", "gemini-3-flash-preview", "openai/gpt-oss-120b", "auto"):
@@ -224,10 +217,10 @@ def enhance_prompt_via_gateway(
                 if (
                     content
                     and finish_reason != "length"
-                    and len(content.split()) >= 40
+                    and len(content.split()) >= 25
                     and content[-1] in ".!?"
                 ):
-                    return _cinema_suffix(content, is_i2v=is_i2v, dark_scene=dark_scene)[:1500]
+                    return _cinema_suffix(content, is_i2v=is_i2v, dark_scene=dark_scene)[:720]
         except httpx.HTTPError:
             continue
     return build_cinematic_video_prompt(
@@ -599,9 +592,9 @@ def try_generate_colab_video(
             angle = _SHOT_ANGLES[idx % len(_SHOT_ANGLES)]
             beat = str(shot_plan[idx]).strip() if (shot_plan and idx < len(shot_plan) and str(shot_plan[idx]).strip()) else ""
             if beat:
-                shot_prompt = f"{base_en_prompt} Specific action in this shot ({idx + 1}/{len(shot_durations)}): {beat}. Camera framing: {angle}."[:1600]
+                shot_prompt = f"{base_en_prompt} Action: {beat}. Motion: {angle}."[:820]
             else:
-                shot_prompt = f"{base_en_prompt} Camera framing and motion: {angle}."[:1600]
+                shot_prompt = f"{base_en_prompt} Motion: {angle}."[:820]
             shot_seed = (base_seed + idx * 17) & 0x7FFFFFFF
             shot_raw = work_dir / f"shot_{idx + 1:02d}_raw.mp4"
             shot_up = work_dir / f"shot_{idx + 1:02d}.mp4"
@@ -629,7 +622,11 @@ def try_generate_colab_video(
 
             shot_ref_b64 = ref_b64
             chained = False
-            if chain_frames and shot_paths:
+            # Anchor every shot to the crisp original Stage-1 keyframe / character ref to prevent
+            # exponential I2V face/background melt across shots! Only chain frames when explicitly
+            # requested on FL2VA (first-last frame video model) and never on LTX/Ref2VA.
+            allow_chain = bool(chain_frames) and quality == "tela_h3_fl2va"
+            if allow_chain and shot_paths:
                 last_png = work_dir / f"shot_{idx:02d}_last.png"
                 anchor_luma, _ = image_luma_stats(reference_image_path)
                 if extract_last_frame(shot_paths[-1], last_png, ref_luma=anchor_luma):
@@ -680,8 +677,8 @@ def try_generate_colab_video(
             job_ids.append(job_id[:6])
 
         if on_progress:
-            on_progress(f"กำลังต่อ {len(shot_paths)} ช็อตด้วย crossfade")
-        stitch_shots_crossfade(shot_paths, destination, fade_sec=0.35)
+            on_progress(f"กำลังตัดต่อรวม {len(shot_paths)} ช็อต (Hard Cut)")
+        stitch_shots_crossfade(shot_paths, destination, fade_sec=0.0)
         succeeded_all = True
         reuse_note = f", cached {reused}" if reused else ""
         return (
