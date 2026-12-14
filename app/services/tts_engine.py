@@ -36,10 +36,31 @@ def _normalize_thai_speech(text: str) -> str:
     return t.strip()
 
 
+_CUE_EMOTION_MAP = (
+    (re.compile(r"โกรธ|เดือด|ตวาด|ฟาด|แค้น|angry|furious", re.I), "angry"),
+    (re.compile(r"เร่ง|ด่วน|หนี|อันตราย|ตึงเครียด|ช็อก|ตกใจ|หอบ|tense|urgent|panic|action", re.I), "tense"),
+    (re.compile(r"กระซิบ|เบา|ซุ่ม|เงียบ|เย็นชา|เยือกเย็น|whisper|cold", re.I), "whisper"),
+    (re.compile(r"ตื่นเต้น|สะใจ|เฮ|ชนะ|ตื่นตา|excited|triumph", re.I), "excited"),
+    (re.compile(r"เศร้า|ร้องไห้|เจ็บปวด|สะอื้น|เสียใจ|sad|cry", re.I), "sad"),
+    (re.compile(r"อบอุ่น|โรแมนติก|อ่อนโยน|รัก|romantic|warm", re.I), "romantic"),
+)
+
+
+def _extract_cue_emotion(text: str) -> str:
+    """อ่านแท็กอารมณ์ในวงเล็บเหลี่ยม เช่น [เร่งรีบ] [โกรธจัด] [กระซิบ] เพื่อบังคับอารมณ์เสียงพากย์."""
+    for m in re.finditer(r"\[([^\]]{1,40})\]", text or ""):
+        cue = m.group(1).strip()
+        for rx, emo in _CUE_EMOTION_MAP:
+            if rx.search(cue):
+                return emo
+    return ""
+
+
 def _spoken_text(text: str) -> str:
     spoken = (text or "").strip()
     if ":" in spoken:
         spoken = spoken.split(":", 1)[1].strip()
+    spoken = re.sub(r"\[[^\]]{1,40}\]\s*", "", spoken)
     return _normalize_thai_speech(spoken)
 
 
@@ -403,9 +424,14 @@ def direct_voice_with_llm(
     language: str = "th",
 ) -> tuple[str, str, str, str]:
     """ใช้ LLM บน ai.nutthawut.dev ปรับบทพูดให้เป็นธรรมชาติแบบคนจริง (ไทยค่าเริ่มต้น / อังกฤษ) พร้อมกำหนดอารมณ์."""
+    cue_emo = _extract_cue_emotion(text)
     raw = _spoken_text(text)
-    if not raw or not ai_gateway_key.strip():
-        return raw, "neutral", "+0%", "+0Hz"
+    if not raw:
+        return raw, cue_emo or "neutral", "+0%", "+0Hz"
+    if not ai_gateway_key.strip():
+        emo = cue_emo or "neutral"
+        r0, p0 = _EMOTION_PROSODY.get(emo, ("+0%", "+0Hz"))
+        return raw, emo, r0, p0
     if language == "en":
         system_prompt = (
             "You are a film voice director. Translate (if Thai) or polish the dialogue into natural, "
@@ -453,7 +479,7 @@ def direct_voice_with_llm(
                 continue
             data = json.loads(match.group(0))
             spoken = _spoken_text(str(data.get("spoken") or raw)) or raw
-            emotion = str(data.get("emotion") or "neutral").lower()
+            emotion = cue_emo or str(data.get("emotion") or "neutral").lower()
             if emotion not in _EMOTION_PROSODY:
                 emotion = "neutral"
             def_rate, def_pitch = _EMOTION_PROSODY[emotion]
@@ -462,7 +488,9 @@ def direct_voice_with_llm(
             return spoken, emotion, rate, pitch
         except Exception:
             continue
-    return raw, "neutral", "+0%", "+0Hz"
+    emo = cue_emo or "neutral"
+    r0, p0 = _EMOTION_PROSODY.get(emo, ("+0%", "+0Hz"))
+    return raw, emo, r0, p0
 
 
 def _eleven_voice(voice: str) -> str:
