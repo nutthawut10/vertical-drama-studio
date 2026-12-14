@@ -17,6 +17,7 @@ from app.services import cancel_registry
 from app.services.cancel_registry import JobCancelled
 from app.services.ffmpeg_composer import (
     extract_last_frame,
+    image_luma_stats,
     stitch_shots_crossfade,
     target_dimensions,
     upscale_and_match,
@@ -34,8 +35,8 @@ QUALITY_STEPS = {
 QUALITY_SETTINGS: dict[str, dict[str, float | int | bool]] = {
     "fast": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 3.0, "max_shot_sec": 5.0, "hd": False},
     "production": {"steps": 28, "guidance_scale": 5.5, "i2v_guidance_scale": 3.5, "max_shot_sec": 5.0, "hd": False},
-    "ss_cinema": {"steps": 40, "guidance_scale": 6.0, "i2v_guidance_scale": 3.8, "max_shot_sec": 4.5, "hd": False},
-    "a100_cinema": {"steps": 45, "guidance_scale": 6.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 5.0, "hd": True},
+    "ss_cinema": {"steps": 40, "guidance_scale": 6.0, "i2v_guidance_scale": 3.2, "max_shot_sec": 4.5, "hd": False},
+    "a100_cinema": {"steps": 36, "guidance_scale": 6.0, "i2v_guidance_scale": 3.2, "max_shot_sec": 4.5, "hd": True},
 }
 
 NEGATIVE_PROMPT_DEFAULT = (
@@ -521,7 +522,8 @@ def try_generate_colab_video(
             chained = False
             if chain_frames and shot_paths:
                 last_png = work_dir / f"shot_{idx:02d}_last.png"
-                if extract_last_frame(shot_paths[-1], last_png):
+                anchor_luma, _ = image_luma_stats(reference_image_path)
+                if extract_last_frame(shot_paths[-1], last_png, ref_luma=anchor_luma):
                     chained_b64 = _encode_reference_image(last_png, aspect_ratio=aspect_ratio)
                     if chained_b64:
                         shot_ref_b64 = chained_b64

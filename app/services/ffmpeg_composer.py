@@ -135,7 +135,7 @@ def mix_voice(clip: Path, voice: Path | None, destination: Path) -> None:
     if gap > 0.05:
         args += [
             "-vf", f"tpad=stop_mode=clone:stop_duration={gap + 0.15:.3f}",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
         ]
     else:
         args += ["-c:v", "copy"]
@@ -258,7 +258,7 @@ def burn_master(
         [
             ffmpeg_path(), "-y", "-i", str(merged),
             "-vf", f"ass={ass.as_posix()}:fontsdir={fonts.as_posix()}",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
             "-c:a", "copy", "-movflags", "+faststart", str(destination),
         ]
     )
@@ -372,10 +372,6 @@ def upscale_and_match(
             pad_sec = target - stretched
             vf_parts.append(f"tpad=stop_mode=clone:stop_duration={pad_sec:.3f}")
     vf_parts.append("fps=30")
-    if grade:
-        # film grain + soft vignette ลดความ "เนียนเกินจริง" แบบ AI ให้ดูเป็นฟุตเทจกล้องจริง
-        vf_parts.append("noise=alls=3:allf=t")
-        vf_parts.append("vignette=angle=PI/6")
     tmp = dest.with_suffix(".upscaled.mp4")
     _run(
         [
@@ -398,7 +394,7 @@ def upscale_and_match(
             "-c:v",
             "libx264",
             "-preset",
-            "medium",
+            "veryfast",
             "-crf",
             str(max(14, min(28, int(crf)))),
             "-pix_fmt",
@@ -442,7 +438,7 @@ def stitch_shots_crossfade(shots: list[Path], dest: Path, fade_sec: float = 0.35
     args += [
         "-filter_complex", ";".join(filters),
         "-map", cur, "-map", f"{len(shots)}:a:0",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-t", f"{merged_len:.3f}", "-movflags", "+faststart", str(dest),
     ]
     try:
@@ -456,24 +452,58 @@ def stitch_shots_crossfade(shots: list[Path], dest: Path, fade_sec: float = 0.35
             lst.unlink(missing_ok=True)
 
 
-def extract_last_frame(video_path: Path, dest_image: Path) -> bool:
-    """ดึงเฟรมสุดท้ายของคลิปเป็นภาพ PNG สำหรับ Last-Frame -> First-Frame I2V Chaining."""
+def image_luma_stats(image_path: Path | None) -> tuple[float, float]:
+    """Return (mean_rgb_luma 0..255, mean_rgb_stddev) for brightness/fade-out guards."""
+    if image_path is None or not image_path.is_file():
+        return 0.0, 0.0
+    try:
+        from PIL import Image, ImageStat
+
+        with Image.open(image_path) as im:
+            st = ImageStat.Stat(im.convert("RGB"))
+            luma = sum(st.mean[:3]) / 3.0
+            std = sum(st.stddev[:3]) / 3.0
+            return float(luma), float(std)
+    except Exception:
+        return 0.0, 0.0
+
+
+def extract_last_frame(
+    video_path: Path,
+    dest_image: Path,
+    *,
+    min_luma: float = 15.0,
+    ref_luma: float = 0.0,
+) -> bool:
+    """ดึงเฟรมท้ายที่สว่างและคมชัดของคลิปเป็น PNG สำหรับ I2V Chaining (ป้องกันเฟรมมืด/fade-to-black)."""
     if not video_path.is_file():
         return False
     dest_image.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest_image.with_suffix(".last.png")
-    try:
-        _run([
-            ffmpeg_path(), "-y",
-            "-sseof", "-0.18",
-            "-i", str(video_path),
-            "-frames:v", "1",
-            "-q:v", "2",
-            str(tmp),
-        ])
-        if tmp.is_file() and tmp.stat().st_size > 1000:
-            shutil.move(str(tmp), str(dest_image))
-            return True
-    except Exception:
-        tmp.unlink(missing_ok=True)
+    dur = max(0.4, probe_duration(video_path))
+    floor_luma = max(min_luma, ref_luma * 0.42) if ref_luma > 0 else min_luma
+    candidates = [
+        max(0.05, dur - 0.18),
+        max(0.05, dur * 0.76),
+        max(0.05, dur * 0.52),
+    ]
+    for ts in candidates:
+        try:
+            tmp.unlink(missing_ok=True)
+            _run([
+                ffmpeg_path(), "-y",
+                "-ss", f"{ts:.3f}",
+                "-i", str(video_path),
+                "-frames:v", "1",
+                "-q:v", "2",
+                str(tmp),
+            ])
+            if tmp.is_file() and tmp.stat().st_size > 1000:
+                luma, std = image_luma_stats(tmp)
+                if luma >= floor_luma and std >= 7.5:
+                    shutil.move(str(tmp), str(dest_image))
+                    return True
+        except Exception:
+            tmp.unlink(missing_ok=True)
+    tmp.unlink(missing_ok=True)
     return False
