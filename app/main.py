@@ -1396,6 +1396,8 @@ def series_detail(request: Request, series_id: int):
             voice_options=VOICE_OPTIONS,
             trailer_readiness=check_series_trailer_readiness(series, lang=get_lang(request)),
             trailer_meta=read_trailer_meta(series.id),
+            compute_prefs=load_compute_prefs(user.id),
+            vast_info=fetch_vast_status(_user_gateway_key(db, user)),
         )
     finally:
         db.close()
@@ -2519,7 +2521,8 @@ def render_episode(request: Request, episode_id: int, csrf: str = Form("")):
 def render_series_all_colab(
     request: Request,
     series_id: int,
-    quality: str = Form("ss_cinema"),
+    quality: str = Form("a100_cinema"),
+    server_target: str = Form("split"),
     csrf: str = Form(""),
 ):
     db = db_session()
@@ -2536,10 +2539,13 @@ def render_series_all_colab(
         if not has_key:
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
             return RedirectResponse("/settings/vault", status_code=303)
-        q = quality if quality in {"a100_cinema", "ss_cinema", "production", "fast"} else "ss_cinema"
+        q = quality if quality in {"a100_cinema", "ss_cinema", "production", "fast"} else "a100_cinema"
+        srv = (server_target or "").strip().lower()
+        if srv not in {"split", "balance", "vast", "colab", "auto"}:
+            srv = load_compute_prefs(user.id).get("video_target", "split")
         queued = 0
         skipped_unapproved = 0
-        for ep in sorted(series.episodes, key=lambda e: e.episode_number):
+        for idx_ep, ep in enumerate(sorted(series.episodes, key=lambda e: e.episode_number)):
             if _approved_scene_count(db, ep.id) == 0:
                 skipped_unapproved += 1
                 continue
@@ -2550,11 +2556,12 @@ def render_series_all_colab(
             )
             if busy:
                 continue
+            ep_bk = ("vast" if idx_ep % 2 == 0 else "colab") if srv == "balance" else srv
             db.add(RenderJob(
                 episode_id=ep.id,
                 current_step="queued",
                 progress_percent=0,
-                celery_task_id=f"colab-gpu:{q}",
+                celery_task_id=format_render_task_id(q, ep_bk),
             ))
             ep.status = "queued"
             queued += 1

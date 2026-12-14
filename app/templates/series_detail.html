@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{{ series.title }} — Drama Studio{% endblock %}
 {% block content %}
+{% set c_prefs = compute_prefs|default({'video_target': 'split', 'video_model': 'ltx-2.5-22b', 'llm_model': 'gemini-3-flash-preview', 'tts_model': 'eleven_multilingual_v2', 'keyframe_engine': 'flux1-dev-pulid'}) %}
+{% set c_vtarget = c_prefs.get('video_target', c_prefs.get('backend', 'split')) %}
 <p class="tiny" style="margin:0 0 4px"><a href="/studio">← {{ L('All Series', 'ซีรีส์ทั้งหมด') }}</a></p>
 <div class="studio-header">
   <div style="min-width:0">
@@ -9,16 +11,28 @@
       <span class="badge">{{ genres.get(series.genre, series.genre) }}</span>
     </div>
     <p class="muted" style="margin:4px 0 0;max-width:68ch">{{ series.synopsis }}</p>
+    <div class="row mt-8" style="gap:6px;flex-wrap:wrap">
+      <span class="badge green">{{ L('Video', 'วิดีโอ') }}: {{ c_prefs.get('video_model', 'ltx-2.5-22b') }}</span>
+      <span class="badge gray">{{ L('Voice', 'เสียง') }}: {{ c_prefs.get('tts_model', 'eleven_multilingual_v2') }}</span>
+      <span class="badge gray">{{ L('Image', 'ภาพ') }}: {{ c_prefs.get('keyframe_engine', 'flux1-dev-pulid') }}</span>
+      <a class="tiny" href="/settings/vault">{{ L('Change servers', 'เปลี่ยนเซิร์ฟเวอร์') }} →</a>
+    </div>
   </div>
   <div class="row" style="gap:6px;flex-wrap:wrap;min-width:0">
-    <form method="post" action="/studio/series/{{ series.id }}/rewrite-all" style="margin:0" data-confirm="{{ L('Rewrite all episodes continuously using LLM?', 'ให้ LLM บน ai.nutthawut.dev เขียนบทใหม่ต่อเนื่องทั้งซีรีส์หรือไม่?') }}">
+    <form method="post" action="/studio/series/{{ series.id }}/rewrite-all" style="margin:0" data-confirm="{{ L('Rewrite all episodes continuously using ' ~ c_prefs.get('llm_model', 'gemini-3-flash-preview') ~ ' on ai.nutthawut.dev?', 'ให้ LLM (' ~ c_prefs.get('llm_model', 'gemini-3-flash-preview') ~ ') เขียนบทใหม่ต่อเนื่องทั้งซีรีส์หรือไม่?') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn-ios-quiet btn-small" type="submit">{{ L('Rewrite All with LLM', 'เขียนบททั้งซีรีส์ด้วย LLM') }}</button>
     </form>
-    <form method="post" action="/studio/series/{{ series.id }}/render-all" style="margin:0" data-confirm="{{ L('Queue all episodes for A100 Cinema rendering on Colab?', 'ส่งทุกตอนเข้าคิวเรนเดอร์โหมด A100 Cinema บน Colab หรือไม่?') }}">
+    <form method="post" action="/studio/series/{{ series.id }}/render-all" class="row" style="margin:0;gap:4px;flex-wrap:wrap" data-confirm="{{ L('Queue all approved episodes to render on the selected GPU server(s)?', 'ส่งทุกตอนที่อนุมัติแล้วเข้าคิวเรนเดอร์บนเซิร์ฟเวอร์ที่เลือกหรือไม่?') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="quality" value="a100_cinema">
-      <button class="btn-ios-quiet btn-small" type="submit">{{ L('Render Season (A100)', 'เรนเดอร์ทั้งซีรีส์ (A100)') }}</button>
+      <select name="server_target" aria-label="{{ L('Target Render Server', 'เลือกเซิร์ฟเวอร์เรนเดอร์') }}" style="width:auto;padding:5px 8px;font-size:12px">
+        <option value="split" {% if c_vtarget == 'split' %}selected{% endif %}>{{ L('Vast.ai + Colab Offload', 'Vast หลัก + Colab ช่วย') }}</option>
+        <option value="balance">{{ L('Split Episodes 2x (Vast / Colab)', 'แบ่งตอนรัน 2 เครื่องพร้อมกัน') }}</option>
+        <option value="vast" {% if c_vtarget == 'vast' %}selected{% endif %}>{{ L('Vast.ai A100/5090 Only', 'Vast.ai A100/5090 ล้วน') }}</option>
+        <option value="colab" {% if c_vtarget == 'colab' %}selected{% endif %}>{{ L('Colab Pro+ L4 Only', 'Colab Pro+ L4 ล้วน') }}</option>
+      </select>
+      <button class="btn-ios-primary btn-small" type="submit">{{ L('Render Season (LTX-2.5)', 'เรนเดอร์ทั้งซีรีส์ (LTX-2.5)') }}</button>
     </form>
     {% if episodes|selectattr('status', 'in', ['queued', 'rendering'])|list %}
     <form method="post" action="/studio/series/{{ series.id }}/cancel-all" style="margin:0" data-confirm="{{ L('Stop rendering all episodes in this series?', 'หยุดการเรนเดอร์ทุกตอนของซีรีส์นี้?') }}" data-confirm-tone="danger">
