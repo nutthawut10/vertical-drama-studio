@@ -90,7 +90,7 @@
     updateNavOverflowMasks();
   }
 
-  /* ── Render Progress Polling ─────────────────────────────────────────── */
+  /* ── Render Progress Polling (Live Telemetry + Smooth ETA + Matrix) ──── */
   const card = document.getElementById("progress-card");
   if (card) {
     const episodeId = card.dataset.episode;
@@ -103,7 +103,34 @@
     let sawActive = isWaiting || isActiveStatus(initialStatus);
     const shouldPoll = sawActive;
     let timer = 0;
+    let clockTimer = 0;
     let renderStateOk = true;
+    let lastElapsedSec = 0;
+    let lastElapsedSync = 0;
+
+    const fmtClock = (sec) => {
+      const s = Math.max(0, Math.floor(sec || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      const pad = (v) => String(v).padStart(2, "0");
+      return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+    };
+
+    const fmtEta = (sec) => {
+      if (sec == null || !isFinite(sec) || sec <= 0) return "";
+      if (sec < 60) return `เหลือ ~${Math.max(5, Math.round(sec))} วิ`;
+      const mins = sec / 60;
+      return mins < 10 ? `เหลือ ~${mins.toFixed(1)} นาที` : `เหลือ ~${Math.round(mins)} นาที`;
+    };
+
+    const tickClock = () => {
+      const el = document.getElementById("progress-elapsed");
+      if (!el || !lastElapsedSync) return;
+      const liveSec = lastElapsedSec + Math.floor((Date.now() - lastElapsedSync) / 1000);
+      el.textContent = fmtClock(liveSec);
+      el.hidden = false;
+    };
 
     async function poll() {
       try {
@@ -126,30 +153,109 @@
         }
         const status = payload.status || "";
         const cancelled = !!(state && (state.cancelled || state.step === "cancelled"));
+        const activeNow = isActiveStatus(status);
 
-        let notes = document.getElementById("render-notes");
-        if (!notes && state && Array.isArray(state.scene_notes) && state.scene_notes.length) {
-          notes = document.createElement("ul");
-          notes.id = "render-notes";
-          notes.className = "render-notes";
-          notes.setAttribute("aria-live", "polite");
-          card.appendChild(notes);
+        card.classList.toggle("is-live", activeNow);
+        const liveDot = document.getElementById("progress-live-dot");
+        if (liveDot) liveDot.hidden = !activeNow;
+
+        // Live elapsed clock + dynamic ETA
+        if (state && typeof state.elapsed_sec === "number" && state.elapsed_sec > 0 && activeNow) {
+          lastElapsedSec = state.elapsed_sec;
+          lastElapsedSync = Date.now();
+          tickClock();
         }
+        const etaEl = document.getElementById("progress-eta");
+        if (etaEl) {
+          const etaTxt = activeNow && state ? fmtEta(state.eta_sec) : "";
+          etaEl.textContent = etaTxt;
+          etaEl.hidden = !etaTxt;
+        }
+
+        // Scene counts badge
+        if (state && state.counts) {
+          const c = state.counts;
+          const cntEl = document.getElementById("progress-counter");
+          if (cntEl) {
+            let txt = `${c.completed}/${c.total} ฉาก`;
+            if (c.generating > 0) txt += ` · กำลังทำ ${c.generating}`;
+            if (c.failed > 0) txt += ` · ไม่ผ่าน ${c.failed}`;
+            cntEl.textContent = txt;
+          }
+        }
+
+        // Active spotlight banner (shows exact active scene(s) + current shot!)
+        const spotlight = document.getElementById("progress-spotlight");
+        if (spotlight && state && Array.isArray(state.active_scenes)) {
+          const totalN = (state.counts && state.counts.total) || (state.scenes ? state.scenes.length : 0);
+          if (state.active_scenes.length) {
+            spotlight.hidden = false;
+            spotlight.replaceChildren(...state.active_scenes.map((sc) => {
+              const a = document.createElement("a");
+              a.className = "prog-active-item";
+              a.href = "#scene-" + sc.id;
+              const tag = document.createElement("span");
+              tag.className = "prog-active-tag";
+              tag.textContent = `ฉาก ${sc.scene_order}/${totalN}`;
+              const note = document.createElement("span");
+              note.className = "prog-active-note";
+              note.textContent = sc.note || "กำลังเรนเดอร์...";
+              a.append(tag, note);
+              return a;
+            }));
+          } else {
+            spotlight.hidden = true;
+          }
+        }
+
+        // Clickable scene progress matrix + live sidebar badge sync
+        if (state && Array.isArray(state.scenes)) {
+          for (const sc of state.scenes) {
+            const cell = card.querySelector('[data-scene-cell="' + sc.id + '"]');
+            if (cell) {
+              cell.className = "prog-cell is-" + sc.status;
+              cell.title = `ฉาก ${sc.scene_order}: ${sc.note || STATUS_TH[sc.status] || sc.status}`;
+            }
+            const sideLink = document.querySelector('#scene-sortable .scene-link[data-scene-id="' + sc.id + '"]');
+            if (sideLink) {
+              const sideBadge = sideLink.querySelector(".badge");
+              if (sideBadge && (sc.status === "completed" || sc.status === "generating" || sc.status === "failed")) {
+                sideBadge.textContent = STATUS_TH[sc.status] || sc.status;
+                sideBadge.className = "badge " + (
+                  sc.status === "completed" ? "green"
+                  : sc.status === "failed" ? "red"
+                  : "orange"
+                );
+              }
+            }
+          }
+        }
+
+        // Prioritized activity log (active -> failed -> latest completed; never floods with pending rows)
+        const notes = document.getElementById("render-notes");
         if (notes && state && Array.isArray(state.scene_notes)) {
-          notes.replaceChildren(...state.scene_notes.slice(-6).map((n) => {
-            const li = document.createElement("li");
-            li.textContent = typeof n === "string" ? n : (n.note || n.text || JSON.stringify(n));
-            return li;
-          }));
+          const items = state.scene_notes.filter((n) => n && n.status !== "generating").slice(0, 4);
+          if (items.length) {
+            notes.hidden = false;
+            notes.replaceChildren(...items.map((n) => {
+              const li = document.createElement("li");
+              li.className = "is-" + (n.status || "pending");
+              li.textContent = typeof n === "string" ? n : (n.note || n.text || "");
+              return li;
+            }));
+          } else {
+            notes.hidden = true;
+          }
         }
 
         if (cancelled || (sawActive && status === "draft")) {
           clearInterval(timer);
+          clearInterval(clockTimer);
           window.location.reload();
           return;
         }
 
-        if (isActiveStatus(status)) {
+        if (activeNow) {
           sawActive = true;
         }
 
@@ -162,7 +268,7 @@
           badge.className = "badge " + (
             status === "completed" || status === "ready" || status === "published" ? "green"
             : status === "failed" ? "red"
-            : isActiveStatus(status) ? "orange"
+            : activeNow ? "orange"
             : "gray"
           );
         }
@@ -191,6 +297,7 @@
         if (!done) return;
 
         clearInterval(timer);
+        clearInterval(clockTimer);
         const video = document.getElementById("preview-video");
         const completedTransition =
           sawActive && (status === "completed" || status === "ready" || status === "published" || payload.progress === 100);
@@ -205,6 +312,7 @@
     if (shouldPoll) {
       poll();
       timer = setInterval(poll, 2500);
+      clockTimer = setInterval(tickClock, 1000);
     }
   }
 

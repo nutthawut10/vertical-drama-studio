@@ -126,25 +126,101 @@ def episode_render_state(request: Request, episode_id: int):
             or (job is not None and job.completed_at is None and step not in {"cancelled"})
         )
         scenes = sorted(episode.scenes, key=lambda s: s.scene_order)
-        scene_notes = [
-            {
+        total_scenes = len(scenes)
+        completed_n = sum(1 for s in scenes if s.status == "completed")
+        generating_n = sum(1 for s in scenes if s.status == "generating")
+        failed_n = sum(1 for s in scenes if s.status == "failed")
+        pending_n = max(0, total_scenes - completed_n - generating_n - failed_n)
+
+        import re as _re
+        from datetime import datetime as _dt, timezone as _tz
+
+        active_scenes: list[dict] = []
+        recent_completed: list[dict] = []
+        failed_scenes: list[dict] = []
+        scene_items: list[dict] = []
+        partial_done = 0.0
+
+        for s in scenes:
+            raw_note = (s.render_note or "").strip()
+            shot_cur, shot_tot = 0, 0
+            m_shot = _re.search(r"ช็อต\s*(\d+)\s*/\s*(\d+)", raw_note)
+            if m_shot:
+                shot_cur, shot_tot = int(m_shot.group(1)), max(1, int(m_shot.group(2)))
+            item = {
                 "id": s.id,
                 "scene_order": s.scene_order,
                 "status": s.status,
-                "note": f"ฉาก {s.scene_order}: {s.render_note}",
+                "note": raw_note,
+                "full_note": f"ฉาก {s.scene_order}: {raw_note}" if raw_note else f"ฉาก {s.scene_order}",
+                "shot_current": shot_cur,
+                "shot_total": shot_tot,
             }
-            for s in scenes
-            if (s.render_note or "").strip()
-        ]
+            scene_items.append(item)
+            if s.status == "generating":
+                active_scenes.append(item)
+                if shot_tot > 0:
+                    partial_done += min(0.92, max(0.08, (shot_cur - 0.5) / shot_tot))
+                elif any(k in raw_note for k in ("Lip-Sync", "อัปสเกล", "ผสมเสียง", "ตัดต่อรวม")):
+                    partial_done += 0.90
+                elif any(k in raw_note for k in ("Keyframe", "พากย์", "TTS")):
+                    partial_done += 0.12
+                else:
+                    partial_done += 0.15
+            elif s.status == "completed":
+                recent_completed.append(item)
+            elif s.status == "failed":
+                failed_scenes.append(item)
+
+        # Smooth progress: during video_scenes (30..80%), interpolate by completed + active shot progress
+        smooth_progress = progress
+        if total_scenes > 0 and episode.status in {"queued", "rendering"} and step in {"video_scenes", "tts_audio", "video", "queued", "script", "character_images"}:
+            if step in {"video_scenes", "tts_audio", "video"} or generating_n > 0 or completed_n > 0:
+                frac = min(1.0, (completed_n + partial_done) / float(total_scenes))
+                calc = 20 + int(round(65 * frac))
+                smooth_progress = max(progress, min(88, calc)) if progress < 88 else progress
+
+        elapsed_sec = 0
+        eta_sec = None
+        if job is not None and job.started_at is not None:
+            now_dt = _dt.now(_tz.utc) if job.started_at.tzinfo else _dt.utcnow()
+            elapsed_sec = max(0, int((now_dt - job.started_at).total_seconds()))
+            done_units = completed_n + partial_done
+            if episode.status in {"queued", "rendering"} and total_scenes > 0 and done_units >= 0.25 and elapsed_sec >= 8:
+                rate = elapsed_sec / done_units
+                rem_units = max(0.0, total_scenes - done_units)
+                eta_sec = int(rem_units * rate + 25)  # +25s for final mux/burn
+
+        # Prioritize active -> failed -> latest completed (never drown the user in pending "Fresh Render" rows!)
+        prioritized_notes: list[dict] = []
+        for it in active_scenes:
+            prioritized_notes.append({"id": it["id"], "scene_order": it["scene_order"], "status": "generating", "note": it["full_note"]})
+        for it in failed_scenes[-2:]:
+            prioritized_notes.append({"id": it["id"], "scene_order": it["scene_order"], "status": "failed", "note": it["full_note"]})
+        for it in reversed(recent_completed[-4:]):
+            prioritized_notes.append({"id": it["id"], "scene_order": it["scene_order"], "status": "completed", "note": it["full_note"]})
+
         return JSONResponse(
             {
                 "status": episode.status,
                 "step": step,
-                "progress": progress,
+                "progress": smooth_progress,
+                "raw_progress": progress,
                 "job_id": job_id,
                 "can_cancel": can_cancel,
                 "cancelled": cancelled,
-                "scene_notes": scene_notes,
+                "elapsed_sec": elapsed_sec,
+                "eta_sec": eta_sec,
+                "counts": {
+                    "total": total_scenes,
+                    "completed": completed_n,
+                    "generating": generating_n,
+                    "failed": failed_n,
+                    "pending": pending_n,
+                },
+                "active_scenes": active_scenes,
+                "scenes": scene_items,
+                "scene_notes": prioritized_notes,
             }
         )
     finally:

@@ -269,17 +269,45 @@
 </section>
 {% endif %}
 
-<section class="ios-card mt-12" id="progress-card" data-episode="{{ episode.id }}" data-status="{{ episode.status }}" data-waiting="{% if episode.status == 'queued' and not job %}1{% else %}0{% endif %}" style="padding:12px 16px">
-  <div class="row" style="justify-content:space-between">
-    <strong style="font-size:13px">ความคืบหน้า <span id="progress-total">{{ progress.progress }}</span>%</strong>
-    <span class="tiny" id="progress-error" style="color:var(--ios-red)">{{ progress.error }}</span>
+{% set _sc_total = scenes|length %}
+{% set _sc_done = scenes|selectattr('status', 'equalto', 'completed')|list|length %}
+{% set _sc_gen = scenes|selectattr('status', 'equalto', 'generating')|list|length %}
+{% set _sc_fail = scenes|selectattr('status', 'equalto', 'failed')|list|length %}
+<section class="ios-card mt-12 prog-card {% if episode.status in ['queued', 'rendering'] %}is-live{% endif %}" id="progress-card" data-episode="{{ episode.id }}" data-status="{{ episode.status }}" data-waiting="{% if episode.status == 'queued' and not job %}1{% else %}0{% endif %}" style="padding:14px 16px">
+  <div class="prog-head">
+    <div class="prog-title-wrap">
+      <span class="prog-live-dot" id="progress-live-dot" {% if episode.status not in ['queued', 'rendering'] %}hidden{% endif %}></span>
+      <strong class="prog-title">ความคืบหน้า <span id="progress-total">{{ progress.progress }}</span>%</strong>
+      <span class="prog-counter" id="progress-counter">{{ _sc_done }}/{{ _sc_total }} ฉาก{% if _sc_gen %} · กำลังทำ {{ _sc_gen }}{% endif %}{% if _sc_fail %} · ไม่ผ่าน {{ _sc_fail }}{% endif %}</span>
+    </div>
+    <div class="prog-meta">
+      <span class="prog-clock" id="progress-elapsed" hidden>00:00</span>
+      <span class="prog-eta" id="progress-eta" hidden></span>
+      <span class="tiny" id="progress-error" style="color:var(--ios-red)">{{ progress.error }}</span>
+    </div>
   </div>
-  <div class="progress"><span style="width:{{ progress.progress }}%"></span></div>
+  <div class="progress prog-track"><span class="prog-fill" style="width:{{ progress.progress }}%"></span></div>
   <div class="step-pills">
     {% for step in progress.steps %}
       <span class="step-pill {% if step.percent >= 100 %}done{% elif step.percent > 0 %}active{% endif %}" data-step-pill="{{ step.key }}">{{ step.label }}</span>
     {% endfor %}
   </div>
+  <div class="prog-spotlight" id="progress-spotlight" {% if not _sc_gen %}hidden{% endif %}>
+    {% for sc in scenes if sc.status == 'generating' %}
+      <a class="prog-active-item" href="#scene-{{ sc.id }}">
+        <span class="prog-active-tag">ฉาก {{ sc.scene_order }}/{{ _sc_total }}</span>
+        <span class="prog-active-note">{{ sc.render_note or 'กำลังเตรียมเรนเดอร์...' }}</span>
+      </a>
+    {% endfor %}
+  </div>
+  {% if _sc_total > 0 %}
+  <div class="prog-matrix" id="progress-matrix" aria-label="สถานะแต่ละฉาก">
+    {% for sc in scenes %}
+      <a class="prog-cell is-{{ sc.status }}" data-scene-cell="{{ sc.id }}" href="#scene-{{ sc.id }}" title="ฉาก {{ sc.scene_order }}: {{ sc.render_note or status_labels.get(sc.status, sc.status) }}">{{ sc.scene_order }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <ul id="render-notes" class="render-notes" aria-live="polite" hidden></ul>
 </section>
 
 <div class="studio mt-12">

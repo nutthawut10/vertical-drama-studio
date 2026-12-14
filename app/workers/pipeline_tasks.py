@@ -872,6 +872,7 @@ def _render_scenes(job_id: int) -> None:
                 db.commit()
                 continue
             scene.status = "generating"
+            scene.render_note = "กำลังสังเคราะห์เสียงพากย์ (TTS)..."
             db.commit()
             raw = folder / f"scene_{scene.scene_order:02d}_raw.mp4"
             voiced = folder / f"scene_{scene.scene_order:02d}.mp4"
