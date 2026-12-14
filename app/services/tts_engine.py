@@ -48,6 +48,12 @@ _CUE_EMOTION_MAP = (
 )
 
 
+def _extract_raw_cue(text: str) -> str:
+    """ดึงคำกำกับอารมณ์ดิบในวงเล็บเหลี่ยม เช่น 'น่ารักขี้เล่น', 'สุภาพลื่นไหล' เพื่อส่งตรงให้ Gemini TTS แสดงอารมณ์."""
+    cues = [m.group(1).strip() for m in re.finditer(r"\[([^\]]{1,40})\]", text or "") if m.group(1).strip()]
+    return ", ".join(cues[:2])
+
+
 def _extract_cue_emotion(text: str) -> str:
     """อ่านแท็กอารมณ์ในวงเล็บเหลี่ยม เช่น [เร่งรีบ] [โกรธจัด] [กระซิบ] เพื่อบังคับอารมณ์เสียงพากย์."""
     for m in re.finditer(r"\[([^\]]{1,40})\]", text or ""):
@@ -374,6 +380,7 @@ def _gateway_tts(
     provider: str = "",
     voice_sample_path: Path | None = None,
     voice_ref_text: str = "",
+    style_hint: str = "",
 ) -> bool:
     """เรียก POST /v1/audio/speech บน AI Gateway (Google Gemini 2.5 TTS หรือ Colab F5-TTS-Thai / MMS-TTS) แล้วแปลง WAV -> MP3."""
     import base64
@@ -381,6 +388,8 @@ def _gateway_tts(
     if not key.strip():
         return False
     payload: dict[str, object] = {"input": text, "language": lang, "speed": speed, "emotion": emotion}
+    if style_hint:
+        payload["style_hint"] = style_hint[:120]
     if voice:
         payload["voice"] = voice
     if provider:
@@ -533,6 +542,30 @@ async def _edge_save(text: str, voice: str, destination: Path, rate: str = "+0%"
         pitch=pitch,
     )
     await communicate.save(str(destination))
+
+
+def _normalize_neural_voice(destination: Path) -> None:
+    """Clean studio loudness normalization ONLY for Google Gemini 2.5 neural voices (zero metallic echo/muffling)."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not destination.is_file() or destination.stat().st_size == 0:
+        return
+    tmp = destination.with_suffix(".norm.mp3")
+    try:
+        subprocess.run(
+            [
+                ffmpeg, "-y", "-i", str(destination),
+                "-af", "highpass=f=70,loudnorm=I=-16:TP=-1.5:LRA=11",
+                "-c:a", "libmp3lame", "-b:a", "192k", str(tmp),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if tmp.is_file() and tmp.stat().st_size > 0:
+            shutil.move(str(tmp), str(destination))
+    except Exception:
+        tmp.unlink(missing_ok=True)
 
 
 def _master_voice(
@@ -720,18 +753,19 @@ def synthesize(
         return "silent"
 
     lang = _lang_for_voice(voice)
-    spoken, emotion, rate, pitch = direct_voice_with_llm(raw_spoken, ai_gateway_key, ai_gateway_url, language=lang)
+    raw_cue = _extract_raw_cue(text)
+    spoken, emotion, rate, pitch = direct_voice_with_llm(text, ai_gateway_key, ai_gateway_url, language=lang)
 
     if str(voice or "").startswith("google-"):
         if google_key.strip() and _google_tts(google_key, spoken, voice, lang, emotion, destination):
-            _master_voice(destination, emotion=emotion)
+            _normalize_neural_voice(destination)
             return "google-gemini"
         # ใช้ Google API Key ที่มีอยู่ใน AI Gateway อัตโนมัติ (ไม่ต้องใส่คีย์ซ้ำใน Drama Vault)
         if ai_gateway_key.strip() and _gateway_tts(
             spoken, lang, ai_gateway_key, ai_gateway_url, destination,
-            emotion=emotion, voice=voice, provider="google",
+            emotion=emotion, voice=voice, provider="google", style_hint=raw_cue,
         ):
-            _master_voice(destination, emotion=emotion)
+            _normalize_neural_voice(destination)
             return "google-gemini"
         is_male_g = any(k in voice.lower() for k in ("puck", "charon", "fenrir", "orus"))
         voice = ("th-male-lead" if is_male_g else "th-female-lead") if lang == "th" else ("en-US-GuyNeural" if is_male_g else "en-US-JennyNeural")
