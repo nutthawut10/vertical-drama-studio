@@ -511,102 +511,139 @@
     {% for scene in scenes %}
     {% set clip_rel = clip_map.get(scene.id) %}
     {% set needs_rerender = scene.status == 'pending' and clip_rel %}
-    <article class="ios-card" id="scene-{{ scene.id }}" style="padding:14px 16px">
-      <div class="row" style="justify-content:space-between;margin-bottom:8px;gap:6px">
-        <div class="row" style="gap:6px">
-          <strong style="font-size:14px">ฉาก {{ scene.scene_order }} <span class="tiny">· {{ scene.duration_sec }}s</span></strong>
-          {% if needs_rerender %}
-            <span class="badge orange" title="มีคลิปเก่าอยู่ แต่แก้ไขบท/พรอมป์แล้ว">ต้องเรนเดอร์ใหม่</span>
+    {% set ap = scene.approval_status|default('approved') or 'approved' %}
+    {% set sp_thumb = char_thumbs.get(scene.speaker_character_id) if scene.speaker_character_id and char_thumbs else '' %}
+    {% set sp_obj = (speaker_chars | selectattr('id', 'equalto', scene.speaker_character_id) | list | first) if scene.speaker_character_id else None %}
+    <article class="ios-card scene-pro-card" id="scene-{{ scene.id }}">
+      <header class="sc-head">
+        <div class="sc-head-left">
+          {% if sp_thumb %}
+            <img class="sc-avatar" src="{{ sp_thumb }}" alt="{{ sp_obj.name if sp_obj else '' }}" loading="lazy">
+          {% else %}
+            <span class="sc-num-badge">{{ '%02d'|format(scene.scene_order) }}</span>
           {% endif %}
+          <div style="min-width:0">
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <strong class="sc-title">{{ L('Scene', 'ฉาก') }} {{ scene.scene_order }}</strong>
+              {% if sp_obj %}<span class="tiny" style="font-weight:500;color:var(--ios-text)">{{ sp_obj.name }}</span>{% endif %}
+              <span class="sc-meta-pill">{{ scene.duration_sec }}s</span>
+              {% if needs_rerender %}
+                <span class="badge orange">{{ L('Needs re-render', 'ต้องเรนเดอร์ใหม่') }}</span>
+              {% endif %}
+            </div>
+            {% if scene.render_note %}<div class="tiny" style="margin-top:2px">{{ scene.render_note }}</div>{% endif %}
+          </div>
         </div>
-        <div class="row" style="gap:4px">
-          {% set ap = scene.approval_status|default('approved') or 'approved' %}
-          <span class="badge {% if ap == 'approved' %}green{% elif ap == 'rejected' %}red{% else %}gray{% endif %}">{% if ap == 'approved' %}อนุมัติแล้ว{% elif ap == 'rejected' %}ไม่ผ่าน{% else %}ร่าง{% endif %}</span>
+        <div class="row" style="gap:5px;flex-shrink:0">
+          <span class="badge {% if ap == 'approved' %}green{% elif ap == 'rejected' %}red{% else %}gray{% endif %}">{% if ap == 'approved' %}{{ L('Approved', 'อนุมัติแล้ว') }}{% elif ap == 'rejected' %}{{ L('Rejected', 'ไม่ผ่าน') }}{% else %}{{ L('Draft', 'ร่าง') }}{% endif %}</span>
           <span class="badge {% if scene.status == 'completed' %}green{% elif scene.status == 'failed' %}red{% elif needs_rerender %}orange{% else %}gray{% endif %}">{{ status_labels.get(scene.status, scene.status) }}</span>
         </div>
-      </div>
-      {% if scene.render_note %}<p class="tiny" style="margin:0 0 8px">{{ scene.render_note }}</p>{% endif %}
+      </header>
+
       {% if scene.qa_notes %}<div class="wx-qa" role="note">{{ scene.qa_notes }}</div>{% endif %}
-      {% set plan = scene.shot_plan_data %}
-      {% if plan %}
-        <div class="wx-plan" aria-label="แผนช็อตของฉาก {{ scene.scene_order }}">
-          <strong>Shot plan</strong>
-          {% if plan.get('shots') %}
-          <ol>
-            {% for sh in plan.get('shots') %}
-              <li>{{ sh.get('framing', '') }}{% if sh.get('camera') %} · {{ sh.get('camera') }}{% endif %}{% if sh.get('action') %} — {{ sh.get('action') }}{% endif %}{% if sh.get('emotion') %} <em>({{ sh.get('emotion') }})</em>{% endif %}{% if sh.get('duration') %} · {{ sh.get('duration') }}s{% endif %}</li>
-            {% endfor %}
-          </ol>
-          {% endif %}
-          {% set cont = plan.get('continuity') or {} %}
-          {% if cont %}
-            <div style="margin-top:6px">
-              {% for k, lbl in [('location','สถานที่'),('time_of_day','เวลา'),('wardrobe','ชุด'),('mood','อารมณ์')] %}
-                {% if cont.get(k) %}<span class="wx-chip">{{ lbl }}: {{ cont.get(k) }}</span>{% endif %}
-              {% endfor %}
-            </div>
-          {% endif %}
-        </div>
-      {% endif %}
+
       {% if clip_rel %}
-        <div style="margin:0 0 10px;background:#0f172a;border-radius:10px;overflow:hidden;border:1px solid var(--ios-line)">
-          <video controls preload="none" playsinline aria-label="คลิปฉาก {{ scene.scene_order }}" src="/media/{{ clip_rel }}" style="width:100%;max-height:220px;display:block;object-fit:contain;background:#0f172a"></video>
+        <div class="sc-media-preview">
+          <video controls preload="none" playsinline aria-label="Scene {{ scene.scene_order }}" src="/media/{{ clip_rel }}"></video>
         </div>
       {% endif %}
+
       {% set aud_rel = (scene_audios|default({})).get(scene.id) %}
       {% set sb_url = (storyboard_images|default({})).get(scene.id) %}
-      <div class="row" style="gap:6px;margin:0 0 8px;flex-wrap:wrap;align-items:center">
-        <button type="button" class="btn-ios-quiet btn-small btn-voice-preview" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/preview-voice" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">ฟังเสียงพากย์ฉากนี้</button>
-        <audio id="voice-audio-{{ scene.id }}" controls preload="none" {% if aud_rel %}src="/media/{{ aud_rel }}"{% else %}style="display:none"{% endif %} style="height:28px;width:min(240px,100%);max-width:100%"></audio>
-        <span id="voice-meta-{{ scene.id }}" class="tiny"></span>
-        <button type="button" class="btn-ios-quiet btn-small btn-gen-storyboard-img" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-image" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">{{ L('Generate Storyboard', 'เจนภาพ Storyboard') }}</button>
-        <span id="sb-meta-{{ scene.id }}" class="tiny"></span>
+      <div class="sc-tools-strip">
+        <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="btn-ios-quiet btn-small btn-voice-preview" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/preview-voice" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">{{ L('Preview Voice', 'ฟังเสียงพากย์') }}</button>
+          <button type="button" class="btn-ios-quiet btn-small btn-gen-storyboard-img" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-image" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">{{ L('Generate Storyboard', 'เจนภาพ Storyboard') }}</button>
+          <span id="voice-meta-{{ scene.id }}" class="tiny"></span>
+          <span id="sb-meta-{{ scene.id }}" class="tiny"></span>
+        </div>
+        <audio id="voice-audio-{{ scene.id }}" class="sc-audio" controls preload="none" {% if aud_rel %}src="/media/{{ aud_rel }}"{% else %}style="display:none"{% endif %}></audio>
       </div>
-      <img id="sb-img-{{ scene.id }}" alt="ภาพ Storyboard ฉาก {{ scene.scene_order }}" loading="lazy" {% if sb_url %}src="{{ sb_url }}" style="width:100%;max-height:220px;object-fit:contain;border-radius:10px;border:1px solid var(--ios-line);margin:0 0 10px;background:#0f172a"{% else %}style="display:none;width:100%;max-height:220px;object-fit:contain;border-radius:10px;border:1px solid var(--ios-line);margin:0 0 10px;background:#0f172a"{% endif %}>
+
+      <img id="sb-img-{{ scene.id }}" class="sc-sb-img" alt="Storyboard Scene {{ scene.scene_order }}" loading="lazy" {% if sb_url %}src="{{ sb_url }}"{% else %}style="display:none"{% endif %}>
+
+      {% set plan = scene.shot_plan_data %}
+      {% if plan %}
+        <details class="sc-shotplan">
+          <summary>{{ L('Shot Plan & Continuity', 'แผนช็อตและความต่อเนื่อง') }}</summary>
+          <div class="sc-shotplan-body">
+            {% if plan.get('shots') %}
+            <ol>
+              {% for sh in plan.get('shots') %}
+                <li>{{ sh.get('framing', '') }}{% if sh.get('camera') %} · {{ sh.get('camera') }}{% endif %}{% if sh.get('action') %} — {{ sh.get('action') }}{% endif %}{% if sh.get('emotion') %} <em>({{ sh.get('emotion') }})</em>{% endif %}{% if sh.get('duration') %} · {{ sh.get('duration') }}s{% endif %}</li>
+              {% endfor %}
+            </ol>
+            {% endif %}
+            {% set cont = plan.get('continuity') or {} %}
+            {% if cont %}
+              <div class="row" style="gap:5px;flex-wrap:wrap;margin-top:6px">
+                {% for k, lbl_en, lbl_th in [('location','Location','สถานที่'),('time_of_day','Time','เวลา'),('wardrobe','Wardrobe','ชุด'),('mood','Mood','อารมณ์')] %}
+                  {% if cont.get(k) %}<span class="wx-chip">{{ L(lbl_en, lbl_th) }}: {{ cont.get(k) }}</span>{% endif %}
+                {% endfor %}
+              </div>
+            {% endif %}
+          </div>
+        </details>
+      {% endif %}
+
       {% set vers = (scene_versions|default({})).get(scene.id) %}
       {% if vers %}
-        <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/restore-version" class="row" style="gap:6px;margin:0 0 8px;align-items:center;flex-wrap:wrap">
+        <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/restore-version" class="row" style="gap:6px;margin:0 0 10px;align-items:center;flex-wrap:wrap">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <select name="version_name" aria-label="เวอร์ชันคลิปเดิม ฉาก {{ scene.scene_order }}" style="width:auto;max-width:100%;min-width:0;padding:4px 8px;font-size:11.5px">
+          <select name="version_name" aria-label="Clip version" style="width:auto;max-width:100%;min-width:0;padding:4px 8px;font-size:11.5px">
             {% for v in vers %}
-              <option value="{{ v.name }}">เวอร์ชัน {{ v.label }} ({{ v.size_mb }} MB)</option>
+              <option value="{{ v.name }}">{{ L('Version', 'เวอร์ชัน') }} {{ v.label }} ({{ v.size_mb }} MB)</option>
             {% endfor %}
           </select>
-          <button class="btn-ios-quiet btn-small" type="submit">↩ กู้คืนคลิปเดิม</button>
+          <button class="btn-ios-quiet btn-small" type="submit">{{ L('Restore Clip', 'กู้คืนคลิปเดิม') }}</button>
         </form>
       {% endif %}
-      <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}">
+
+      <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}" class="sc-form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="video_provider" value="{{ scene.video_provider if openrouter_enabled else 'colab_wan21' }}">
-        <div class="field"><label for="dlg-{{ scene.id }}">บทพูด</label><textarea id="dlg-{{ scene.id }}" name="dialogue_text" style="min-height:52px">{{ scene.dialogue_text or '' }}</textarea></div>
-        <div class="field"><label for="vp-{{ scene.id }}">พรอมป์ภาพ</label><textarea id="vp-{{ scene.id }}" name="visual_prompt" style="min-height:58px">{{ scene.visual_prompt }}</textarea></div>
-        <div class="grid-2">
+        <div class="field">
+          <label for="dlg-{{ scene.id }}">{{ L('Dialogue', 'บทพูด') }}</label>
+          <textarea id="dlg-{{ scene.id }}" name="dialogue_text" rows="2" style="min-height:54px">{{ scene.dialogue_text or '' }}</textarea>
+        </div>
+        <div class="field">
+          <label for="vp-{{ scene.id }}">{{ L('Visual Prompt', 'พรอมป์ภาพ') }}</label>
+          <textarea id="vp-{{ scene.id }}" name="visual_prompt" rows="2" style="min-height:58px">{{ scene.visual_prompt }}</textarea>
+        </div>
+        <div class="sc-meta-grid">
           <div class="field">
-            <label for="spk-{{ scene.id }}">ตัวละครผู้พูด (รูปอ้างอิง &amp; เสียง)</label>
+            <label for="spk-{{ scene.id }}">{{ L('Speaker & Ref', 'ตัวละครผู้พูด') }}</label>
             <select id="spk-{{ scene.id }}" name="speaker_character_id">
-              <option value="">— เลือกอัตโนมัติ —</option>
+              <option value="">{{ L('Auto', 'เลือกอัตโนมัติ') }}</option>
               {% for ch in speaker_chars %}
                 <option value="{{ ch.id }}" {% if scene.speaker_character_id == ch.id %}selected{% endif %}>{{ ch.name }}{% if ch.role %} ({{ ch.role }}){% endif %}</option>
               {% endfor %}
             </select>
           </div>
-          <div class="field"><label for="dur-{{ scene.id }}">ความยาว (2–30s)</label><input id="dur-{{ scene.id }}" name="duration_sec" type="number" min="2" max="30" value="{{ scene.duration_sec }}"></div>
-        </div>
-        <div class="field"><label for="cam-{{ scene.id }}">มุมกล้อง</label><input id="cam-{{ scene.id }}" name="camera_movement" value="{{ scene.camera_movement or '' }}" placeholder="เช่น slow push-in, close-up"></div>
-        <div class="row" style="justify-content:space-between;gap:8px;margin-top:4px">
-          <button class="btn-ios-primary btn-small" type="submit">บันทึกฉาก</button>
-          <div class="row" style="gap:6px">
-            <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/split" title="แบ่งฉากนี้เป็น 2 ฉาก">✂ แบ่งฉาก</button>
-            <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/rerender">ทำใหม่ฉากนี้</button>
-            <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/delete" data-confirm="ลบฉาก {{ scene.scene_order }} หรือไม่" data-confirm-tone="danger">ลบ</button>
+          <div class="field">
+            <label for="dur-{{ scene.id }}">{{ L('Duration (s)', 'ความยาว (วิ)') }}</label>
+            <input id="dur-{{ scene.id }}" name="duration_sec" type="number" min="2" max="30" value="{{ scene.duration_sec }}">
+          </div>
+          <div class="field">
+            <label for="cam-{{ scene.id }}">{{ L('Camera', 'มุมกล้อง') }}</label>
+            <input id="cam-{{ scene.id }}" name="camera_movement" value="{{ scene.camera_movement or '' }}" placeholder="{{ L('slow push-in, close-up', 'slow push-in, close-up') }}">
           </div>
         </div>
+        <div class="sc-actions-bar">
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <button class="btn-ios-primary btn-small" type="submit">{{ L('Save Scene', 'บันทึกฉาก') }}</button>
+            <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/rerender">{{ L('Re-render', 'เรนเดอร์ใหม่') }}</button>
+            <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/split">{{ L('Split', 'แบ่งฉาก') }}</button>
+          </div>
+          <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/delete" data-confirm="{{ L('Delete this scene?', 'ลบฉากนี้หรือไม่?') }}" data-confirm-tone="danger">{{ t('common.delete') }}</button>
+        </div>
       </form>
-      <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/approve" class="row" style="margin-top:10px;gap:6px;padding-top:10px;border-top:1px solid var(--ios-line)">
+
+      <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/approve" class="sc-review-bar">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="btn-ios-primary btn-small" type="submit" {% if ap == 'approved' %}disabled{% endif %}>{{ L('Approve', 'อนุมัติฉาก') }}</button>
-        <input name="note" aria-label="เหตุผลที่ไม่ผ่าน ฉาก {{ scene.scene_order }}" placeholder="เหตุผลถ้าไม่ผ่าน (ไม่บังคับ)" maxlength="300" style="flex:1 1 160px;min-width:120px">
-        <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/reject">✕ ไม่ผ่าน</button>
+        <button class="btn-ios-quiet btn-small" type="submit" {% if ap == 'approved' %}disabled{% endif %}>{{ L('Approve', 'อนุมัติฉาก') }}</button>
+        <input name="note" aria-label="Review note" placeholder="{{ L('Rejection note (optional)', 'เหตุผลถ้าส่งแก้ (ไม่บังคับ)') }}" maxlength="300" class="sc-note-input">
+        <button class="btn-ios-danger btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/reject">{{ L('Request Edit', 'ส่งแก้') }}</button>
       </form>
     </article>
     {% endfor %}
