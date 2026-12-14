@@ -2492,3 +2492,270 @@ def get_series_cover_status_route(request: Request, series_id: int):
         })
     finally:
         db.close()
+
+
+VISUAL_STYLE_PRESETS: dict[str, dict[str, str]] = {
+    "luxury_glam": {
+        "label": "Luxury Glam Allure",
+        "label_th": "สวยหล่อไฮแฟชั่น (Luxury Glam)",
+        "value": "Luxury Glam Allure — Warm golden-hour C-Drama/K-Drama high-fashion look, luminous skin, tailored suits & satin dresses",
+    },
+    "raw_candid": {
+        "label": "Raw Candid 35mm",
+        "label_th": "ละครไทยสมจริง 35mm (Raw Candid)",
+        "value": "Raw candid 35mm live-action Thai drama, natural daylight, authentic skin, 3s hard cuts",
+    },
+    "dark_thriller": {
+        "label": "Dark Noir Cinema",
+        "label_th": "ดาร์กนัวร์ ซีนีมา (Dark Noir)",
+        "value": "Dark cinematic Thai noir drama, moody rain & practical rim lighting",
+    },
+}
+
+
+def _infer_gender_hint(voice_id: str = "", appearance: str = "") -> str:
+    v = (voice_id or "").lower()
+    a = (appearance or "").lower()
+    male_voice_tokens = (
+        "niwat", "orus", "fenrir", "charon", "puck", "enceladus", "algenib",
+        "adam", "daniel", "brian", "callum", "liam", "george", "bill", "chris", "eric", "roger", "will", "male",
+    )
+    female_voice_tokens = (
+        "premwadee", "achara", "kore", "aoede", "leda", "zephyr",
+        "rachel", "sarah", "charlotte", "alice", "aria", "jessica", "laura", "lily", "matilda", "female",
+    )
+    if any(tok in v for tok in female_voice_tokens):
+        return "female"
+    if any(tok in v for tok in male_voice_tokens):
+        return "male"
+    if any(tok in a for tok in ("woman", "female", "actress", "dress", "gown", "ผู้หญิง", "หญิงสาว", "นางเอก")):
+        return "female"
+    if any(tok in a for tok in ("man", "male", "actor", "suit", "gentleman", "ผู้ชาย", "ชายหนุ่ม", "พระเอก")):
+        return "male"
+    return ""
+
+
+def _glam_upgrade_appearance(
+    name: str,
+    role_type: str,
+    current_appearance: str,
+    voice_id: str = "",
+) -> str:
+    gender_hint = _infer_gender_hint(voice_id=voice_id, appearance=current_appearance)
+    try:
+        from app.services.storyboard_gen import build_luxury_glam_appearance
+
+        return build_luxury_glam_appearance(
+            name=name,
+            role_type=role_type,
+            current_appearance=current_appearance,
+            gender_hint=gender_hint,
+        )
+    except Exception:
+        base = (current_appearance or "").strip().rstrip(".")
+        if gender_hint == "male":
+            glam_desc = (
+                "strikingly handsome tall East/Southeast Asian drama male lead, sharp sculpted jawline, "
+                "luminous healthy skin, neat swept-back dark hair, broad shoulders wearing a bespoke "
+                "charcoal 3-piece tailored luxury suit with silk tie and subtle gold pocket chain, "
+                "warm golden-hour luxury hotel interior lighting, 85mm f/1.4 soft creamy bokeh"
+            )
+        else:
+            glam_desc = (
+                "breathtaking East/Southeast Asian idol-actress beauty, luminous glass-skin, glossy long dark waves, "
+                "subtle peach-rose editorial makeup, sculpted silhouette wearing a fitted champagne satin cocktail dress "
+                "with chic black tailored blazer draped over shoulders and sleek stiletto heels, "
+                "warm golden-hour luxury villa interior lighting, 85mm f/1.4 soft creamy bokeh"
+            )
+        prefix = f"{name} ({role_type})" if name else "Lead character"
+        if base:
+            return f"{prefix}: {glam_desc}. Character details: {base}."[:900]
+        return f"{prefix}: {glam_desc}."
+
+
+@router.post("/studio/series/{series_id}/visual-style")
+def update_series_visual_style(
+    request: Request,
+    series_id: int,
+    preset: str = Form(""),
+    visual_style: str = Form(""),
+    back: str = Form(""),
+    csrf: str = Form(""),
+):
+    """Switch a series's visual_style between Luxury Glam Allure, Raw Candid 35mm, and Dark Noir Cinema."""
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+
+    wants_json = "application/json" in (request.headers.get("accept") or "").lower()
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401) if wants_json else go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404) if wants_json else RedirectResponse("/studio", status_code=303)
+
+        key = (preset or visual_style or "").strip().lower()
+        if key in VISUAL_STYLE_PRESETS:
+            meta = VISUAL_STYLE_PRESETS[key]
+            series.visual_style = meta["value"]
+            chosen_label = meta["label"]
+        elif visual_style.strip():
+            series.visual_style = visual_style.strip()[:500]
+            chosen_label = "Custom"
+        else:
+            meta = VISUAL_STYLE_PRESETS["luxury_glam"]
+            key = "luxury_glam"
+            series.visual_style = meta["value"]
+            chosen_label = meta["label"]
+
+        db.commit()
+        if wants_json:
+            return JSONResponse({
+                "ok": True,
+                "series_id": series.id,
+                "preset": key,
+                "visual_style": series.visual_style,
+            })
+        flash(request, f"เปลี่ยนโทนภาพซีรีส์เป็น {chosen_label} เรียบร้อยแล้ว", "ok")
+        target = back.strip() if back.strip().startswith("/studio/") else f"/studio/series/{series.id}"
+        return RedirectResponse(target, status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/characters/{char_id}/glam-upgrade")
+def glam_upgrade_character_route(
+    request: Request,
+    series_id: int,
+    char_id: int,
+    regen_portrait: str = Form(""),
+    csrf: str = Form(""),
+):
+    """Upgrade a character's appearance_prompt to Luxury Glam Allure (and optionally regenerate portrait)."""
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+
+    wants_json = "application/json" in (request.headers.get("accept") or "").lower()
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401) if wants_json else go_login()
+        series = _own_series(db, user, series_id)
+        character = db.get(SeriesCharacter, char_id)
+        if series is None or character is None or character.series_id != series.id:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404) if wants_json else RedirectResponse("/studio", status_code=303)
+
+        upgraded = _glam_upgrade_appearance(
+            name=character.name or "",
+            role_type=character.role_type or "supporting",
+            current_appearance=character.appearance_prompt or "",
+            voice_id=character.voice_id or "",
+        )
+        character.appearance_prompt = upgraded
+
+        portrait_regenerated = False
+        portrait_note = ""
+        if str(regen_portrait).strip() == "1":
+            gw_row = (
+                db.query(ApiKey)
+                .filter(ApiKey.user_id == series.user_id, ApiKey.provider == "ai_gateway")
+                .one_or_none()
+            )
+            secret = decrypt_secret(gw_row.encrypted_key) if gw_row else ""
+            if secret:
+                enforce_rate_limit(request, f"ai:gen:{user.id}", 20, 60)
+                try:
+                    from app.services.character_sheet import portrait_path_for, save_character_ref_slot
+                    from app.services.compute_router import load_compute_prefs
+                    from app.services.storyboard_gen import generate_character_portrait
+
+                    c_prefs = load_compute_prefs(series.user_id)
+                    img_target = str(c_prefs.get("image_target") or "vast_flux_pulid")
+                    res = generate_character_portrait(
+                        api_key=secret,
+                        name=character.name,
+                        role_type=character.role_type,
+                        appearance_prompt=character.appearance_prompt,
+                        image_target=img_target,
+                        origin=settings.ai_gateway_url,
+                    )
+                    if res.get("ok") and res.get("image_bytes"):
+                        save_character_ref_slot(res["image_bytes"], series.id, character.id, "front_neutral")
+                        character.reference_image_path = str(portrait_path_for(series.id, character.id))
+                        portrait_regenerated = True
+                        portrait_note = " พร้อมสร้างภาพหน้าใหม่แล้ว"
+                    else:
+                        portrait_note = f" (สร้างภาพใหม่ไม่สำเร็จ: {res.get('error', 'unknown')})"
+                except Exception as exc:
+                    portrait_note = f" (สร้างภาพใหม่ไม่สำเร็จ: {str(exc)[:80]})"
+            else:
+                portrait_note = " (ยังไม่ได้ตั้งค่าคีย์ AI Gateway จึงข้ามการสร้างภาพใหม่)"
+
+        db.commit()
+        if wants_json:
+            return JSONResponse({
+                "ok": True,
+                "character_id": character.id,
+                "appearance_prompt": character.appearance_prompt,
+                "portrait_regenerated": portrait_regenerated,
+            })
+        flash(
+            request,
+            f"อัปเกรดลุค Luxury Glam Allure ให้ «{character.name}» เรียบร้อยแล้ว{portrait_note}",
+            "ok",
+        )
+        return RedirectResponse(f"/studio/series/{series.id}/characters", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/characters/glam-upgrade-all")
+def glam_upgrade_all_characters_route(
+    request: Request,
+    series_id: int,
+    csrf: str = Form(""),
+):
+    """Upgrade ALL characters' appearance_prompt in a series and set series visual_style to Luxury Glam Allure."""
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+
+    wants_json = "application/json" in (request.headers.get("accept") or "").lower()
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401) if wants_json else go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404) if wants_json else RedirectResponse("/studio", status_code=303)
+
+        upgraded_count = 0
+        for character in list(series.characters):
+            character.appearance_prompt = _glam_upgrade_appearance(
+                name=character.name or "",
+                role_type=character.role_type or "supporting",
+                current_appearance=character.appearance_prompt or "",
+                voice_id=character.voice_id or "",
+            )
+            upgraded_count += 1
+
+        series.visual_style = VISUAL_STYLE_PRESETS["luxury_glam"]["value"]
+        db.commit()
+        if wants_json:
+            return JSONResponse({
+                "ok": True,
+                "series_id": series.id,
+                "upgraded_count": upgraded_count,
+                "visual_style": series.visual_style,
+            })
+        flash(
+            request,
+            f"อัปเกรดลุค Luxury Glam Allure ครบ {upgraded_count} ตัวละคร และตั้งค่าโทนภาพซีรีส์เรียบร้อยแล้ว",
+            "ok",
+        )
+        return RedirectResponse(f"/studio/series/{series.id}/characters", status_code=303)
+    finally:
+        db.close()

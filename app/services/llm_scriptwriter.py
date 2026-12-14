@@ -443,11 +443,26 @@ def _script_prompt(
     visual_style: str,
     previous_hook: str = "",
 ) -> str:
+    from app.services.ai_gateway_video import is_luxury_glam_scene
+
     roster = [
         {"name": c.name, "role": c.role_type, "look": c.appearance_prompt}
         for c in characters
     ]
     cont = f"\nปมจบตอนก่อนหน้า (ให้เล่าต่อเนื่องจากจุดนี้): {previous_hook}" if previous_hook.strip() else ""
+    is_glam = is_luxury_glam_scene(visual_style, *(c.appearance_prompt for c in characters))
+    if is_glam:
+        visual_rule = (
+            "(3) visual_prompt เขียนเป็นภาษาอังกฤษ 45-70 คำ สไตล์ Luxury Glam Allure (High-Fashion C-Drama / K-Drama CEO Romance) "
+            "จัดบล็อกกิ้งในสถานที่หรูระดับ 5 ดาว (luxury hotel lobby, penthouse suite, teakwood & marble luxury villa, private lounge) "
+            "สลับช็อต full-body luxury entrance walk อวดซิลูเอตชุดไฮแฟชั่น (champagne satin cocktail dress / ivory silk evening dress / bespoke 3-piece tailored suit) "
+            "กับช็อต close-up romantic tension gaze แสง golden-hour อบอุ่น 85mm f/1.4 soft creamy bokeh โฟกัส 1 แอ็กชันชัดๆ ต่อฉาก ห้ามการ์ตูน/อนิเมะ/3D "
+        )
+    else:
+        visual_rule = (
+            "(3) visual_prompt เขียนเป็นภาษาอังกฤษ 45-70 คำ สไตล์ raw candid 35mm live-action Thai drama คนจริง แสงธรรมชาติ "
+            "(ห้ามใช้คำ AI-gloss เช่น glowing neon, 8k, masterpiece, volumetric rays ยกเว้นฉากกลางคืน) โฟกัส 1 แอ็กชันชัดๆ ต่อฉาก ห้ามการ์ตูน/อนิเมะ/3D "
+        )
     return (
         "คุณเป็นนักเขียนบทซีรีส์แนวตั้งภาษาไทยระดับ Production (สไตล์ละครสั้น ReelShort/DramaBox ที่จังหวะกระชับ เดือด สมจริง) ตอบเป็น JSON เท่านั้น ไม่มี markdown. "
         "สร้าง 1 ตอน ความยาว 8-12 ฉาก ฉากละ 6-10 วินาที (เหมาะกับการตัด Shot-Reverse-Shot ช็อตละ 2.5-3.5 วิ) ฉากแรกเป็น Hook แรงๆ ดึงคนดูใน 2 วิ ฉากสุดท้ายต้องเป็น cliffhanger หักมุมชวนกดดูตอนต่อไป. "
@@ -456,7 +471,7 @@ def _script_prompt(
         "\"speaker_name\": str, \"visual_prompt\": str}]}\n"
         "กฎเข้มงวด: (1) speaker_name ต้องเป็นชื่อจากรายการตัวละครด้านล่างเท่านั้น ห้ามแต่งตัวละครใหม่ "
         "(2) dialogue_text ต้องใส่แท็กอารมณ์นำหน้าเช่น 'นลิน: [เย็นชา] ...' ใช้ภาษาไทยธรรมชาติ คำกระชับ ตรงเพศตัวละคร (ค่ะ/ครับ) เหมาะกับซับ 14-18 ตัวอักษร/บรรทัด "
-        "(3) visual_prompt เขียนเป็นภาษาอังกฤษ 45-70 คำ สไตล์ raw candid 35mm live-action Thai drama คนจริง แสงธรรมชาติ (ห้ามใช้คำ AI-gloss เช่น glowing neon, 8k, masterpiece, volumetric rays ยกเว้นฉากกลางคืน) โฟกัส 1 แอ็กชันชัดๆ ต่อฉาก ห้ามการ์ตูน/อนิเมะ/3D "
+        f"{visual_rule}"
         "(4) ห้ามขอข้อความบนจอ ซับไตเติล หรือโลโก้ในภาพ "
         "(5) รักษาความต่อเนื่องของสถานที่และชุดจากฉากก่อนหน้า เว้นแต่บทระบุให้เปลี่ยน\n"
         f"แนว: {GENRE_LABELS.get(genre, genre)}\nไอเดีย: {idea}\n"

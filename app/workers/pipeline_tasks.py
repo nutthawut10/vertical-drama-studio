@@ -99,6 +99,7 @@ def _prepare_scene_keyframe_and_context(
     spoken_tag: str,
     ai_gateway_key: str,
     prev_end_state: str = "",
+    visual_style: str = "",
     on_note=None,
 ) -> tuple[str, str, str, list[str], Path | None, str, Path | None]:
     """Compile full Story+Location+Character+ShotPlan context AND auto-generate Stage 1 Scene Keyframe PNG for 100% locked I2V."""
@@ -144,23 +145,55 @@ def _prepare_scene_keyframe_and_context(
     dlg_ctx = (scene.dialogue_text or "").strip()
 
     # STAGE 1: Auto-generate (or reuse up-to-date) Scene Keyframe PNG combining Character Face + Exact Location Set + Action!
-    from app.services.ai_gateway_video import is_dark_cinematic_scene as _is_dark_scene, strip_ai_gloss as _strip_gloss
+    from app.services.ai_gateway_video import (
+        is_dark_cinematic_scene as _is_dark_scene,
+        is_luxury_glam_scene as _is_glam_scene,
+        strip_ai_gloss as _strip_gloss,
+    )
 
     sb_path = folder / f"storyboard_scene_{scene.id}.png"
     sb_sig_path = folder / f".sb_sig_{scene.id}.txt"
     dark_scene = _is_dark_scene(base_vis, loc_prompt, dlg_ctx, shot_beats[0] if shot_beats else "")
-    clean_base_vis = _strip_gloss(base_vis, dark_scene=dark_scene) or base_vis
-    clean_loc = _strip_gloss(loc_prompt, dark_scene=dark_scene) if loc_prompt else ""
-    kf_look = (
-        "Raw candid 35mm live-action night cinema frame, motivated practical low-key rim lighting with clean natural shadows, "
-        "authentic imperfect human skin pores and natural Thai skin tones, realistic hand-prop interaction, "
-        "expressive eye emotion and subtle micro-expressions, zero beauty filter, zero plastic skin, zero text, zero subtitles, zero watermark."
-        if dark_scene
-        else "Raw candid 35mm live-action film still, natural unpolished daylight, "
-        "authentic imperfect human skin pores and subtle texture, natural wardrobe, "
-        "realistic hand-prop interaction (holding envelopes, phones, or microphones cleanly), "
-        "expressive unguarded eye emotion and subtle micro-expressions, zero beauty filter, zero plastic skin, zero text, zero subtitles, zero watermark."
-    )
+    glam_scene = _is_glam_scene(visual_style, base_vis, combined_appearance, loc_prompt, dlg_ctx)
+    clean_base_vis = _strip_gloss(base_vis, dark_scene=dark_scene, glam_scene=glam_scene) or base_vis
+    clean_loc = _strip_gloss(loc_prompt, dark_scene=dark_scene, glam_scene=glam_scene) if loc_prompt else ""
+    if glam_scene and dark_scene:
+        kf_look = (
+            "High-fashion C-Drama / K-Drama luxury night editorial live-action still, motivated practical low-key "
+            "warm amber rim lighting with clean natural shadows, luminous glass-skin East/Southeast Asian idol-actor beauty, "
+            "sculpted jawline, glossy hair, high-fashion luxury wardrobe, soft creamy 85mm f/1.4 bokeh, "
+            "realistic hand-prop interaction, expressive magnetic eye emotion, upright vertical 9:16, "
+            "zero plastic skin, zero text, zero subtitles, zero watermark."
+        )
+        kf_header = "Vertical 9:16 high-fashion Luxury Glam C-Drama / K-Drama night live-action frame. "
+        kf_ver = "v4-luxuryglam"
+    elif glam_scene:
+        kf_look = (
+            "High-fashion C-Drama / K-Drama luxury live-action still, warm golden-hour teakwood and marble "
+            "luxury villa and hotel interior lighting, luminous glass-skin East/Southeast Asian idol-actor beauty, "
+            "sculpted jawline, glossy hair, high-fashion luxury wardrobe, soft creamy 85mm f/1.4 bokeh, "
+            "subtle warm amber highlight glow, realistic hand-prop interaction, expressive magnetic eye emotion, "
+            "upright vertical 9:16, zero plastic skin, zero text, zero subtitles, zero watermark."
+        )
+        kf_header = "Vertical 9:16 high-fashion Luxury Glam C-Drama / K-Drama live-action frame. "
+        kf_ver = "v4-luxuryglam"
+    elif dark_scene:
+        kf_look = (
+            "Raw candid 35mm live-action night cinema frame, motivated practical low-key rim lighting with clean natural shadows, "
+            "authentic imperfect human skin pores and natural Thai skin tones, realistic hand-prop interaction, "
+            "expressive eye emotion and subtle micro-expressions, zero beauty filter, zero plastic skin, zero text, zero subtitles, zero watermark."
+        )
+        kf_header = "Vertical 9:16 raw candid live-action Thai night drama frame. "
+        kf_ver = "v3-rawcandid"
+    else:
+        kf_look = (
+            "Raw candid 35mm live-action film still, natural unpolished daylight, "
+            "authentic imperfect human skin pores and subtle texture, natural wardrobe, "
+            "realistic hand-prop interaction (holding envelopes, phones, or microphones cleanly), "
+            "expressive unguarded eye emotion and subtle micro-expressions, zero beauty filter, zero plastic skin, zero text, zero subtitles, zero watermark."
+        )
+        kf_header = "Vertical 9:16 raw candid live-action Thai short-drama frame. "
+        kf_ver = "v3-rawcandid"
     face_lock_directive = (
         "STRICT FACE IDENTITY LOCK: The main actor MUST have the EXACT same face, facial bone structure, "
         "eyes, eyebrows, nose, lips, skin tone, and hairstyle as the attached reference portrait photo — "
@@ -169,7 +202,7 @@ def _prepare_scene_keyframe_and_context(
         else ""
     )
     kf_prompt = (
-        f"Vertical 9:16 raw candid live-action Thai {'night drama' if dark_scene else 'short-drama'} frame. "
+        kf_header
         + face_lock_directive
         + f"Scene action: {clean_base_vis}. "
         + (f"Environment & location set: {clean_loc}. " if clean_loc else "")
@@ -178,7 +211,7 @@ def _prepare_scene_keyframe_and_context(
         + (f"Opening shot framing: {shot_beats[0]}. " if shot_beats else "")
         + kf_look
     )
-    kf_sig = hashlib.sha1(f"v3-rawcandid|{kf_prompt}|{best_ref}|{ref_slot_used}".encode("utf-8")).hexdigest()[:16]
+    kf_sig = hashlib.sha1(f"{kf_ver}|{kf_prompt}|{best_ref}|{ref_slot_used}".encode("utf-8")).hexdigest()[:16]
     need_kf = (not sb_path.is_file()) or (sb_path.stat().st_size < 5000) or (not sb_sig_path.is_file()) or (sb_sig_path.read_text(encoding="utf-8").strip() != kf_sig)
     if need_kf and ai_gateway_key.strip():
         try:
@@ -1030,6 +1063,7 @@ def _render_scenes(job_id: int) -> None:
                 locked_upscale=locked_upscale,
                 locked_upscale_res=locked_upscale_res,
                 colab_offload_on=colab_offload_on,
+                visual_style=series.visual_style or "",
             )
             return
 
@@ -1127,6 +1161,7 @@ def _render_scenes(job_id: int) -> None:
                 spoken_tag=spoken,
                 ai_gateway_key=secrets.get("ai_gateway", ""),
                 prev_end_state=_prev_end_state,
+                visual_style=series.visual_style or "",
                 on_note=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
             )
             use_chain = bool(audio_cfg.get("chain_frames", True)) and wf_node.get("transition_to_next", "last_frame_chain") == "last_frame_chain"
@@ -1168,6 +1203,7 @@ def _render_scenes(job_id: int) -> None:
                     lipsync_engine=eff_lipsync_eng,
                     upscale_engine=locked_upscale,
                     upscale_res=locked_upscale_res,
+                    visual_style=series.visual_style or "",
                 )
                 if ok and ref_slot_used:
                     used_ref_tag = (
@@ -1347,6 +1383,7 @@ def _render_scenes_split_cluster(
     locked_upscale: str = "seedvr2",
     locked_upscale_res: str = "1080p",
     colab_offload_on: bool = True,
+    visual_style: str = "",
 ) -> None:
     """Vast.ai Primary (Hero/Dialogue + Lip-Sync + SeedVR2) + Colab Pro+ Helper (B-roll/Establishing Offload + Work-Stealing)."""
     from app.services.compute_router import classify_scene_server
@@ -1481,6 +1518,7 @@ def _render_scenes_split_cluster(
                         wf_locs_map=wf_locs_map,
                         spoken_tag=spoken,
                         ai_gateway_key=secrets.get("ai_gateway", ""),
+                        visual_style=visual_style,
                         on_note=lambda msg, _sid=sid, _tag=srv_tag: _update_scene_note_by_id(_sid, f"[{_tag}] {msg}"),
                     )
                     use_chain = bool(audio_cfg.get("chain_frames", True)) and wf_node.get("transition_to_next", "last_frame_chain") == "last_frame_chain"
@@ -1508,6 +1546,7 @@ def _render_scenes_split_cluster(
                         lipsync_engine=eff_lipsync_eng,
                         upscale_engine=locked_upscale if pinned_backend == "vast" else "off",
                         upscale_res=locked_upscale_res,
+                        visual_style=visual_style,
                     )
                     if ok and ref_slot_used:
                         used_ref_tag = (

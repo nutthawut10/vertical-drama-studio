@@ -824,6 +824,7 @@ def upscale_and_match(
     height: int = 1280,
     grade: bool = True,
     crf: int = 18,
+    glam_grade: bool = False,
 ) -> None:
     """Upscale คลิปจาก Colab (เช่น 480x832) เป็นขนาดปลายทาง พร้อมปรับความยาวและ color grade ครั้งเดียว."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -835,12 +836,20 @@ def upscale_and_match(
         "setsar=1",
     ]
     if grade:
-        vf_parts += [
-            "unsharp=3:3:0.35:3:3:0.0",
-            "eq=contrast=1.05:saturation=1.03:gamma=0.98",
-            "colorbalance=rs=0.02:bs=-0.02:rh=0.02:bh=-0.02",
-            "noise=alls=3:allf=t+u",
-        ]
+        if glam_grade:
+            vf_parts += [
+                "unsharp=3:3:0.25:3:3:0.0",
+                "eq=contrast=1.04:saturation=1.06:gamma=1.01",
+                "colorbalance=rs=0.03:gs=0.01:bs=-0.02:rh=0.03:bh=-0.02",
+                "noise=alls=1.5:allf=t+u",
+            ]
+        else:
+            vf_parts += [
+                "unsharp=3:3:0.35:3:3:0.0",
+                "eq=contrast=1.05:saturation=1.03:gamma=0.98",
+                "colorbalance=rs=0.02:bs=-0.02:rh=0.02:bh=-0.02",
+                "noise=alls=3:allf=t+u",
+            ]
     if actual > 0.5 and target > actual + 0.15:
         factor = min(1.10, target / actual)
         if factor > 1.02:

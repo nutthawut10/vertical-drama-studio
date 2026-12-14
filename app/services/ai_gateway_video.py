@@ -54,6 +54,14 @@ _SHOT_ANGLES = (
     "upright level-horizon poised dramatic close-up finish, gentle micro push-in on expressive eyes, authentic unguarded human emotion, identical lighting and background",
 )
 
+_GLAM_SHOT_ANGLES = (
+    "upright level-horizon vertical 9:16 full-body luxury walk and sculpted silhouette entering the warm golden-hour marble and teakwood interior, graceful stride, flowing satin or bespoke tailored suit drape, smooth steadicam follow",
+    "upright level-horizon vertical 9:16 soft-focus beauty close-up matching the keyframe, luminous glass-skin, glossy hair catchlight, delicate speaking lip articulation and soft creamy 85mm f/1.4 bokeh",
+    "upright level-horizon vertical 9:16 romantic tension gaze beat, magnetic eye contact, subtle chin tilt and poised breath, warm amber highlight glow, steady intimate close framing, no zoom-out",
+    "upright level-horizon vertical 9:16 elegant framing shift to poised upper-body high-fashion stance, subtle shoulder angle and refined conversational gesture, identical luxury interior, smooth gentle glide",
+    "upright level-horizon vertical 9:16 poised dramatic hold finish, slow graceful micro push-in on luminous expressive eyes, timeless C-Drama / K-Drama luxury allure, identical warm golden-hour lighting and background",
+)
+
 
 def derive_seed(prompt: str, appearance_notes: str = "", seed_key: str = "") -> int:
     """สร้าง deterministic seed ต่อฉาก เพื่อให้ทุก shot ในฉากเดียวกันมีโทนและแสงต่อเนื่อง."""
@@ -91,6 +99,19 @@ _DARK_SCENE_HINTS = (
     "ดาดฟ้า", "แสงจันทร์", "แสงเทียน", "นีออน", "เงามืด", "ตรอกมืด",
 )
 
+_LUXURY_GLAM_HINTS = (
+    "luxury glam",
+    "glam",
+    "c-drama",
+    "k-drama",
+    "ไฮแฟชั่น",
+    "เซ็กซี่หรู",
+    "champagne satin",
+    "cocktail dress",
+    "3-piece",
+    "golden-hour luxury",
+)
+
 _LAKORN_NATURAL_LOOK = (
     "Raw candid 35mm live-action film still, natural unpolished daylight, "
     "authentic imperfect human skin pores and subtle texture, gentle organic handheld camera micro-movement, "
@@ -101,6 +122,19 @@ _DARK_CINEMA_LOOK = (
     "Raw candid 35mm live-action night drama, motivated practical low-key rim lighting with clean natural shadows, "
     "authentic imperfect human skin pores and subtle texture, gentle organic handheld camera micro-movement, "
     "zero beauty filter, zero plastic skin."
+)
+
+_LUXURY_GLAM_LOOK = (
+    "High-fashion C-Drama / K-Drama luxury live-action cinema, warm golden-hour teakwood and marble "
+    "luxury villa and hotel interior lighting, luminous glass-skin East/Southeast Asian idol-actor beauty, "
+    "sculpted jawline, glossy hair, high-fashion luxury wardrobe, soft creamy 85mm f/1.4 bokeh, "
+    "subtle warm amber highlight glow, upright vertical 9:16, zero plastic skin."
+)
+
+_DARK_LUXURY_GLAM_LOOK = (
+    "High-fashion C-Drama / K-Drama luxury night drama cinema, motivated practical low-key warm amber rim lighting "
+    "with clean natural shadows, luminous glass-skin East/Southeast Asian idol-actor beauty, sculpted jawline, "
+    "glossy hair, high-fashion luxury wardrobe, soft creamy 85mm f/1.4 bokeh, upright vertical 9:16, zero plastic skin."
 )
 
 _AI_GLOSS_TERMS = (
@@ -115,14 +149,27 @@ _AI_GLOSS_TERMS = (
 )
 
 
-def strip_ai_gloss(text: str, *, dark_scene: bool = False) -> str:
-    """Remove glossy AI-looking buzzwords from normal daylight/interior prompts."""
+def is_luxury_glam_scene(*texts: str) -> bool:
+    """Return True when the series style, character wardrobe, or scene prompt calls for Luxury Glam Allure."""
+    hay = " ".join(str(t or "") for t in texts).lower()
+    if not hay.strip():
+        return False
+    return any(tok in hay for tok in _LUXURY_GLAM_HINTS)
+
+
+def strip_ai_gloss(text: str, *, dark_scene: bool = False, glam_scene: bool = False) -> str:
+    """Remove glossy AI-looking buzzwords from normal daylight/interior prompts while preserving intentional Luxury Glam phrasing."""
     out = str(text or "")
     if not out.strip():
         return ""
     import re as _re
 
-    terms = ("cinematic masterpiece", "glamorous", "airbrushed", "hyper-polished") if dark_scene else _AI_GLOSS_TERMS
+    if glam_scene:
+        terms = ("cinematic masterpiece", "airbrushed", "hyper-polished")
+    elif dark_scene:
+        terms = ("cinematic masterpiece", "glamorous", "airbrushed", "hyper-polished")
+    else:
+        terms = _AI_GLOSS_TERMS
     for term in terms:
         out = _re.sub(rf"\b{_re.escape(term)}\b,?\s*", "", out, flags=_re.IGNORECASE)
     return _re.sub(r"\s{2,}", " ", out).strip(" ,")
@@ -144,8 +191,9 @@ def build_cinematic_video_prompt(
     location_context: str = "",
     shot_hint: str = "",
     is_i2v: bool = False,
+    visual_style: str = "",
 ) -> str:
-    """Build a deterministic Thai TV lakorn / dark-cinema photorealistic video prompt."""
+    """Build a deterministic Thai TV lakorn / Luxury Glam / dark-cinema photorealistic video prompt."""
     parts = [visual_prompt.strip()]
     if location_context.strip() and location_context.strip().lower()[:32] not in visual_prompt.lower():
         parts.append(f"Mandatory setting & environment lock: {location_context.strip()}")
@@ -158,8 +206,9 @@ def build_cinematic_video_prompt(
     parts.append("Upright vertical 9:16 portrait orientation with level horizon; never rotate sideways or upside down, never invent extra hands or unrelated objects")
     deterministic_full = " | ".join(p for p in parts if p)
     dark_scene = is_dark_cinematic_scene(visual_prompt, location_context, dialogue_context, shot_hint)
-    cleaned_full = strip_ai_gloss(deterministic_full, dark_scene=dark_scene)
-    return _cinema_suffix(cleaned_full, is_i2v=is_i2v, dark_scene=dark_scene)[:760]
+    glam_scene = is_luxury_glam_scene(visual_style, visual_prompt, appearance_notes, location_context, dialogue_context, shot_hint)
+    cleaned_full = strip_ai_gloss(deterministic_full, dark_scene=dark_scene, glam_scene=glam_scene)
+    return _cinema_suffix(cleaned_full, is_i2v=is_i2v, dark_scene=dark_scene, glam_scene=glam_scene)[:760]
 
 
 def enhance_prompt_via_gateway(
@@ -172,9 +221,11 @@ def enhance_prompt_via_gateway(
     shot_hint: str = "",
     is_i2v: bool = False,
     origin: str = GATEWAY_ORIGIN,
+    visual_style: str = "",
 ) -> str:
     """สร้าง SS-class photorealistic human cinema prompt ภาษาอังกฤษที่สอดคล้องกับบท ตัวละคร และสถานที่ 100% (ป้องกันการตัดคำจาก thinking tokens)."""
     dark_scene = is_dark_cinematic_scene(visual_prompt, location_context, dialogue_context, shot_hint)
+    glam_scene = is_luxury_glam_scene(visual_style, visual_prompt, appearance_notes, location_context, dialogue_context, shot_hint)
     parts = [visual_prompt.strip()]
     if location_context.strip() and location_context.strip().lower()[:32] not in visual_prompt.lower():
         parts.append(f"Mandatory setting & environment lock: {location_context.strip()}")
@@ -193,6 +244,7 @@ def enhance_prompt_via_gateway(
             location_context=location_context,
             shot_hint=shot_hint,
             is_i2v=is_i2v,
+            visual_style=visual_style,
         )
     motion_rule = (
         "CRITICAL FOR IMAGE-TO-VIDEO: The input image ALREADY defines the exact face, clothing, camera framing, and background. "
@@ -202,14 +254,29 @@ def enhance_prompt_via_gateway(
         if is_i2v
         else "Keep UPRIGHT vertical 9:16 portrait orientation with level horizon, exact setting and character appearance, ONE clear coherent physical action matching the dialogue emotion, and smooth steady camera motion without inventing extra people or random props. "
     )
-    cinematography_rule = (
-        "3) Rich practical low-key night/stormy live-action lighting with clean natural shadows, authentic imperfect human skin pores, raw candid 35mm texture, gentle organic handheld micro-movement, zero beauty filter, zero plastic skin. "
-        if dark_scene
-        else "3) Raw candid 35mm live-action film still: natural unpolished daylight, authentic imperfect human skin pores and subtle texture, gentle organic handheld camera micro-movement, natural wardrobe, zero beauty filter, zero plastic skin. NEVER use glossy AI buzzwords like 'cinematic masterpiece', 'glowing', 'glamorous', or 'volumetric rays'. "
-    )
+    if glam_scene and dark_scene:
+        cinematography_rule = (
+            "3) High-fashion C-Drama / K-Drama luxury night drama lighting: motivated practical low-key warm amber rim lighting "
+            "with clean natural shadows, luminous glass-skin East/Southeast Asian idol-actor beauty, sculpted jawline, glossy hair, "
+            "high-fashion luxury wardrobe, soft creamy 85mm f/1.4 bokeh, upright vertical 9:16, zero plastic skin. "
+        )
+    elif glam_scene:
+        cinematography_rule = (
+            "3) High-fashion C-Drama / K-Drama Luxury Glam Allure: warm golden-hour teakwood and marble luxury villa or hotel interior lighting, "
+            "luminous glass-skin East/Southeast Asian idol-actor beauty, sculpted jawline, glossy hair, high-fashion luxury wardrobe, "
+            "soft creamy 85mm f/1.4 bokeh, subtle warm amber highlight glow, upright vertical 9:16, zero plastic skin. "
+        )
+    elif dark_scene:
+        cinematography_rule = (
+            "3) Rich practical low-key night/stormy live-action lighting with clean natural shadows, authentic imperfect human skin pores, raw candid 35mm texture, gentle organic handheld micro-movement, zero beauty filter, zero plastic skin. "
+        )
+    else:
+        cinematography_rule = (
+            "3) Raw candid 35mm live-action film still: natural unpolished daylight, authentic imperfect human skin pores and subtle texture, gentle organic handheld camera micro-movement, natural wardrobe, zero beauty filter, zero plastic skin. NEVER use glossy AI buzzwords like 'cinematic masterpiece', 'glowing', 'glamorous', or 'volumetric rays'. "
+        )
     system_prompt = (
         "You are an elite short-drama director writing ONE ultra-crisp English video prompt (50-75 words MAX) "
-        "for a raw live-action vertical short drama (ReelShort/DramaBox style). STRICT RULES: "
+        f"for a {'high-fashion luxury C-Drama / K-Drama' if glam_scene else 'raw live-action'} vertical short drama (ReelShort/DramaBox style). STRICT RULES: "
         "1) Keep the exact location, character identity, upright 9:16 framing, and facial emotion matching the Thai dialogue — never invent extra people, disembodied arms, or random objects. "
         "2) Focus on ONE clear continuous action per shot with stable upright framing so the video model never rotates, morphs, or teleports. "
         f"{cinematography_rule}"
@@ -245,8 +312,8 @@ def enhance_prompt_via_gateway(
                     and len(content.split()) >= 25
                     and content[-1] in ".!?"
                 ):
-                    cleaned_content = strip_ai_gloss(content, dark_scene=dark_scene)
-                    return _cinema_suffix(cleaned_content, is_i2v=is_i2v, dark_scene=dark_scene)[:720]
+                    cleaned_content = strip_ai_gloss(content, dark_scene=dark_scene, glam_scene=glam_scene)
+                    return _cinema_suffix(cleaned_content, is_i2v=is_i2v, dark_scene=dark_scene, glam_scene=glam_scene)[:720]
         except httpx.HTTPError:
             continue
     return build_cinematic_video_prompt(
@@ -256,18 +323,29 @@ def enhance_prompt_via_gateway(
         location_context=location_context,
         shot_hint=shot_hint,
         is_i2v=is_i2v,
+        visual_style=visual_style,
     )
 
 
-def _cinema_suffix(prompt: str, is_i2v: bool = False, dark_scene: bool | None = None) -> str:
+def _cinema_suffix(
+    prompt: str,
+    is_i2v: bool = False,
+    dark_scene: bool | None = None,
+    glam_scene: bool | None = None,
+) -> str:
     lower = prompt.lower()
     is_dark = is_dark_cinematic_scene(prompt) if dark_scene is None else bool(dark_scene)
-    if "zero plastic skin" in lower or "raw candid 35mm" in lower:
+    is_glam = is_luxury_glam_scene(prompt) if glam_scene is None else bool(glam_scene)
+    if "zero plastic skin" in lower or "raw candid 35mm" in lower or "luminous glass-skin" in lower:
         extra = ""
+    elif is_glam and is_dark:
+        extra = f" {_DARK_LUXURY_GLAM_LOOK}"
+    elif is_glam:
+        extra = f" {_LUXURY_GLAM_LOOK}"
     else:
         extra = f" {_DARK_CINEMA_LOOK if is_dark else _LAKORN_NATURAL_LOOK}"
-    if is_i2v and not any(k in lower for k in ("head turn", "blink", "breathing", "camera slowly", "dolly", "handheld")):
-        extra += " Natural continuous subtle human motion, gentle blinking, expressive eye micro-expressions, soft breathing, slight head movement, gentle organic handheld micro-movement."
+    if is_i2v and not any(k in lower for k in ("head turn", "blink", "breathing", "camera slowly", "dolly", "handheld", "steadicam")):
+        extra += " Natural continuous subtle human motion, gentle blinking, expressive eye micro-expressions, soft breathing, slight head movement, gentle organic camera micro-movement."
     return f"{prompt}{extra}".strip()
 
 
@@ -533,6 +611,8 @@ def try_generate_colab_video(
     lipsync_engine: str = "latentsync",
     upscale_engine: str = "seedvr2",
     upscale_res: str = "1080p",
+    visual_style: str = "",
+    glam_grade: bool | None = None,
 ) -> tuple[bool, str]:
     """สร้างวิดีโอระดับ Production ผ่าน ai.nutthawut.dev: I2V, Multi-shot ต่อเนื่อง, Seed lock, Shot resume และ Color grade ครั้งเดียว."""
     api_key = api_key.strip()
@@ -561,6 +641,8 @@ def try_generate_colab_video(
         return False, "พรอมป์ฉากว่าง ไม่ส่งให้โมเดลวิดีโอ"
     if _is_cancelled(cancel_check):
         raise JobCancelled("ยกเลิกโดยผู้ใช้")
+    glam_scene = is_luxury_glam_scene(visual_style, prompt, appearance_notes, location_context, dialogue_context)
+    use_glam_grade = glam_scene if glam_grade is None else bool(glam_grade)
     # Enhance prompt ONCE with full Story + Location + Character + Dialogue context
     base_en_prompt = enhance_prompt_via_gateway(
         api_key=api_key,
@@ -571,6 +653,7 @@ def try_generate_colab_video(
         shot_hint=(shot_plan[0] if (shot_plan and len(shot_durations) == 1) else ""),
         is_i2v=is_i2v,
         origin=origin,
+        visual_style=visual_style,
     )
     ref_sig = hashlib.sha256(ref_b64[:4096].encode("ascii")).hexdigest()[:10] if ref_b64 else "noref"
 
@@ -610,7 +693,7 @@ def try_generate_colab_video(
             raw_tmp.unlink(missing_ok=True)
             return False, f"{info} ใช้พรีวิวในเครื่อง"
         try:
-            upscale_and_match(raw_tmp, duration_sec, destination, target_w, target_h, grade=True, crf=18)
+            upscale_and_match(raw_tmp, duration_sec, destination, target_w, target_h, grade=True, crf=18, glam_grade=use_glam_grade)
         except Exception:
             shutil.move(str(raw_tmp), str(destination))
         finally:
@@ -627,10 +710,11 @@ def try_generate_colab_video(
     reused = 0
     succeeded_all = False
     try:
+        shot_angles = _GLAM_SHOT_ANGLES if glam_scene else _SHOT_ANGLES
         for idx, dur in enumerate(shot_durations):
             if _is_cancelled(cancel_check):
                 raise JobCancelled("ยกเลิกโดยผู้ใช้")
-            angle = _SHOT_ANGLES[idx % len(_SHOT_ANGLES)]
+            angle = shot_angles[idx % len(shot_angles)]
             beat = str(shot_plan[idx]).strip() if (shot_plan and idx < len(shot_plan) and str(shot_plan[idx]).strip()) else ""
             if beat:
                 shot_prompt = f"{base_en_prompt} Action: {beat}. Motion: {angle}. Upright vertical framing, identical setting and props."[:860]
@@ -710,7 +794,7 @@ def try_generate_colab_video(
                 # Keep work_dir intact so next retry resumes from the failed shot!
                 return False, f"Shot {idx + 1}/{len(shot_durations)} ไม่สำเร็จ ({info}) ใช้พรีวิวในเครื่อง"
 
-            upscale_and_match(shot_raw, dur, shot_up, target_w, target_h, grade=True, crf=18)
+            upscale_and_match(shot_raw, dur, shot_up, target_w, target_h, grade=True, crf=18, glam_grade=use_glam_grade)
             shot_raw.unlink(missing_ok=True)
             manifest[key] = sig
             _save_manifest(manifest_path, manifest)

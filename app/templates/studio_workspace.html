@@ -81,6 +81,14 @@
       </form>
     </div>
     <div class="sh-meta-row mt-8">
+      {% set _ws_vs = (episode.series.visual_style if (episode.series and episode.series.visual_style) else '')|lower %}
+      {% if 'glam' in _ws_vs or 'luxury' in _ws_vs or 'ไฮแฟชั่น' in _ws_vs %}
+        <span class="badge" style="background:linear-gradient(135deg,rgba(212,163,74,.22),rgba(245,215,142,.12));color:#b87d14;border:1px solid rgba(212,163,74,.48)" title="{{ L('Warm golden-hour Luxury Glam lighting & soft beauty grade active', 'เปิดใช้งานโทนแสง Luxury Glam อบอุ่นและเกรดสีผิวสวยเนียนอัตโนมัติ') }}">Luxury Glam</span>
+      {% elif 'noir' in _ws_vs or 'dark' in _ws_vs %}
+        <span class="badge gray" title="{{ L('Dark Noir Cinema lighting active', 'เปิดใช้งานโทนแสง Dark Noir Cinema') }}">Dark Cinema</span>
+      {% elif 'raw' in _ws_vs or 'candid' in _ws_vs or '35mm' in _ws_vs %}
+        <span class="badge gray" title="{{ L('Raw Candid 35mm live-action style active', 'เปิดใช้งานโทนภาพ Raw 35mm สมจริง') }}">Raw 35mm</span>
+      {% endif %}
       <span class="badge gray" title="{{ L('Video Motion Model', 'โมเดลวิดีโอ') }}">{{ L('Video', 'วิดีโอ') }}: {{ c_vid_model }}</span>
       <span class="badge gray" title="{{ L('Voice Gen Target', 'ระบบเสียงพากย์') }}">{{ L('Voice', 'เสียง') }}: {{ voice_short_map.get(c_voice_target, c_voice_target) }}</span>
       <span class="badge gray" title="{{ L('Image / Keyframe Target', 'ระบบภาพ') }}">{{ L('Image', 'ภาพ') }}: {{ image_short_map.get(c_image_target, c_image_target) }}</span>

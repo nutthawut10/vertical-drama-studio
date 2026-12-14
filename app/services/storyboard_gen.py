@@ -97,6 +97,112 @@ def _post_storyboard_once(
     return r.status_code, body, ""
 
 
+_MALE_HINTS = (
+    "male", "man", "boy", "gentleman", "handsome", "beard", "mustache", "goatee",
+    "mr.", "ceo man", "broad shoulders", "3-piece", "suit jacket", "necktie",
+    "ชาย", "หนุ่ม", "พระเอก", "คุณชาย", "นาย", "พ่อ", "พี่ชาย", "น้องชาย", "ลุคหล่อ", "ผู้ชาย",
+)
+_FEMALE_HINTS = (
+    "female", "woman", "girl", "lady", "actress", "beautiful", "gown", "dress",
+    "skirt", "heels", "stiletto", "lipstick", "makeup", "blouse", "ms.", "mrs.",
+    "หญิง", "สาว", "นางเอก", "คุณหนู", "แม่", "พี่สาว", "น้องสาว", "ผู้หญิง", "นางร้าย",
+)
+
+
+def _detect_glam_gender(name: str, current_appearance: str, gender_hint: str = "") -> str:
+    """Infer 'male' or 'female' for Luxury Glam styling using explicit hint first, then appearance/name cues."""
+    hint = (gender_hint or "").strip().lower()
+    if hint in {"male", "m", "man", "ชาย"}:
+        return "male"
+    if hint in {"female", "f", "woman", "หญิง"}:
+        return "female"
+    hay = f"{name or ''} {current_appearance or ''}".lower()
+    # Check Thai/English voice-style cues carefully (avoid substring false-positives on 'woman' containing 'man')
+    import re as _re
+
+    f_score = 0
+    m_score = 0
+    for tok in _FEMALE_HINTS:
+        if tok.isascii():
+            if _re.search(rf"\b{_re.escape(tok)}\b", hay):
+                f_score += 2
+        elif tok in hay:
+            f_score += 2
+    for tok in _MALE_HINTS:
+        if tok.isascii():
+            if _re.search(rf"\b{_re.escape(tok)}\b", hay):
+                m_score += 2
+        elif tok in hay:
+            m_score += 2
+    if m_score > f_score:
+        return "male"
+    if f_score > m_score:
+        return "female"
+    try:
+        from app.services.tts_engine import _infer_gender
+
+        inferred = _infer_gender(name or "", current_appearance or "")
+        if inferred in ("male", "female"):
+            return inferred
+    except Exception:
+        pass
+    return "female"
+
+
+def build_luxury_glam_appearance(
+    name: str,
+    role_type: str,
+    current_appearance: str,
+    gender_hint: str = "",
+) -> str:
+    """Build a 100% Gemini-safe high-fashion Luxury Glam Allure appearance prompt (C-Drama / K-Drama CEO romance)."""
+    gender = _detect_glam_gender(name, current_appearance, gender_hint)
+    role = (role_type or "protagonist").strip().lower()
+    import re as _re
+
+    # Preserve explicit age cue if present in current_appearance (e.g. "28", "age 32", "อายุ 27")
+    age_match = _re.search(r"(?:age\s*|อายุ\s*)(\d{2})|\b(\d{2})\s*(?:years?\s*old|-year-old|yo)\b", current_appearance or "", flags=_re.IGNORECASE)
+    age_num = int(age_match.group(1) or age_match.group(2)) if age_match else None
+    if age_num is not None and not (18 <= age_num <= 65):
+        age_num = None
+    age_phrase = f", age {age_num}" if age_num else ""
+
+    if gender == "male":
+        if role == "antagonist":
+            wardrobe = (
+                "wearing a bespoke espresso-brown 3-piece tailored luxury suit with silk tie "
+                "and subtle gold pocket chain, commanding poised aura"
+            )
+        else:
+            wardrobe = (
+                "wearing a bespoke charcoal 3-piece tailored luxury suit with silk tie "
+                "and subtle gold pocket chain, refined charismatic presence"
+            )
+        return (
+            f"Luxury Glam Allure — strikingly handsome tall Asian drama male lead ({name or role}{age_phrase}), "
+            "sharp sculpted jawline, neat swept-back dark hair, broad shoulders "
+            f"{wardrobe}, warm golden-hour luxury hotel lighting, soft creamy 85mm f/1.4 bokeh, "
+            "consistent facial identity across every episode."
+        )
+
+    if role == "antagonist":
+        wardrobe = (
+            "wearing an elegant off-shoulder ivory silk evening dress with chic black tailored blazer "
+            "draped over shoulders and sleek stiletto heels, poised high-society presence"
+        )
+    else:
+        wardrobe = (
+            "wearing a fitted champagne satin cocktail dress with chic black tailored blazer "
+            "draped over shoulders and sleek stiletto heels, graceful high-fashion allure"
+        )
+    return (
+        f"Luxury Glam Allure — breathtaking East/Southeast Asian idol-actress beauty ({name or role}{age_phrase}), "
+        "luminous glass-skin, glossy long dark waves, subtle peach-rose editorial makeup, sculpted silhouette "
+        f"{wardrobe}, warm golden-hour luxury interior lighting, soft creamy 85mm f/1.4 bokeh, "
+        "consistent facial identity across every episode."
+    )
+
+
 def generate_storyboard_image(
     *,
     api_key: str,
@@ -116,13 +222,28 @@ def generate_storyboard_image(
 
     gw_origin = (origin or settings.ai_gateway_url).rstrip("/")
     norm_target, target_backend, model, kf_engine = resolve_image_route(image_target)
-    from app.services.ai_gateway_video import is_dark_cinematic_scene, strip_ai_gloss
+    from app.services.ai_gateway_video import is_dark_cinematic_scene, is_luxury_glam_scene, strip_ai_gloss
 
     dark_scene = is_dark_cinematic_scene(clean_prompt)
-    clean_prompt = strip_ai_gloss(clean_prompt, dark_scene=dark_scene) or clean_prompt
+    glam_scene = is_luxury_glam_scene(clean_prompt)
+    clean_prompt = strip_ai_gloss(clean_prompt, dark_scene=dark_scene, glam_scene=glam_scene) or clean_prompt
     low_prompt = clean_prompt.lower()
-    if "zero plastic skin" not in low_prompt and "raw candid 35mm" not in low_prompt:
-        if dark_scene:
+    if "zero plastic skin" not in low_prompt and "raw candid 35mm" not in low_prompt and "luminous glass-skin" not in low_prompt:
+        if glam_scene and dark_scene:
+            clean_prompt = (
+                f"{clean_prompt.rstrip('. ')}. High-fashion C-Drama / K-Drama luxury night editorial still, "
+                "motivated practical low-key warm amber rim lighting with clean natural shadows, luminous glass-skin "
+                "East/Southeast Asian idol-actor beauty, 85mm f/1.4 soft creamy bokeh, upright vertical 9:16, "
+                "zero plastic skin, no text, no watermark."
+            )
+        elif glam_scene:
+            clean_prompt = (
+                f"{clean_prompt.rstrip('. ')}. High-fashion C-Drama / K-Drama luxury editorial live-action still, "
+                "warm golden-hour teakwood and marble luxury interior lighting, luminous glass-skin East/Southeast Asian "
+                "idol-actor beauty, glossy hair, 85mm f/1.4 soft creamy bokeh, subtle warm amber highlight glow, "
+                "upright vertical 9:16, zero plastic skin, no text, no watermark."
+            )
+        elif dark_scene:
             clean_prompt = (
                 f"{clean_prompt.rstrip('. ')}. Raw candid 35mm live-action night film still, "
                 "motivated practical low-key lighting with clean natural shadows, authentic imperfect human skin pores "
@@ -211,15 +332,26 @@ def generate_character_portrait(
     appearance_prompt: str,
     image_target: str = "vast_flux_pulid",
     origin: str | None = None,
+    visual_style: str = "",
 ) -> dict[str, Any]:
     """Generate a photorealistic 3:4/9:16 character portrait via AI Gateway respecting `image_target`."""
+    from app.services.ai_gateway_video import is_luxury_glam_scene
+
     desc = (appearance_prompt or "").strip() or f"Thai drama {role_type} character named {name}"
-    portrait_prompt = (
-        f"Raw candid 35mm live-action casting photograph of a real Thai actor ({role_type}): {desc}. "
-        "Front-facing head-and-shoulders close-up, natural unpolished daylight, authentic imperfect human skin pores "
-        "and subtle texture, natural wardrobe, expressive unguarded eyes, clean neutral background, "
-        "zero beauty filter, zero plastic skin, sharp focus, no text, no watermark."
-    )
+    if is_luxury_glam_scene(desc, visual_style):
+        portrait_prompt = (
+            f"High-fashion C-Drama / K-Drama luxury editorial live-action casting portrait of an East/Southeast Asian actor ({role_type}): {desc}. "
+            "Front-facing head-and-shoulders close-up, warm golden-hour luxury hotel interior lighting, luminous glass-skin, "
+            "sculpted jawline, glossy hair, subtle editorial styling, 85mm f/1.4 soft creamy bokeh background, "
+            "subtle warm amber highlight glow, expressive magnetic eyes, zero plastic skin, sharp focus, no text, no watermark."
+        )
+    else:
+        portrait_prompt = (
+            f"Raw candid 35mm live-action casting photograph of a real Thai actor ({role_type}): {desc}. "
+            "Front-facing head-and-shoulders close-up, natural unpolished daylight, authentic imperfect human skin pores "
+            "and subtle texture, natural wardrobe, expressive unguarded eyes, clean neutral background, "
+            "zero beauty filter, zero plastic skin, sharp focus, no text, no watermark."
+        )
     return generate_storyboard_image(
         api_key=api_key,
         prompt=portrait_prompt,

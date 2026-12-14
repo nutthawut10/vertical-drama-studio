@@ -30,6 +30,14 @@
       </div>
       <div class="field"><label for="s-idea">{{ L('Premise / Idea', 'ไอเดียหลัก') }}</label><textarea id="s-idea" name="idea" placeholder="{{ L('Describe the core conflict, protagonist, and hook...', 'สองคนที่เลิกกัน มาเจออีกครั้งตอนฝนหยุด') }}"></textarea></div>
       <div class="field"><label for="s-aud">{{ L('Target Audience', 'กลุ่มคนดู') }}</label><input id="s-aud" name="audience" value="{{ L('Short-form drama viewers, ages 18-35', 'ผู้ชมซีรีส์สั้นอายุ 18-35') }}"></div>
+      <div class="field">
+        <label for="s-visual-style">{{ L('Visual Style Preset', 'โทนภาพ / สไตล์ซีรีส์') }}</label>
+        <select id="s-visual-style" name="visual_style">
+          <option value="luxury_glam" selected>{{ L('Luxury Glam Allure (High-Fashion C-Drama / K-Drama)', 'Luxury Glam Allure (สวยหล่อไฮแฟชั่น)') }}</option>
+          <option value="raw_candid">{{ L('Raw Candid 35mm (Authentic Thai Drama)', 'Raw Candid 35mm (ละครไทยสมจริง)') }}</option>
+          <option value="dark_thriller">{{ L('Dark Noir Cinema (Moody Rain & Rim Light)', 'Dark Noir Cinema (ดาร์กนัวร์ ซีนีมา)') }}</option>
+        </select>
+      </div>
       {% set c_prefs = compute_prefs|default({}) %}
       {% set active_voice = c_prefs.get('voice_target', 'elevenlabs_v2') %}
       {% set active_image = c_prefs.get('image_target', 'vast_flux_pulid') %}

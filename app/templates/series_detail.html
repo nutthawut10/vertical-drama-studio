@@ -17,6 +17,26 @@
       <span class="badge gray">{{ L('Image', 'ภาพ') }}: {{ c_prefs.get('keyframe_engine', 'flux1-dev-pulid') }}</span>
       <a class="tiny" href="/settings/vault">{{ L('Change servers', 'เปลี่ยนเซิร์ฟเวอร์') }} →</a>
     </div>
+    {% set _vs_low = (series.visual_style or '')|lower %}
+    {% set _is_glam = ('glam' in _vs_low) or ('luxury' in _vs_low) or ('ไฮแฟชั่น' in _vs_low) %}
+    {% set _is_dark = ('noir' in _vs_low) or ('dark' in _vs_low) %}
+    {% set _is_raw = (not _is_glam and not _is_dark) and (('raw' in _vs_low) or ('candid' in _vs_low) or ('35mm' in _vs_low)) %}
+    <div class="row mt-8" style="gap:6px;flex-wrap:wrap;align-items:center">
+      {% if _is_glam %}
+        <span class="badge" style="background:linear-gradient(135deg,rgba(212,163,74,.22),rgba(245,215,142,.12));color:#b87d14;border:1px solid rgba(212,163,74,.48)" title="{{ series.visual_style }}">{{ L('Style: Luxury Glam', 'โทนภาพ: Luxury Glam') }}</span>
+      {% elif _is_dark %}
+        <span class="badge gray" title="{{ series.visual_style }}">{{ L('Style: Dark Cinema', 'โทนภาพ: Dark Cinema') }}</span>
+      {% else %}
+        <span class="badge gray" title="{{ series.visual_style }}">{{ L('Style: Raw 35mm', 'โทนภาพ: Raw 35mm') }}</span>
+      {% endif %}
+      <form method="post" action="/studio/series/{{ series.id }}/visual-style" class="row" style="margin:0;gap:4px;flex-wrap:wrap" aria-label="{{ L('Switch Visual Style Preset', 'สลับโทนภาพซีรีส์') }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="back" value="/studio/series/{{ series.id }}">
+        <button type="submit" name="preset" value="luxury_glam" class="btn-ios-quiet btn-small" style="padding:3px 9px;font-size:11.5px;{% if _is_glam %}border-color:rgba(212,163,74,.7);background:rgba(212,163,74,.16);font-weight:700{% endif %}">{{ L('Luxury Glam', 'Luxury Glam') }}</button>
+        <button type="submit" name="preset" value="raw_candid" class="btn-ios-quiet btn-small" style="padding:3px 9px;font-size:11.5px;{% if _is_raw %}border-color:var(--ios-blue);background:var(--ios-blue-soft);color:var(--ios-blue);font-weight:700{% endif %}">{{ L('Raw 35mm', 'Raw 35mm') }}</button>
+        <button type="submit" name="preset" value="dark_thriller" class="btn-ios-quiet btn-small" style="padding:3px 9px;font-size:11.5px;{% if _is_dark %}border-color:var(--ios-blue);background:var(--ios-blue-soft);color:var(--ios-blue);font-weight:700{% endif %}">{{ L('Dark Cinema', 'Dark Cinema') }}</button>
+      </form>
+    </div>
   </div>
   <div class="row" style="gap:6px;flex-wrap:wrap;min-width:0">
     <form method="post" action="/studio/series/{{ series.id }}/rewrite-all" style="margin:0" data-confirm="{{ L('Rewrite all episodes continuously using ' ~ c_prefs.get('llm_model', 'gemini-3-flash-preview') ~ ' on ai.nutthawut.dev?', 'ให้ LLM (' ~ c_prefs.get('llm_model', 'gemini-3-flash-preview') ~ ') เขียนบทใหม่ต่อเนื่องทั้งซีรีส์หรือไม่?') }}">
