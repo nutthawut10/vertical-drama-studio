@@ -27,7 +27,8 @@
       }catch(e){}
     })();
   </script>
-  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/img/logo-180.png">
 </head>
 <body class="{% if user %}has-tabbar{% endif %}">
   <a class="skip-link" href="#main-content">{{ t('nav.skip') }}</a>
@@ -35,7 +36,7 @@
   {% set next_url = request.url.path ~ (('?' ~ request.url.query) if request.url.query else '') %}
   <header class="ios-navbar" id="site-navbar">
     <a class="brand" href="{{ '/dashboard' if user else '/' }}">
-      <span class="brand-mark" aria-hidden="true">D</span>
+      <img src="/static/img/logo.svg?v=2" alt="" class="brand-logo-svg" width="30" height="30" aria-hidden="true">
       <span class="brand-text">Drama Studio</span>
     </a>
 

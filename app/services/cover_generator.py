@@ -1050,6 +1050,22 @@ def _draw_editorial_typography(
                 )
                 by += bth + int(h * 0.008)
 
+    # Stamp sleek Drama Studio emblem watermark at top-right corner of cover
+    wm_file = Path(__file__).resolve().parent.parent / "static" / "img" / "logo-watermark.png"
+    if wm_file.is_file():
+        try:
+            with Image.open(wm_file) as wm_src:
+                wm_img = wm_src.convert("RGBA")
+                target_w = int(w * (0.24 if not is_wide else 0.16))
+                scale = target_w / max(1, wm_img.width)
+                target_h = max(1, int(wm_img.height * scale))
+                wm_resized = wm_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                pad_x = int(w * 0.04)
+                pad_y = int(h * (0.025 if not is_wide else 0.04))
+                canvas.alpha_composite(wm_resized, (w - target_w - pad_x, pad_y))
+        except Exception:
+            pass
+
     return canvas
 
 

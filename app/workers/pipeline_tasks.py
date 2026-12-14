@@ -1652,6 +1652,10 @@ def _merge(job_id: int) -> None:
         local_preview = all(_local_preview_note(s.render_note or "") for s in scenes)
         burn_subs = bool(sub_style.get("enabled", True)) and not local_preview
         wm_path = settings.storage_path / f"series_{episode.series_id}" / "channel_logo.png"
+        if not wm_path.is_file():
+            default_wm = Path(__file__).resolve().parent.parent / "static" / "img" / "logo-watermark.png"
+            if default_wm.is_file():
+                wm_path = default_wm
         burn_master(
             clips,
             [s.dialogue_text or "" for s in scenes] if burn_subs else [],

@@ -2610,4 +2610,15 @@ html[data-theme="dark"] .prog-cell.is-failed { background: var(--ios-red-bg); co
 @media (max-width: 420px) {
   .prog-active-note { white-space: normal; }
   .prog-cell { width: 24px; height: 22px; font-size: 10.5px; }
+  .brand-logo-svg { width: 26px; height: 26px; }
 }
+.brand-logo-svg {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  display: block;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  transition: transform 0.16s ease;
+}
+.brand:hover .brand-logo-svg { transform: scale(1.04); }
