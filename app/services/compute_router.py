@@ -23,9 +23,65 @@ from app.config import settings
 
 VALID_BACKENDS = ("auto", "split", "vast", "colab")
 
+VIDEO_TARGET_CHOICES: tuple[tuple[str, str], ...] = (
+    ("split", "Vast.ai Primary + Colab Offload (Split 2x)"),
+    ("vast", "Vast.ai Cloud GPU Only (A100 / RTX 5090)"),
+    ("colab", "Colab Pro+ L4 Only"),
+    ("auto", "Auto (Vast.ai Primary -> Colab Fallback)"),
+)
+VALID_VIDEO_TARGETS = {k for k, _ in VIDEO_TARGET_CHOICES}
+
+VOICE_TARGET_CHOICES: tuple[tuple[str, str], ...] = (
+    ("elevenlabs_v2", "ElevenLabs Multilingual v2 (Thai Cinema)"),
+    ("elevenlabs_flash", "ElevenLabs Flash v2.5 (Fast Expressive)"),
+    ("qwen3_vast", "Qwen3-TTS (Vast.ai GPU Voice Clone)"),
+    ("gemini_pro", "Gemini 2.5 Pro TTS (AI Gateway)"),
+    ("colab_f5", "Colab F5-TTS-Thai (Colab Pro+ GPU)"),
+)
+VALID_VOICE_TARGETS = {k for k, _ in VOICE_TARGET_CHOICES}
+
+IMAGE_TARGET_CHOICES: tuple[tuple[str, str], ...] = (
+    ("vast_flux_pulid", "Vast.ai FLUX.1-dev + PuLID (Face Lock)"),
+    ("vast_flux_faceid", "Vast.ai FLUX.1-dev + FaceID (Portrait Lock)"),
+    ("gateway_imagen", "AI Gateway Gemini Imagen (Cloud)"),
+    ("colab_gpu", "Colab Pro+ GPU (SDXL / FLUX)"),
+)
+VALID_IMAGE_TARGETS = {k for k, _ in IMAGE_TARGET_CHOICES}
+
+VOICE_TARGET_TO_TTS_MODEL: dict[str, str] = {
+    "elevenlabs_v2": "eleven_multilingual_v2",
+    "elevenlabs_flash": "eleven_flash_v2_5",
+    "qwen3_vast": "qwen3-tts",
+    "gemini_pro": "gemini-2.5-pro-preview-tts",
+    "colab_f5": "colab-f5-tts",
+}
+TTS_MODEL_TO_VOICE_TARGET: dict[str, str] = {
+    "eleven_multilingual_v2": "elevenlabs_v2",
+    "eleven_flash_v2_5": "elevenlabs_flash",
+    "qwen3-tts": "qwen3_vast",
+    "gemini-2.5-pro-preview-tts": "gemini_pro",
+    "gemini-2.5-flash-preview-tts": "gemini_pro",
+    "colab-f5-tts": "colab_f5",
+}
+
+IMAGE_TARGET_TO_KEYFRAME: dict[str, str] = {
+    "vast_flux_pulid": "flux1-dev-pulid",
+    "vast_flux_faceid": "flux1-dev-faceid",
+    "gateway_imagen": "gateway-imagen",
+    "colab_gpu": "colab-gpu",
+}
+KEYFRAME_TO_IMAGE_TARGET: dict[str, str] = {
+    "flux1-dev-pulid": "vast_flux_pulid",
+    "flux1-dev-faceid": "vast_flux_faceid",
+    "gateway-imagen": "gateway_imagen",
+    "colab-gpu": "colab_gpu",
+}
+
 KEYFRAME_ENGINE_CHOICES: tuple[tuple[str, str], ...] = (
     ("flux1-dev-pulid", "FLUX.1-dev + PuLID (Cinema Face Lock)"),
     ("flux1-dev-faceid", "FLUX.1-dev + FaceID (Portrait Lock)"),
+    ("gateway-imagen", "AI Gateway Gemini Imagen (Cloud)"),
+    ("colab-gpu", "Colab Pro+ GPU (SDXL / FLUX)"),
     ("off", "Use Uploaded Character Portrait Only"),
 )
 VALID_KEYFRAME_ENGINES = {k for k, _ in KEYFRAME_ENGINE_CHOICES}
@@ -53,6 +109,7 @@ TTS_MODEL_CHOICES: tuple[tuple[str, str], ...] = (
     ("qwen3-tts", "Qwen3-TTS (Vast.ai GPU Voice Clone)"),
     ("gemini-2.5-pro-preview-tts", "Gemini 2.5 Pro TTS (Google AI)"),
     ("gemini-2.5-flash-preview-tts", "Gemini 2.5 Flash TTS (Fast)"),
+    ("colab-f5-tts", "Colab F5-TTS-Thai (Colab Pro+ GPU)"),
 )
 VALID_TTS_MODELS = {k for k, _ in TTS_MODEL_CHOICES}
 
@@ -144,6 +201,9 @@ def _prefs_path(user_id: int) -> Path:
 def load_compute_prefs(user_id: int | None) -> dict[str, Any]:
     default = {
         "backend": "split",
+        "video_target": "split",
+        "voice_target": "elevenlabs_v2",
+        "image_target": "vast_flux_pulid",
         "keyframe_engine": "flux1-dev-pulid",
         "video_model": "ltx-2.5-22b",
         "llm_model": "gemini-3-flash-preview",
@@ -162,8 +222,14 @@ def load_compute_prefs(user_id: int | None) -> dict[str, Any]:
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
         out = dict(default)
-        if str(data.get("backend") or "").strip().lower() in VALID_BACKENDS:
-            out["backend"] = str(data["backend"]).strip().lower()
+        raw_vt = str(data.get("video_target") or "").strip().lower()
+        raw_bk = str(data.get("backend") or "").strip().lower()
+        if raw_vt in VALID_VIDEO_TARGETS:
+            out["video_target"] = raw_vt
+            out["backend"] = raw_vt
+        elif raw_bk in VALID_BACKENDS:
+            out["backend"] = raw_bk
+            out["video_target"] = raw_bk
         if str(data.get("keyframe_engine") or "").strip() in VALID_KEYFRAME_ENGINES:
             out["keyframe_engine"] = str(data["keyframe_engine"]).strip()
         if str(data.get("video_model") or "").strip() in VALID_VIDEO_MODELS:
@@ -172,6 +238,20 @@ def load_compute_prefs(user_id: int | None) -> dict[str, Any]:
             out["llm_model"] = str(data["llm_model"]).strip()
         if str(data.get("tts_model") or "").strip() in VALID_TTS_MODELS:
             out["tts_model"] = str(data["tts_model"]).strip()
+        raw_voice = str(data.get("voice_target") or "").strip().lower()
+        if raw_voice in VALID_VOICE_TARGETS:
+            out["voice_target"] = raw_voice
+            if "tts_model" not in data:
+                out["tts_model"] = VOICE_TARGET_TO_TTS_MODEL[raw_voice]
+        else:
+            out["voice_target"] = TTS_MODEL_TO_VOICE_TARGET.get(out["tts_model"], "elevenlabs_v2")
+        raw_img = str(data.get("image_target") or "").strip().lower()
+        if raw_img in VALID_IMAGE_TARGETS:
+            out["image_target"] = raw_img
+            if "keyframe_engine" not in data:
+                out["keyframe_engine"] = IMAGE_TARGET_TO_KEYFRAME[raw_img]
+        else:
+            out["image_target"] = KEYFRAME_TO_IMAGE_TARGET.get(out["keyframe_engine"], "vast_flux_pulid")
         if str(data.get("lipsync_engine") or "").strip() in VALID_LIPSYNC_ENGINES:
             out["lipsync_engine"] = str(data["lipsync_engine"]).strip()
         if str(data.get("upscale_engine") or "").strip() in VALID_UPSCALE_ENGINES:
@@ -190,6 +270,9 @@ def save_compute_prefs(
     user_id: int,
     backend: str | None = None,
     *,
+    video_target: str | None = None,
+    voice_target: str | None = None,
+    image_target: str | None = None,
     keyframe_engine: str | None = None,
     video_model: str | None = None,
     llm_model: str | None = None,
@@ -200,16 +283,47 @@ def save_compute_prefs(
     colab_offload: bool | None = None,
 ) -> dict[str, Any]:
     cur = load_compute_prefs(user_id)
-    if backend is not None and str(backend).strip().lower() in VALID_BACKENDS:
-        cur["backend"] = str(backend).strip().lower()
-    if keyframe_engine is not None and str(keyframe_engine).strip() in VALID_KEYFRAME_ENGINES:
-        cur["keyframe_engine"] = str(keyframe_engine).strip()
+    vt_in = str(video_target).strip().lower() if video_target is not None else ""
+    bk_in = str(backend).strip().lower() if backend is not None else ""
+    if vt_in in VALID_VIDEO_TARGETS:
+        cur["video_target"] = vt_in
+        cur["backend"] = vt_in
+    elif bk_in in VALID_BACKENDS:
+        cur["backend"] = bk_in
+        cur["video_target"] = bk_in
+
     if video_model is not None and str(video_model).strip() in VALID_VIDEO_MODELS:
         cur["video_model"] = str(video_model).strip()
     if llm_model is not None and str(llm_model).strip() in VALID_LLM_MODELS:
         cur["llm_model"] = str(llm_model).strip()
-    if tts_model is not None and str(tts_model).strip() in VALID_TTS_MODELS:
-        cur["tts_model"] = str(tts_model).strip()
+
+    # Sync voice_target <-> tts_model cleanly (explicit voice_target wins if both passed & changed)
+    voice_in = str(voice_target).strip().lower() if voice_target is not None else ""
+    tts_in = str(tts_model).strip() if tts_model is not None else ""
+    if voice_in in VALID_VOICE_TARGETS:
+        cur["voice_target"] = voice_in
+        if tts_in in VALID_TTS_MODELS and TTS_MODEL_TO_VOICE_TARGET.get(tts_in) == voice_in:
+            cur["tts_model"] = tts_in
+        else:
+            cur["tts_model"] = VOICE_TARGET_TO_TTS_MODEL[voice_in]
+    elif tts_in in VALID_TTS_MODELS:
+        cur["tts_model"] = tts_in
+        cur["voice_target"] = TTS_MODEL_TO_VOICE_TARGET.get(tts_in, cur["voice_target"])
+
+    # Sync image_target <-> keyframe_engine cleanly
+    img_in = str(image_target).strip().lower() if image_target is not None else ""
+    kf_in = str(keyframe_engine).strip() if keyframe_engine is not None else ""
+    if img_in in VALID_IMAGE_TARGETS:
+        cur["image_target"] = img_in
+        if kf_in in VALID_KEYFRAME_ENGINES:
+            cur["keyframe_engine"] = kf_in
+        elif cur.get("keyframe_engine") != "off":
+            cur["keyframe_engine"] = IMAGE_TARGET_TO_KEYFRAME[img_in]
+    elif kf_in in VALID_KEYFRAME_ENGINES:
+        cur["keyframe_engine"] = kf_in
+        if kf_in in KEYFRAME_TO_IMAGE_TARGET:
+            cur["image_target"] = KEYFRAME_TO_IMAGE_TARGET[kf_in]
+
     if lipsync_engine is not None and str(lipsync_engine).strip() in VALID_LIPSYNC_ENGINES:
         cur["lipsync_engine"] = str(lipsync_engine).strip()
     if upscale_engine is not None and str(upscale_engine).strip() in VALID_UPSCALE_ENGINES:

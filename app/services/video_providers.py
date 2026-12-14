@@ -5,13 +5,33 @@ from decimal import Decimal
 from typing import Literal
 
 ProviderName = Literal[
+    "vast_ltx_25",
+    "vast_wan_22",
+    "cluster_split",
+    "colab_l4",
     "colab_wan21",
+    "colab_wan",
     "google_veo_lite",
     "kling_omni",
     "runway_gen4",
     "google_veo_fast",
     "google_veo_standard",
 ]
+
+DEFAULT_VIDEO_PROVIDER = "vast_ltx_25"
+PRIMARY_VIDEO_PROVIDER_CODES: tuple[str, ...] = (
+    "vast_ltx_25",
+    "vast_wan_22",
+    "cluster_split",
+    "colab_l4",
+)
+OPENROUTER_VIDEO_PROVIDER_CODES: tuple[str, ...] = (
+    "google_veo_lite",
+    "kling_omni",
+    "runway_gen4",
+    "google_veo_fast",
+    "google_veo_standard",
+)
 
 
 @dataclass(frozen=True)
@@ -27,18 +47,78 @@ class ProviderSpec:
     allowed_durations: tuple[int, ...]
 
 
+_LEGACY_COLAB_SPEC = ProviderSpec(
+    code="colab_wan21",
+    display_name="Colab Pro+ L4 (Wan2.1 / LTX-Video · Legacy)",
+    cost_per_sec_usd=0.0,
+    best_for="สร้างผ่าน ai.nutthawut.dev (Colab Pro+ L4 · รองรับ Multi-Shot 2–20 วิ)",
+    supports_char_ref=True,
+    native_audio=False,
+    key_provider="ai_gateway",
+    router_model="wan2.1-t2v-1.3b",
+    allowed_durations=(2, 3, 4, 5, 6, 8, 10, 12, 15, 20),
+)
+
 VIDEO_PROVIDERS: dict[str, ProviderSpec] = {
-    "colab_wan21": ProviderSpec(
-        code="colab_wan21",
-        display_name="SS Cinema Wan2.1 (Colab L4 · Multi-Shot)",
+    # --- Top-Tier Production Video Modes ---
+    "vast_ltx_25": ProviderSpec(
+        code="vast_ltx_25",
+        display_name="Vast.ai LTX-2.5 (22B) + Colab Offload",
         cost_per_sec_usd=0.0,
-        best_for="สร้างผ่าน ai.nutthawut.dev (Colab Pro+ L4 · รองรับ Multi-Shot 2–20 วิ · 36 steps)",
-        supports_char_ref=False,
+        best_for="โหมดหลักระดับ Cinema: Vast.ai A100/5090 รัน LTX-2.5 (22B) + Colab Pro+ ช่วยแบ่งเบา B-roll",
+        supports_char_ref=True,
+        native_audio=False,
+        key_provider="ai_gateway",
+        router_model="ltx-2.5-22b",
+        allowed_durations=(2, 3, 4, 5, 6, 8, 10, 12, 15, 20),
+    ),
+    "vast_wan_22": ProviderSpec(
+        code="vast_wan_22",
+        display_name="Vast.ai Wan 2.2 (I2V-14B · Face Lock)",
+        cost_per_sec_usd=0.0,
+        best_for="ล็อกหน้าตัวละครระดับภาพยนตร์ด้วย Wan 2.2 I2V-14B บน Vast.ai GPU",
+        supports_char_ref=True,
+        native_audio=False,
+        key_provider="ai_gateway",
+        router_model="wan2.2-i2v-14b",
+        allowed_durations=(2, 3, 4, 5, 6, 8, 10, 12, 15, 20),
+    ),
+    "cluster_split": ProviderSpec(
+        code="cluster_split",
+        display_name="Split 2x Cluster (Vast.ai + Colab Pro+)",
+        cost_per_sec_usd=0.0,
+        best_for="เรนเดอร์คู่ขนาน 2x: Vast.ai รับฉากตัวละคร/Lip-Sync และ Colab Pro+ ช่วยเจนฉาก B-roll",
+        supports_char_ref=True,
+        native_audio=False,
+        key_provider="ai_gateway",
+        router_model="ltx-2.5-22b",
+        allowed_durations=(2, 3, 4, 5, 6, 8, 10, 12, 15, 20),
+    ),
+    "colab_l4": ProviderSpec(
+        code="colab_l4",
+        display_name="Colab Pro+ L4 (Wan2.1 / LTX-Video)",
+        cost_per_sec_usd=0.0,
+        best_for="รันบน Colab Pro+ L4 24GB (Wan2.1 / LTX-Video · Multi-Shot 2–20 วิ)",
+        supports_char_ref=True,
+        native_audio=False,
+        key_provider="ai_gateway",
+        router_model="ltx-video-0.9.7",
+        allowed_durations=(2, 3, 4, 5, 6, 8, 10, 12, 15, 20),
+    ),
+    # --- Legacy DB Compatibility Aliases ---
+    "colab_wan21": _LEGACY_COLAB_SPEC,
+    "colab_wan": ProviderSpec(
+        code="colab_wan",
+        display_name="Colab Pro+ L4 (Wan2.1 / LTX-Video · Legacy)",
+        cost_per_sec_usd=0.0,
+        best_for="สร้างผ่าน ai.nutthawut.dev (Colab Pro+ L4 · Legacy)",
+        supports_char_ref=True,
         native_audio=False,
         key_provider="ai_gateway",
         router_model="wan2.1-t2v-1.3b",
         allowed_durations=(2, 3, 4, 5, 6, 8, 10, 12, 15, 20),
     ),
+    # --- Optional OpenRouter Video Providers ---
     "google_veo_lite": ProviderSpec(
         code="google_veo_lite",
         display_name="Veo 3.1 Lite ผ่าน OpenRouter",
@@ -97,22 +177,40 @@ VIDEO_PROVIDERS: dict[str, ProviderSpec] = {
 }
 
 
+def resolve_provider_routing(provider: str) -> tuple[str, str]:
+    """Map a video provider code to (video_target, video_model) routing hints."""
+    code = (provider or "").strip().lower()
+    if code == "vast_ltx_25":
+        return "split", "ltx-2.5-22b"
+    if code == "vast_wan_22":
+        return "vast", "wan2.2-i2v-14b"
+    if code == "cluster_split":
+        return "split", "ltx-2.5-22b"
+    if code == "colab_l4":
+        return "colab", "ltx-video-0.9.7"
+    if code in ("colab_wan21", "colab_wan"):
+        return "auto", ""
+    return "", ""
+
+
 def recommend_scene_provider(
     scene_order: int,
     total_scenes: int,
     has_dialogue: bool,
     is_climax: bool = False,
 ) -> tuple[str, str, float]:
-    """เลือก Video API อัตโนมัติ — ปัจจุบันใช้ Colab L4 (ai.nutthawut.dev) เป็นหลัก."""
+    """เลือก Video Mode อัตโนมัติ — ใช้ Vast.ai LTX-2.5 (22B) / Wan 2.2 (I2V-14B) + Colab Offload เป็นหลัก."""
     from app.config import settings
 
     if not settings.openrouter_enabled:
-        spec = VIDEO_PROVIDERS["colab_wan21"]
         if scene_order == 1 or is_climax:
-            return spec.code, "ฉากเปิด/ไคลแมกซ์ ใช้ Wan2.1 บน Colab L4 (ฟรี)", 0.0
-        if scene_order == total_scenes:
-            return spec.code, "ฉากทิ้งปมท้ายตอน ใช้ Wan2.1 บน Colab L4 (ฟรี)", 0.0
-        return spec.code, "สร้างผ่าน ai.nutthawut.dev (Colab L4 · ฟรี)", 0.0
+            spec = VIDEO_PROVIDERS["vast_ltx_25"]
+            return spec.code, "ฉากเปิด/ไคลแมกซ์ ใช้ Vast.ai LTX-2.5 (22B) + Colab Offload", 0.0
+        if has_dialogue:
+            spec = VIDEO_PROVIDERS["vast_wan_22"]
+            return spec.code, "ฉากสนทนา ใช้ Vast.ai Wan 2.2 (I2V-14B · Face Lock)", 0.0
+        spec = VIDEO_PROVIDERS["vast_ltx_25"]
+        return spec.code, "สร้างผ่าน Vast.ai LTX-2.5 (22B) + Colab Offload", 0.0
     if scene_order == 1 or is_climax:
         spec = VIDEO_PROVIDERS["google_veo_standard"]
         reason = "ฉากเปิดเรื่องหรือไคลแมกซ์ ผ่าน OpenRouter ไปที่ Veo 3.1"
@@ -131,13 +229,14 @@ def recommend_scene_provider(
 
 
 def estimate_scene_cost(provider: str, duration_sec: int) -> Decimal:
-    spec = VIDEO_PROVIDERS.get(provider, VIDEO_PROVIDERS["colab_wan21"])
+    spec = VIDEO_PROVIDERS.get(provider, VIDEO_PROVIDERS[DEFAULT_VIDEO_PROVIDER])
     return Decimal(str(round(spec.cost_per_sec_usd * max(duration_sec, 1), 4)))
 
 
 def provider_choices() -> list[ProviderSpec]:
     from app.config import settings
 
+    primary = [VIDEO_PROVIDERS[k] for k in PRIMARY_VIDEO_PROVIDER_CODES]
     if settings.openrouter_enabled:
-        return list(VIDEO_PROVIDERS.values())
-    return [VIDEO_PROVIDERS["colab_wan21"]]
+        return primary + [VIDEO_PROVIDERS[k] for k in OPENROUTER_VIDEO_PROVIDER_CODES]
+    return primary

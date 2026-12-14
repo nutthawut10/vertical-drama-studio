@@ -389,6 +389,7 @@ def _gateway_tts(
     voice_ref_text: str = "",
     style_hint: str = "",
     model: str = "",
+    target_backend: str = "",
 ) -> bool:
     """เรียก POST /v1/audio/speech บน AI Gateway (ElevenLabs v2/Flash, Qwen3-TTS, Google Gemini 2.5 TTS หรือ Colab F5-TTS-Thai) แล้วแปลงเป็น MP3."""
     import base64
@@ -404,6 +405,8 @@ def _gateway_tts(
         payload["provider"] = provider
     if model:
         payload["model"] = model
+    if target_backend:
+        payload["target_backend"] = target_backend
     if voice_sample_path is not None and voice_sample_path.is_file():
         try:
             payload["reference_audio_base64"] = base64.b64encode(voice_sample_path.read_bytes()).decode("ascii")
@@ -422,15 +425,18 @@ def _gateway_tts(
         return False
     if r.status_code != 200 or not r.content:
         return False
+    ctype = (r.headers.get("content-type") or "").lower()
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        if "mpeg" in ctype or "mp3" in ctype:
+            destination.write_bytes(r.content)
+            return destination.exists() and destination.stat().st_size > 0
+        return False
     wav = destination.with_suffix(".gw.wav")
     wav.write_bytes(r.content)
-    ffmpeg = shutil.which("ffmpeg")
     try:
-        if ffmpeg:
-            subprocess.run([ffmpeg, "-y", "-i", str(wav), "-ar", "24000", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "160k", str(destination)],
-                           check=True, capture_output=True, timeout=90)
-        else:
-            return False
+        subprocess.run([ffmpeg, "-y", "-i", str(wav), "-ar", "24000", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "160k", str(destination)],
+                       check=True, capture_output=True, timeout=90)
     except Exception:
         return False
     finally:
@@ -515,9 +521,11 @@ def direct_voice_with_llm(
 
 
 def _eleven_voice(voice: str) -> str:
-    if voice and "Neural" not in voice and voice not in VOICE_PERSONAS:
-        return voice
-    if any(token in voice for token in ("Niwat", "Guy", "Andrew", "-male-")):
+    v = (voice or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9]{18,32}", v):
+        return v
+    low = v.lower()
+    if any(token in low for token in ("niwat", "guy", "andrew", "-male-", "puck", "charon", "fenrir", "orus")):
         return _ELEVEN_MALE
     return _ELEVEN_FEMALE
 
@@ -746,6 +754,32 @@ def _synth_expressive(spoken: str, voice: str, destination: Path, rate: str, pit
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+def _resolve_voice_target(voice_target: str, tts_model: str) -> str:
+    vt = (voice_target or "").strip().lower()
+    if vt in ("elevenlabs_v2", "elevenlabs_flash", "qwen3_vast", "gemini_pro", "colab_f5"):
+        return vt
+    tm = (tts_model or "").strip().lower()
+    return {
+        "eleven_multilingual_v2": "elevenlabs_v2",
+        "eleven_flash_v2_5": "elevenlabs_flash",
+        "qwen3-tts": "qwen3_vast",
+        "gemini-2.5-pro-preview-tts": "gemini_pro",
+        "gemini-2.5-flash-preview-tts": "gemini_pro",
+        "colab-f5-tts": "colab_f5",
+    }.get(tm, "")
+
+
+def _edge_fallback_voice(voice: str, lang: str) -> str:
+    v = str(voice or "").strip()
+    low = v.lower()
+    if low.startswith(("google-", "gateway-")) or not v:
+        is_male = any(k in low for k in ("puck", "charon", "fenrir", "orus", "male", "niwat", "guy", "andrew"))
+        if lang == "en":
+            return "en-US-GuyNeural" if is_male else "en-US-JennyNeural"
+        return "th-male-lead" if is_male else "th-female-lead"
+    return v
+
+
 def synthesize(
     text: str,
     voice: str,
@@ -757,8 +791,9 @@ def synthesize(
     voice_sample_path: Path | None = None,
     voice_ref_text: str = "",
     tts_model: str = "",
+    voice_target: str = "",
 ) -> str:
-    """สร้างไฟล์เสียงพากย์แบบธรรมชาติด้วย LLM Voice Director + Audio Mastering."""
+    """สร้างไฟล์เสียงพากย์แบบธรรมชาติด้วย LLM Voice Director + Audio Mastering (รองรับ voice_target แยกอิสระ)."""
     raw_spoken = _spoken_text(text)
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not raw_spoken:
@@ -768,57 +803,97 @@ def synthesize(
     raw_cue = _extract_raw_cue(text)
     spoken, emotion, rate, pitch = direct_voice_with_llm(text, ai_gateway_key, ai_gateway_url, language=lang)
     tm = (tts_model or "").strip().lower()
+    vt = _resolve_voice_target(voice_target, tm)
+    has_sample = bool(voice_sample_path is not None and voice_sample_path.is_file())
+    gw_key = (ai_gateway_key or "").strip()
 
-    # 1. ElevenLabs Multilingual v2 / Flash v2.5 (via Drama Vault OR AI Gateway)
-    if tm in ("eleven_multilingual_v2", "eleven_flash_v2_5"):
-        lbl = "elevenlabs-flash" if tm == "eleven_flash_v2_5" else "elevenlabs-v2"
-        if eleven_key.strip() and _elevenlabs(eleven_key.strip(), spoken, voice, destination, model_id=tm):
+    # 1. Per-task Voice Target routing (elevenlabs_v2 | elevenlabs_flash | qwen3_vast | gemini_pro | colab_f5)
+    if vt in ("elevenlabs_v2", "elevenlabs_flash"):
+        el_model = "eleven_flash_v2_5" if vt == "elevenlabs_flash" else "eleven_multilingual_v2"
+        lbl = "elevenlabs-flash" if vt == "elevenlabs_flash" else "elevenlabs-v2"
+        if eleven_key.strip() and _elevenlabs(eleven_key.strip(), spoken, voice, destination, model_id=el_model):
             _normalize_neural_voice(destination)
             return lbl
-        if ai_gateway_key.strip() and _gateway_tts(
-            spoken, lang, ai_gateway_key, ai_gateway_url, destination,
-            emotion=emotion, voice=voice, provider="elevenlabs", model=tm, style_hint=raw_cue,
+        if gw_key and _gateway_tts(
+            spoken, lang, gw_key, ai_gateway_url, destination,
+            emotion=emotion, voice=voice, provider="elevenlabs", model=el_model, style_hint=raw_cue,
         ):
             _normalize_neural_voice(destination)
             return lbl
 
-    # 2. Qwen3-TTS on Vast.ai GPU via AI Gateway
-    if tm == "qwen3-tts" and ai_gateway_key.strip():
+    elif vt == "qwen3_vast" and gw_key:
         if _gateway_tts(
-            spoken, lang, ai_gateway_key, ai_gateway_url, destination,
+            spoken, lang, gw_key, ai_gateway_url, destination,
             emotion=emotion, voice=voice, provider="qwen3", model="qwen3-tts",
-            voice_sample_path=voice_sample_path, voice_ref_text=voice_ref_text, style_hint=raw_cue,
+            target_backend="vast",
+            voice_sample_path=voice_sample_path if has_sample else None,
+            voice_ref_text=voice_ref_text,
+            style_hint=raw_cue,
         ):
             _normalize_neural_voice(destination)
             return "gateway-qwen3"
 
-    if str(voice or "").startswith("google-"):
-        if google_key.strip() and _google_tts(google_key, spoken, voice, lang, emotion, destination):
+    elif vt == "gemini_pro":
+        g_voice = voice if str(voice or "").startswith("google-") else (
+            "google-charon" if any(k in str(voice or "").lower() for k in ("niwat", "male", "guy", "andrew")) else "google-kore"
+        )
+        if google_key.strip() and _google_tts(google_key, spoken, g_voice, lang, emotion, destination):
             _normalize_neural_voice(destination)
             return "google-gemini"
-        # ใช้ Google API Key ที่มีอยู่ใน AI Gateway อัตโนมัติ (ไม่ต้องใส่คีย์ซ้ำใน Drama Vault)
-        if ai_gateway_key.strip() and _gateway_tts(
-            spoken, lang, ai_gateway_key, ai_gateway_url, destination,
-            emotion=emotion, voice=voice, provider="google", model=tm if "gemini" in tm else "", style_hint=raw_cue,
+        if gw_key and _gateway_tts(
+            spoken, lang, gw_key, ai_gateway_url, destination,
+            emotion=emotion, voice=g_voice, provider="google",
+            model="gemini-2.5-pro-preview-tts", style_hint=raw_cue,
         ):
             _normalize_neural_voice(destination)
             return "google-gemini"
-        is_male_g = any(k in voice.lower() for k in ("puck", "charon", "fenrir", "orus"))
-        voice = ("th-male-lead" if is_male_g else "th-female-lead") if lang == "th" else ("en-US-GuyNeural" if is_male_g else "en-US-JennyNeural")
-    if str(voice or "").startswith("gateway-"):
+
+    elif vt == "colab_f5" and gw_key:
         if _gateway_tts(
-            spoken, lang, ai_gateway_key, ai_gateway_url, destination,
-            emotion=emotion, voice_sample_path=voice_sample_path, voice_ref_text=voice_ref_text,
+            spoken, lang, gw_key, ai_gateway_url, destination,
+            emotion=emotion, voice=voice, provider="colab", target_backend="colab",
+            voice_sample_path=voice_sample_path if has_sample else None,
+            voice_ref_text=voice_ref_text, style_hint=raw_cue,
         ):
             _master_voice(destination, emotion=emotion)
-            return "gateway-f5" if (voice_sample_path and voice_sample_path.is_file()) else "gateway-mms"
-        voice = "th-TH-PremwadeeNeural" if lang == "th" else "en-US-JennyNeural"  # fallback: Colab ออฟไลน์
+            return "gateway-f5" if has_sample else "gateway-mms"
 
-    if eleven_key.strip() and _elevenlabs(eleven_key.strip(), spoken, voice, destination, model_id=tm if tm.startswith("eleven_") else "eleven_multilingual_v2"):
-        _normalize_neural_voice(destination)
-        return "elevenlabs-flash" if tm == "eleven_flash_v2_5" else "elevenlabs-v2"
+    # 2. Reliable secondary fallback: Google Gemini TTS (direct or AI Gateway)
+    if str(voice or "").startswith("google-") or (vt and vt != "gemini_pro"):
+        g_voice = voice if str(voice or "").startswith("google-") else (
+            "google-charon" if any(k in str(voice or "").lower() for k in ("niwat", "male", "guy", "andrew", "puck", "charon", "fenrir", "orus")) else "google-kore"
+        )
+        if google_key.strip() and _google_tts(google_key, spoken, g_voice, lang, emotion, destination):
+            _normalize_neural_voice(destination)
+            return "google-gemini"
+        if gw_key and _gateway_tts(
+            spoken, lang, gw_key, ai_gateway_url, destination,
+            emotion=emotion, voice=g_voice, provider="google",
+            model=tm if "gemini" in tm else "", style_hint=raw_cue,
+        ):
+            _normalize_neural_voice(destination)
+            return "google-gemini"
 
-    persona_id = str(voice or "").strip()
+    # 3. Character-level gateway-clone / gateway-th / gateway-en fallback
+    if str(voice or "").startswith("gateway-") and vt != "colab_f5" and gw_key:
+        if _gateway_tts(
+            spoken, lang, gw_key, ai_gateway_url, destination,
+            emotion=emotion, target_backend="colab",
+            voice_sample_path=voice_sample_path if has_sample else None,
+            voice_ref_text=voice_ref_text,
+        ):
+            _master_voice(destination, emotion=emotion)
+            return "gateway-f5" if has_sample else "gateway-mms"
+
+    # 4. Direct ElevenLabs key fallback if user has one saved
+    if vt not in ("elevenlabs_v2", "elevenlabs_flash") and eleven_key.strip():
+        el_m = tm if tm.startswith("eleven_") else "eleven_multilingual_v2"
+        if _elevenlabs(eleven_key.strip(), spoken, voice, destination, model_id=el_m):
+            _normalize_neural_voice(destination)
+            return "elevenlabs-flash" if el_m == "eleven_flash_v2_5" else "elevenlabs-v2"
+
+    # 5. Zero-failure local Edge-TTS fallback (always sanitize non-Edge voice names!)
+    persona_id = _edge_fallback_voice(voice, lang)
     persona = VOICE_PERSONAS.get(persona_id)
     edge_voice = str(persona["base_voice"]) if persona else (persona_id or "th-TH-PremwadeeNeural")
     eff_rate = _clamp_rate(f"{_num(rate) + int(persona['rate_delta']):+d}%") if persona else rate
@@ -835,8 +910,8 @@ def synthesize(
             if destination.exists() and destination.stat().st_size > 0:
                 _master_voice(destination, persona=persona, emotion=emotion)
                 if persona:
-                    return f"edge-tts-persona:{persona_id}:{emotion}" if ai_gateway_key.strip() else f"edge-tts-persona:{persona_id}"
-                return f"edge-tts:{emotion}" if ai_gateway_key.strip() else "edge-tts"
+                    return f"edge-tts-persona:{persona_id}:{emotion}" if gw_key else f"edge-tts-persona:{persona_id}"
+                return f"edge-tts:{emotion}" if gw_key else "edge-tts"
         except Exception:
             pass
         time.sleep(1.2 * (attempt + 1))

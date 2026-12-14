@@ -92,6 +92,7 @@ from app.services.subtitle_style import (
     save_episode_subtitle_style,
 )
 from app.services.compute_router import (
+    IMAGE_TARGET_CHOICES,
     KEYFRAME_ENGINE_CHOICES,
     LIPSYNC_ENGINE_CHOICES,
     LLM_MODEL_CHOICES,
@@ -99,16 +100,25 @@ from app.services.compute_router import (
     UPSCALE_ENGINE_CHOICES,
     UPSCALE_RES_CHOICES,
     VIDEO_MODEL_CHOICES,
+    VIDEO_TARGET_CHOICES,
+    VOICE_TARGET_CHOICES,
     fetch_vast_status,
     format_render_task_id,
     load_compute_prefs,
     parse_render_task_id,
+    save_compute_prefs,
 )
 from app.services.location_bible import list_locations
 from app.services.ops_notify import disk_usage_summary, load_notify_settings
 from app.services.teaser_export import load_export_pack
 from app.services.tts_engine import VOICE_OPTIONS
-from app.services.video_providers import VIDEO_PROVIDERS, estimate_scene_cost, provider_choices
+from app.services.video_providers import (
+    DEFAULT_VIDEO_PROVIDER,
+    VIDEO_PROVIDERS,
+    estimate_scene_cost,
+    provider_choices,
+    resolve_provider_routing,
+)
 from app.workers.pipeline_tasks import start_worker, stop_worker
 
 templates = Jinja2Templates(directory=str(ROOT / "app" / "templates"))
@@ -240,6 +250,9 @@ def render_page(request: Request, name: str, db: Session, **extra):
         "app_name": settings.app_name,
         "genres": GENRE_LABELS if is_th else GENRE_LABELS_EN,
         "providers": provider_choices(),
+        "video_target_choices": VIDEO_TARGET_CHOICES,
+        "voice_target_choices": VOICE_TARGET_CHOICES,
+        "image_target_choices": IMAGE_TARGET_CHOICES,
         "asset_v": _ASSET_V,
         "active_path": request.url.path,
         "base_url": settings.base_url.rstrip("/"),
@@ -1139,6 +1152,7 @@ def studio_home(request: Request):
             db,
             series_list=series,
             series_limit=PLAN_SERIES_LIMIT.get(user.plan_tier, 1),
+            compute_prefs=load_compute_prefs(user.id),
         )
     finally:
         db.close()
@@ -1210,7 +1224,10 @@ def create_series(
     idea: str = Form(""),
     episode_target: int = Form(3),
     audience: str = Form("ผู้ชมซีรีส์สั้นอายุ 18-35"),
-    routing_mode: str = Form("auto_cost_optimizer"),
+    routing_mode: str = Form(DEFAULT_VIDEO_PROVIDER),
+    video_provider: str = Form(""),
+    voice_target: str = Form(""),
+    image_target: str = Form(""),
     aspect: str = Form("9:16"),
     use_llm: str = Form(""),
     csrf: str = Form(""),
@@ -1265,6 +1282,20 @@ def create_series(
         if not synopsis:
             synopsis = local_synopsis
 
+        chosen_provider = (video_provider or "").strip() or (
+            routing_mode.strip() if routing_mode.strip() in VIDEO_PROVIDERS else ""
+        )
+        db_routing_mode = "manual" if routing_mode.strip() == "manual" else "auto_cost_optimizer"
+        if chosen_provider or voice_target.strip() or image_target.strip():
+            vt_hint, vm_hint = resolve_provider_routing(chosen_provider) if chosen_provider else ("", "")
+            save_compute_prefs(
+                user.id,
+                video_target=vt_hint or None,
+                video_model=vm_hint or None,
+                voice_target=voice_target.strip() or None,
+                image_target=image_target.strip() or None,
+            )
+
         series = SeriesProject(
             user_id=user.id,
             title=title,
@@ -1274,7 +1305,7 @@ def create_series(
             visual_style=visual_style,
             target_audience=audience.strip() or "ผู้ชมซีรีส์สั้นอายุ 18-35",
             episode_target=count,
-            routing_mode=routing_mode if routing_mode in {"auto_cost_optimizer", "manual"} else "auto_cost_optimizer",
+            routing_mode=db_routing_mode,
             default_aspect_ratio=aspect if aspect in {"9:16", "4:5", "16:9"} else "9:16",
         )
         db.add(series)
@@ -1302,6 +1333,11 @@ def create_series(
             db.add(episode)
             db.flush()
             _save_episode_draft(db, episode, draft, char_rows)
+            if chosen_provider and chosen_provider in VIDEO_PROVIDERS:
+                for sc in episode.scenes:
+                    sc.video_provider = chosen_provider
+                    sc.recommendation_reason = VIDEO_PROVIDERS[chosen_provider].best_for[:255]
+                    sc.scene_cost_usd = estimate_scene_cost(chosen_provider, sc.duration_sec)
             if gw_key:
                 episode.status = "queued"
         db.commit()
@@ -1376,7 +1412,7 @@ _STALE_KEY_NOTES = (
 
 
 def _snap_duration(provider: str, duration_sec: int) -> int:
-    spec = VIDEO_PROVIDERS.get(provider, VIDEO_PROVIDERS["colab_wan21"])
+    spec = VIDEO_PROVIDERS.get(provider, VIDEO_PROVIDERS[DEFAULT_VIDEO_PROVIDER])
     raw = max(2, min(int(duration_sec or 4), 30))
     if provider == "colab_wan21":
         return raw
@@ -1510,6 +1546,7 @@ def characters_page(request: Request, series_id: int):
             ref_slots=CHARACTER_REF_SLOTS,
             role_labels=_ROLE_LABELS,
             voice_options=VOICE_OPTIONS,
+            compute_prefs=load_compute_prefs(user.id),
         )
     finally:
         db.close()
@@ -2274,7 +2311,7 @@ def update_scene(
     scene_id: int,
     dialogue_text: str = Form(""),
     visual_prompt: str = Form(""),
-    video_provider: str = Form("kling_omni"),
+    video_provider: str = Form(DEFAULT_VIDEO_PROVIDER),
     camera_movement: str = Form(""),
     duration_sec: int = Form(6),
     speaker_character_id: str = Form(""),
@@ -2291,7 +2328,7 @@ def update_scene(
         if episode is None or scene is None or scene.episode_id != episode.id:
             return RedirectResponse("/studio", status_code=303)
         if video_provider not in VIDEO_PROVIDERS:
-            video_provider = "kling_omni"
+            video_provider = DEFAULT_VIDEO_PROVIDER
         before = (
             (scene.dialogue_text or "").strip(),
             scene.visual_prompt,
@@ -2569,7 +2606,8 @@ def render_episode_colab(
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
             return RedirectResponse("/settings/vault", status_code=303)
         q = quality if quality in {"a100_cinema", "ss_cinema", "production", "fast"} else "ss_cinema"
-        chosen_bk = server_target.strip().lower() or load_compute_prefs(user.id).get("backend", "auto")
+        _cp = load_compute_prefs(user.id)
+        chosen_bk = server_target.strip().lower() or str(_cp.get("video_target") or _cp.get("backend") or "split")
         task_mode = format_render_task_id(q, chosen_bk)
         message = _queue_episode(db, user, episode, None, task_mode=task_mode)
         if message:

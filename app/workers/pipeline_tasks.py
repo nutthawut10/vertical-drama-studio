@@ -311,7 +311,8 @@ def _resolve_job_lane(db: Session, job: RenderJob) -> str:
     if bk:
         return bk
     uid = job.episode.series.user_id if (job.episode and job.episode.series) else None
-    return str(load_compute_prefs(uid).get("backend") or "auto")
+    prefs = load_compute_prefs(uid)
+    return str(prefs.get("video_target") or prefs.get("backend") or "split")
 
 
 def _can_start_lane(lane: str, running_lanes: set[str]) -> bool:
@@ -628,9 +629,10 @@ def _render_scenes(job_id: int) -> None:
 
         run_local, run_quality, job_backend_override = parse_render_task_id(run_mode)
         c_prefs = load_compute_prefs(series.user_id)
-        effective_backend = job_backend_override or str(c_prefs.get("backend") or "split")
+        effective_backend = job_backend_override or str(c_prefs.get("video_target") or c_prefs.get("backend") or "split")
         locked_video_model = str(c_prefs.get("video_model") or "ltx-2.5-22b")
         locked_tts_model = str(c_prefs.get("tts_model") or "eleven_multilingual_v2")
+        locked_voice_target = str(c_prefs.get("voice_target") or "elevenlabs_v2")
         locked_keyframe = str(c_prefs.get("keyframe_engine") or "flux1-dev-pulid")
         locked_lipsync = str(c_prefs.get("lipsync_engine") or "latentsync")
         locked_upscale = str(c_prefs.get("upscale_engine") or "seedvr2")
@@ -679,6 +681,7 @@ def _render_scenes(job_id: int) -> None:
                 wf_locs_map=_wf_locs_map,
                 locked_video_model=locked_video_model,
                 locked_tts_model=locked_tts_model,
+                locked_voice_target=locked_voice_target,
                 locked_keyframe=locked_keyframe,
                 locked_lipsync=locked_lipsync,
                 locked_upscale=locked_upscale,
@@ -746,8 +749,13 @@ def _render_scenes(job_id: int) -> None:
                 voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
                 voice_ref_text=sample_txt,
                 tts_model=locked_tts_model,
+                voice_target=locked_voice_target,
             )
-            voiced_ok = spoken.startswith(("edge-tts", "google", "gateway-")) or spoken == "elevenlabs"
+            voiced_ok = (
+                spoken.startswith(("edge-tts", "google", "gateway-", "elevenlabs"))
+                and audio.is_file()
+                and audio.stat().st_size > 0
+            )
             _check_cancel(job_id, force=True)
             audio_dur = probe_duration(audio) if voiced_ok else 0.0
             target_dur = max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0)
@@ -791,6 +799,11 @@ def _render_scenes(job_id: int) -> None:
             if local_only:
                 ok, note = False, "พรีวิวในเครื่อง ไม่ได้เรียก API"
             elif use_colab:
+                from app.services.video_providers import resolve_provider_routing
+
+                sc_bk_hint, sc_model_hint = resolve_provider_routing(scene.video_provider)
+                scene_backend = effective_backend if job_backend_override else (effective_backend or sc_bk_hint or "split")
+                scene_video_model = sc_model_hint if (scene.video_provider in ("vast_wan_22", "colab_l4") and not job_backend_override) else locked_video_model
                 ok, note = try_generate_colab_video(
                     api_key=secrets.get("ai_gateway", ""),
                     cancel_check=lambda _j=job_id: _cancel_requested(_j),
@@ -804,8 +817,8 @@ def _render_scenes(job_id: int) -> None:
                     seed_key=f"s{series.id}-e{episode.id}-c{scene.id}",
                     on_progress=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
                     chain_frames=use_chain,
-                    target_backend=effective_backend,
-                    video_model=locked_video_model,
+                    target_backend=scene_backend,
+                    video_model=scene_video_model,
                     keyframe_engine=locked_keyframe,
                     lipsync_engine=locked_lipsync,
                     upscale_engine=locked_upscale,
@@ -958,6 +971,7 @@ def _render_scenes_split_cluster(
     wf_locs_map: dict,
     locked_video_model: str,
     locked_tts_model: str = "eleven_multilingual_v2",
+    locked_voice_target: str = "elevenlabs_v2",
     locked_keyframe: str = "flux1-dev-pulid",
     locked_lipsync: str = "latentsync",
     locked_upscale: str = "seedvr2",
@@ -1063,8 +1077,13 @@ def _render_scenes_split_cluster(
                         voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
                         voice_ref_text=sample_txt,
                         tts_model=locked_tts_model,
+                        voice_target=locked_voice_target,
                     )
-                    voiced_ok = spoken.startswith(("edge-tts", "google", "gateway-")) or spoken == "elevenlabs"
+                    voiced_ok = (
+                        spoken.startswith(("edge-tts", "google", "gateway-", "elevenlabs"))
+                        and audio.is_file()
+                        and audio.stat().st_size > 0
+                    )
                     _check_cancel(job_id, force=True)
                     audio_dur = probe_duration(audio) if voiced_ok else 0.0
                     target_dur = min(30.0, max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0))

@@ -47,15 +47,20 @@
 <div class="studio-header">
   <div style="min-width:0">
     <h1 style="margin:0;word-break:break-word">{{ episode.title }}</h1>
-    {% set c_mode = (compute_prefs.backend if (compute_prefs is defined and compute_prefs) else 'auto') %}
-    {% set c_vid_model = (compute_prefs.video_model if (compute_prefs is defined and compute_prefs) else 'wan2.1-i2v-14b-720p') %}
+    {% set c_prefs_ws = compute_prefs if (compute_prefs is defined and compute_prefs) else {} %}
+    {% set c_mode = c_prefs_ws.get('video_target') or c_prefs_ws.get('backend', 'split') %}
+    {% set c_vid_model = c_prefs_ws.get('video_model', 'ltx-2.5-22b') %}
+    {% set c_voice_target = c_prefs_ws.get('voice_target', 'elevenlabs_v2') %}
+    {% set c_image_target = c_prefs_ws.get('image_target', 'vast_flux_pulid') %}
+    {% set voice_short_map = {'elevenlabs_v2': 'ElevenLabs v2', 'elevenlabs_flash': 'ElevenLabs Flash', 'qwen3_vast': 'Qwen3-TTS Vast', 'gemini_pro': 'Gemini 2.5 TTS', 'colab_f5': 'Colab F5-TTS'} %}
+    {% set image_short_map = {'vast_flux_pulid': 'FLUX PuLID', 'vast_flux_faceid': 'FLUX FaceID', 'gateway_imagen': 'Gateway Imagen', 'colab_gpu': 'Colab GPU'} %}
     {% set v_on = (vast_info.vast_online if (vast_info is defined and vast_info) else False) %}
     {% set v_gpu = (vast_info.vast_gpu if (vast_info is defined and vast_info) else '') %}
     <div class="row mt-8" style="gap:6px;flex-wrap:wrap">
       {% if not gateway.configured %}
         <span class="badge orange">{{ L('GPU: Key missing', 'GPU: ยังไม่ใส่คีย์') }}</span>
       {% elif c_mode == 'split' %}
-        {% if v_on and gateway.online %}<span class="badge green">Cluster 2x: Colab + Vast.ai</span>{% elif v_on %}<span class="badge green">Split → Vast.ai</span>{% elif gateway.online %}<span class="badge green">Split → Colab</span>{% else %}<span class="badge gray">Cluster: Offline</span>{% endif %}
+        {% if v_on and gateway.online %}<span class="badge green">Cluster 2x: Vast.ai + Colab</span>{% elif v_on %}<span class="badge green">Split → Vast.ai</span>{% elif gateway.online %}<span class="badge green">Split → Colab</span>{% else %}<span class="badge gray">Cluster: Offline</span>{% endif %}
       {% elif c_mode == 'vast' %}
         {% if v_on %}<span class="badge green">Vast.ai: {{ v_gpu or 'Online' }}</span>{% else %}<span class="badge gray">Vast.ai: Offline</span>{% endif %}
       {% elif c_mode == 'colab' %}
@@ -63,15 +68,17 @@
       {% else %}
         {% if v_on %}<span class="badge green">Auto → Vast.ai {{ v_gpu }}</span>{% elif gateway.online %}<span class="badge green">Auto → Colab {{ gateway.gpu_info }}</span>{% else %}<span class="badge gray">GPU: Offline</span>{% endif %}
       {% endif %}
-      <form method="post" action="/settings/compute" class="row" style="margin:0;gap:3px" aria-label="Switch compute backend">
+      <form method="post" action="/settings/compute" class="row" style="margin:0;gap:3px;flex-wrap:wrap" aria-label="Switch video compute target">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="back" value="/studio/episodes/{{ episode.id }}">
-        <button type="submit" name="backend" value="auto" class="btn-small {% if c_mode == 'auto' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Auto</button>
-        <button type="submit" name="backend" value="split" class="btn-small {% if c_mode == 'split' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Split 2x</button>
-        <button type="submit" name="backend" value="colab" class="btn-small {% if c_mode == 'colab' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Colab</button>
-        <button type="submit" name="backend" value="vast" class="btn-small {% if c_mode == 'vast' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Vast.ai</button>
+        <button type="submit" name="video_target" value="split" class="btn-small {% if c_mode == 'split' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Split 2x</button>
+        <button type="submit" name="video_target" value="vast" class="btn-small {% if c_mode == 'vast' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Vast.ai</button>
+        <button type="submit" name="video_target" value="colab" class="btn-small {% if c_mode == 'colab' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Colab L4</button>
+        <button type="submit" name="video_target" value="auto" class="btn-small {% if c_mode == 'auto' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Auto</button>
       </form>
-      <span class="badge gray" title="Locked video model across both servers">{{ c_vid_model }}</span>
+      <span class="badge gray" title="{{ L('Video Motion Model', 'โมเดลวิดีโอ') }}">{{ L('Video', 'วิดีโอ') }}: {{ c_vid_model }}</span>
+      <span class="badge gray" title="{{ L('Voice Gen Target', 'ระบบเสียงพากย์') }}">{{ L('Voice', 'เสียง') }}: {{ voice_short_map.get(c_voice_target, c_voice_target) }}</span>
+      <span class="badge gray" title="{{ L('Image / Keyframe Target', 'ระบบภาพ') }}">{{ L('Image', 'ภาพ') }}: {{ image_short_map.get(c_image_target, c_image_target) }}</span>
       <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}" id="status-badge">{{ status_labels.get(episode.status, episode.status) }}</span>
       <span class="badge gray">{{ scenes|length }} ฉาก</span>
       {% if episode.cliffhanger_hook %}<span class="tiny" style="overflow:hidden;text-overflow:ellipsis;max-width:min(44ch,100%);white-space:nowrap" title="{{ episode.cliffhanger_hook }}">ปม: {{ episode.cliffhanger_hook }}</span>{% endif %}
@@ -89,12 +96,12 @@
     <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" class="row" style="margin:0;gap:6px;flex-wrap:wrap;max-width:100%;min-width:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <select name="quality" aria-label="คุณภาพการเรนเดอร์" style="width:auto;max-width:100%;min-width:0;padding:5px 8px;font-size:12px">
-        <option value="a100_cinema" selected>A100 Cinema 14B (720P→1080P · 45 steps)</option>
+        <option value="a100_cinema" selected>LTX-2.5 / Wan 2.2 Cinema (1080P→4K · 45 steps)</option>
         <option value="ss_cinema">SS Cinema (40 steps)</option>
         <option value="production">Production (28 steps)</option>
-        <option value="fast">Fast (20 steps)</option>
+        <option value="fast">Fast Draft (20 steps)</option>
       </select>
-      <button class="btn-ios-primary btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{% if c_mode == 'split' %}{{ L('Render Split 2x GPU', 'เรนเดอร์แบ่ง 2 เครื่อง') }}{% elif c_mode == 'vast' %}{{ L('Render Vast.ai GPU', 'เรนเดอร์ Vast.ai GPU') }}{% elif c_mode == 'colab' %}{{ L('Render Colab GPU', 'เรนเดอร์ Colab GPU') }}{% else %}{{ L('Render GPU', 'เรนเดอร์ GPU') }}{% endif %}</button>
+      <button class="btn-ios-primary btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{% if c_mode == 'split' %}{{ L('Render Split 2x GPU', 'เรนเดอร์แบ่ง 2 เครื่อง') }}{% elif c_mode == 'vast' %}{{ L('Render Vast.ai GPU', 'เรนเดอร์ Vast.ai GPU') }}{% elif c_mode == 'colab' %}{{ L('Render Colab L4 GPU', 'เรนเดอร์ Colab L4') }}{% else %}{{ L('Render GPU', 'เรนเดอร์ GPU') }}{% endif %}</button>
     </form>
     {% if is_busy %}
     <form method="post" action="/studio/episodes/{{ episode.id }}/cancel-render" style="margin:0" data-confirm="หยุดการเรนเดอร์ทั้งหมดของตอนนี้?" data-confirm-tone="danger">
@@ -126,7 +133,7 @@
       <span class="badge gray">ร่าง {{ n_draft }}</span>
       <span class="badge {% if n_rejected %}red{% else %}gray{% endif %}">ไม่ผ่าน {{ n_rejected }}</span>
       {% if pending_shots is defined and pending_shots > 0 %}
-        <span class="badge" style="background:var(--ios-blue-soft);color:var(--ios-blue)" title="ประมาณการเวลาเรนเดอร์ GPU เฉพาะฉากที่อนุมัติแล้วและยังไม่เสร็จ">⏱ ~{{ render_eta_min }} นาที ({{ pending_shots }} ช็อต)</span>
+        <span class="badge" style="background:var(--ios-blue-soft);color:var(--ios-blue)" title="ประมาณการเวลาเรนเดอร์ GPU เฉพาะฉากที่อนุมัติแล้วและยังไม่เสร็จ">ETA ~{{ render_eta_min }} นาที ({{ pending_shots }} ช็อต)</span>
       {% endif %}
     </div>
     <div class="row" style="gap:6px">
@@ -140,7 +147,7 @@
       </form>
     </div>
   </div>
-  {% if n_approved == 0 and scenes %}<p class="tiny" style="margin:8px 0 0">ℹ️ {{ render_tip }}</p>{% endif %}
+  {% if n_approved == 0 and scenes %}<p class="tiny" style="margin:8px 0 0">{{ render_tip }}</p>{% endif %}
   {% if workflow_graph is defined %}
   <div class="wx-toolbar mt-12" style="padding-top:10px;border-top:1px solid var(--ios-line)">
     <div class="wf-mode-switch" role="tablist" aria-label="สลับมุมมองห้องตัดต่อ">
@@ -313,7 +320,7 @@
           <div class="phone-still-body">
             <span class="phone-ep">{{ L('Draft Preview · Not rendered', 'พรีวิวร่าง · ยังไม่ได้เรนเดอร์') }}</span>
             <p>{{ first_sc.dialogue_text if first_sc else L('No scenes yet', 'ยังไม่มีฉาก') }}</p>
-            <span class="phone-still-hint">{{ L('Run Local Preview or Render Colab to generate video', 'กดพรีวิวในเครื่อง หรือเรนเดอร์ Colab เพื่อสร้างวิดีโอ') }}</span>
+            <span class="phone-still-hint">{{ L('Run Local Preview or Render GPU to generate video', 'กดพรีวิวในเครื่อง หรือเรนเดอร์ GPU เพื่อสร้างวิดีโอ') }}</span>
           </div>
         </div>
       {% endif %}
@@ -432,7 +439,7 @@
             </label>
             <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
               <input type="checkbox" name="lip_sync" value="1" {% if acfg.get('lip_sync', False) %}checked{% endif %} style="width:auto">
-              <span>Lip-Sync Close-up (Colab)</span>
+              <span>{{ L('Lip-Sync Close-up (LatentSync / Vast.ai)', 'Lip-Sync ปากตรงเสียง (LatentSync / Vast.ai)') }}</span>
             </label>
           </div>
           <button class="btn-ios-primary btn-small" type="submit">บันทึกเสียง &amp; ความต่อเนื่อง</button>
@@ -622,7 +629,7 @@
 
       <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}" class="sc-form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="hidden" name="video_provider" value="{{ scene.video_provider if openrouter_enabled else 'colab_wan21' }}">
+        <input type="hidden" name="video_provider" value="{{ scene.video_provider or 'vast_ltx_25' }}">
         <div class="field">
           <label for="dlg-{{ scene.id }}">{{ L('Dialogue', 'บทพูด') }}</label>
           <textarea id="dlg-{{ scene.id }}" name="dialogue_text" rows="2" style="min-height:54px">{{ scene.dialogue_text or '' }}</textarea>

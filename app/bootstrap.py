@@ -31,12 +31,13 @@ def ensure_schema() -> None:
                 )
             )
         vp_type = conn.execute(text("SHOW COLUMNS FROM episode_scenes LIKE 'video_provider'")).one()[1]
-        if "colab_wan21" not in str(vp_type):
+        if "vast_ltx_25" not in str(vp_type):
             conn.execute(
                 text(
                     "ALTER TABLE episode_scenes MODIFY COLUMN video_provider "
-                    "ENUM('colab_wan21','google_veo_lite','kling_omni','runway_gen4','google_veo_fast','google_veo_standard') "
-                    "NOT NULL DEFAULT 'colab_wan21'"
+                    "ENUM('vast_ltx_25','vast_wan_22','cluster_split','colab_l4','colab_wan21','colab_wan',"
+                    "'google_veo_lite','kling_omni','runway_gen4','google_veo_fast','google_veo_standard') "
+                    "NOT NULL DEFAULT 'vast_ltx_25'"
                 )
             )
         scene_cols = {row[0] for row in conn.execute(text("SHOW COLUMNS FROM episode_scenes"))}

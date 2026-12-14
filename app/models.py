@@ -161,14 +161,19 @@ class EpisodeScene(Base):
     video_provider: Mapped[str] = mapped_column(
         _enum(
             "video_provider",
+            "vast_ltx_25",
+            "vast_wan_22",
+            "cluster_split",
+            "colab_l4",
             "colab_wan21",
+            "colab_wan",
             "google_veo_lite",
             "kling_omni",
             "runway_gen4",
             "google_veo_fast",
             "google_veo_standard",
         ),
-        default="kling_omni",
+        default="vast_ltx_25",
     )
     recommendation_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     scene_cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=Decimal("0"))

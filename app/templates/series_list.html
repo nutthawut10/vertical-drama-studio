@@ -30,10 +30,35 @@
       </div>
       <div class="field"><label for="s-idea">{{ L('Premise / Idea', 'ไอเดียหลัก') }}</label><textarea id="s-idea" name="idea" placeholder="{{ L('Describe the core conflict, protagonist, and hook...', 'สองคนที่เลิกกัน มาเจออีกครั้งตอนฝนหยุด') }}"></textarea></div>
       <div class="field"><label for="s-aud">{{ L('Target Audience', 'กลุ่มคนดู') }}</label><input id="s-aud" name="audience" value="{{ L('Short-form drama viewers, ages 18-35', 'ผู้ชมซีรีส์สั้นอายุ 18-35') }}"></div>
+      {% set c_prefs = compute_prefs|default({}) %}
+      {% set active_voice = c_prefs.get('voice_target', 'elevenlabs_v2') %}
+      {% set active_image = c_prefs.get('image_target', 'vast_flux_pulid') %}
+      {% set v_choices = voice_target_choices|default([
+        ('elevenlabs_v2', 'ElevenLabs Multilingual v2 (Thai Cinema)'),
+        ('elevenlabs_flash', 'ElevenLabs Flash v2.5 (Fast Expressive)'),
+        ('qwen3_vast', 'Qwen3-TTS (Vast.ai GPU Voice Clone)'),
+        ('gemini_pro', 'Gemini 2.5 Pro TTS (AI Gateway)'),
+        ('colab_f5', 'Colab F5-TTS-Thai (Colab Pro+ GPU)')
+      ]) %}
+      {% set i_choices = image_target_choices|default([
+        ('vast_flux_pulid', 'Vast.ai FLUX.1-dev + PuLID (Face Lock)'),
+        ('vast_flux_faceid', 'Vast.ai FLUX.1-dev + FaceID (Portrait Lock)'),
+        ('gateway_imagen', 'AI Gateway Gemini Imagen (Cloud)'),
+        ('colab_gpu', 'Colab Pro+ GPU (SDXL / FLUX)')
+      ]) %}
       <div class="grid-2">
-        <div class="field"><label for="s-mode">{{ L('Render Routing', 'โหมดสร้างวิดีโอ') }}</label>
+        <div class="field"><label for="s-mode">{{ L('Video Mode', 'โหมดสร้างวิดีโอ') }}</label>
           <select id="s-mode" name="routing_mode">
-            <option value="auto_cost_optimizer">Colab Pro+ GPU (Wan2.1)</option>
+            {% if providers is defined and providers %}
+              {% for p in providers %}
+                <option value="{{ p.code }}" {% if loop.first %}selected{% endif %}>{{ p.display_name }}</option>
+              {% endfor %}
+            {% else %}
+              <option value="vast_ltx_25" selected>Vast.ai LTX-2.5 (22B) + Colab Offload</option>
+              <option value="vast_wan_22">Vast.ai Wan 2.2 (I2V-14B · Face Lock)</option>
+              <option value="cluster_split">Split 2x Cluster (Vast.ai + Colab Pro+)</option>
+              <option value="colab_l4">Colab Pro+ L4 (Wan2.1 / LTX-Video)</option>
+            {% endif %}
             <option value="manual">{{ L('Manual per scene', 'เลือกเองทีละฉาก') }}</option>
           </select>
         </div>
@@ -41,6 +66,29 @@
           <select id="s-aspect" name="aspect"><option>9:16</option><option>4:5</option><option>16:9</option></select>
         </div>
       </div>
+      <details class="compact-panel" style="margin:0 0 12px;box-shadow:none">
+        <summary style="padding:8px 10px;font-size:12.5px">{{ L('Voice & Image Routing (Optional)', 'เลือกระบบสร้างเสียงและภาพ (ไม่บังคับ)') }}</summary>
+        <div class="panel-body" style="padding:10px">
+          <div class="grid-2" style="gap:10px">
+            <div class="field" style="margin:0">
+              <label for="s-voice" class="tiny">{{ L('Voice Target', 'ระบบสร้างเสียงพากย์') }}</label>
+              <select id="s-voice" name="voice_target">
+                {% for val, lbl in v_choices %}
+                  <option value="{{ val }}" {% if active_voice == val %}selected{% endif %}>{{ lbl }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="field" style="margin:0">
+              <label for="s-image" class="tiny">{{ L('Image / Keyframe Target', 'ระบบสร้างภาพ / Keyframe') }}</label>
+              <select id="s-image" name="image_target">
+                {% for val, lbl in i_choices %}
+                  <option value="{{ val }}" {% if active_image == val %}selected{% endif %}>{{ lbl }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+        </div>
+      </details>
       <div class="field">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500;color:var(--ios-text)">
           <input type="checkbox" name="use_llm" value="1" checked style="width:auto">

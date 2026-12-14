@@ -1,39 +1,98 @@
-{% set c_prefs = compute_prefs|default({'backend': 'split', 'keyframe_engine': 'flux1-dev-pulid', 'video_model': 'ltx-2.5-22b', 'llm_model': 'gemini-3-flash-preview', 'tts_model': 'eleven_multilingual_v2', 'lipsync_engine': 'latentsync', 'upscale_engine': 'seedvr2', 'upscale_res': '1080p', 'colab_offload': True}) %}
-{% set c_mode = c_prefs.get('backend', 'split') %}
+{% set c_prefs = compute_prefs|default({'backend': 'split', 'video_target': 'split', 'voice_target': 'elevenlabs_v2', 'image_target': 'vast_flux_pulid', 'keyframe_engine': 'flux1-dev-pulid', 'video_model': 'ltx-2.5-22b', 'llm_model': 'gemini-3-flash-preview', 'tts_model': 'eleven_multilingual_v2', 'lipsync_engine': 'latentsync', 'upscale_engine': 'seedvr2', 'upscale_res': '1080p', 'colab_offload': True}) %}
+{% set c_mode = c_prefs.get('video_target') or c_prefs.get('backend', 'split') %}
+{% set c_voice = c_prefs.get('voice_target', 'elevenlabs_v2') %}
+{% set c_image = c_prefs.get('image_target', 'vast_flux_pulid') %}
+{% set v_t_choices = video_target_choices|default([
+  ('split', 'Vast.ai Primary + Colab Offload (Split 2x)'),
+  ('vast', 'Vast.ai Cloud GPU Only (A100 / RTX 5090)'),
+  ('colab', 'Colab Pro+ L4 Only'),
+  ('auto', 'Auto (Vast.ai Primary -> Colab Fallback)')
+]) %}
+{% set a_t_choices = voice_target_choices|default([
+  ('elevenlabs_v2', 'ElevenLabs Multilingual v2 (Thai Cinema)'),
+  ('elevenlabs_flash', 'ElevenLabs Flash v2.5 (Fast Expressive)'),
+  ('qwen3_vast', 'Qwen3-TTS (Vast.ai GPU Voice Clone)'),
+  ('gemini_pro', 'Gemini 2.5 Pro TTS (AI Gateway)'),
+  ('colab_f5', 'Colab F5-TTS-Thai (Colab Pro+ GPU)')
+]) %}
+{% set i_t_choices = image_target_choices|default([
+  ('vast_flux_pulid', 'Vast.ai FLUX.1-dev + PuLID (Face Lock)'),
+  ('vast_flux_faceid', 'Vast.ai FLUX.1-dev + FaceID (Portrait Lock)'),
+  ('gateway_imagen', 'AI Gateway Gemini Imagen (Cloud)'),
+  ('colab_gpu', 'Colab Pro+ GPU (SDXL / FLUX)')
+]) %}
 {% set v_info = vast_info|default({}) %}
 {% set fx = v_info.get('usd_thb_rate', 34.5) or 34.5 %}
 {% set back_url = compute_back|default('/dashboard') %}
 <section class="ios-card mt-16" aria-label="Compute Engine" style="padding:16px 18px">
   <div class="row" style="justify-content:space-between;gap:10px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--ios-line)">
-    <div>
-      <strong style="font-size:15px">{{ L('Production GPU Cluster (Vast.ai Primary + Colab Helper)', 'คลัสเตอร์เรนเดอร์ระดับ Production (Vast.ai หลัก + Colab ช่วยแบ่งเบา)') }}</strong>
+    <div style="min-width:0">
+      <strong style="font-size:15px">{{ L('Production GPU Cluster & Task Routing', 'คลัสเตอร์เรนเดอร์ระดับ Production & การส่งงานแยกประเภท') }}</strong>
       <p class="tiny" style="margin:2px 0 0">
         {% if c_mode == 'split' %}
           {{ L('Vast.ai (Primary) renders Hero Close-ups, Lip-Sync & 4K Upscale; Colab Pro+ offloads B-roll & Establishing shots.', 'Vast.ai เป็นเครื่องหลัก (ฉากตัวละคร/Lip-Sync/อัปสเกล 4K) และให้ Colab Pro+ ช่วยเจนฉาก B-roll / มุมกว้างแบ่งเบาภาระ') }}
         {% elif c_mode == 'auto' %}
           {{ L('Auto mode: uses Vast.ai Cloud GPU first, falls back to Colab Pro+ if offline.', 'โหมดอัตโนมัติ: ใช้ Vast.ai Cloud ก่อนหากออนไลน์ แล้วสลับไป Colab Pro+ อัตโนมัติ') }}
         {% elif c_mode == 'vast' %}
-          {{ L('Vast.ai only: routes all scenes, voice, lip-sync & upscale to Vast.ai Cloud GPU.', 'โหมด Vast.ai ล้วน: ส่งทุกฉาก เสียง Lip-Sync และอัปสเกลไปที่ Vast.ai Cloud') }}
+          {{ L('Vast.ai only: routes all video renders to Vast.ai Cloud GPU.', 'โหมด Vast.ai ล้วน: ส่งงานวิดีโอทั้งหมดไปที่ Vast.ai Cloud') }}
         {% else %}
-          {{ L('Colab only: routes video renders to Colab Pro+ worker.', 'โหมด Colab ล้วน: ส่งงานเรนเดอร์วิดีโอทั้งหมดไปที่ Colab Pro+') }}
+          {{ L('Colab only: routes video renders to Colab Pro+ L4 worker.', 'โหมด Colab ล้วน: ส่งงานเรนเดอร์วิดีโอทั้งหมดไปที่ Colab Pro+ L4') }}
         {% endif %}
       </p>
     </div>
-    <form method="post" action="/settings/compute" class="row" style="margin:0;gap:4px;flex-wrap:wrap" aria-label="Select GPU backend">
+    <form method="post" action="/settings/compute" class="row" style="margin:0;gap:4px;flex-wrap:wrap" aria-label="Quick select video backend">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="back" value="{{ back_url }}">
-      <button type="submit" name="backend" value="split" class="btn-small {% if c_mode == 'split' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">{{ L('Vast + Colab Offload', 'Vast หลัก + Colab ช่วย') }}</button>
-      <button type="submit" name="backend" value="auto" class="btn-small {% if c_mode == 'auto' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">{{ L('Auto', 'อัตโนมัติ') }}</button>
-      <button type="submit" name="backend" value="vast" class="btn-small {% if c_mode == 'vast' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">Vast.ai</button>
-      <button type="submit" name="backend" value="colab" class="btn-small {% if c_mode == 'colab' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">Colab Pro+</button>
+      <button type="submit" name="video_target" value="split" class="btn-small {% if c_mode == 'split' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">{{ L('Vast + Colab Offload', 'Vast หลัก + Colab ช่วย') }}</button>
+      <button type="submit" name="video_target" value="vast" class="btn-small {% if c_mode == 'vast' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">Vast.ai</button>
+      <button type="submit" name="video_target" value="colab" class="btn-small {% if c_mode == 'colab' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">Colab Pro+</button>
+      <button type="submit" name="video_target" value="auto" class="btn-small {% if c_mode == 'auto' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">{{ L('Auto', 'อัตโนมัติ') }}</button>
     </form>
   </div>
 
+  <form method="post" action="/settings/compute" class="mt-12" style="padding:12px 14px;border-radius:12px;background:var(--ios-input-bg);border:1px solid var(--ios-line)" aria-label="Per-task generation routing">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="back" value="{{ back_url }}">
+    <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <div style="min-width:0">
+        <strong style="font-size:13px">{{ L('Per-Task Generation Routing', 'เลือกระบบปลายทางแยกตามประเภทงาน') }}</strong>
+        <span class="tiny" style="margin-left:6px">{{ L('Route Video, Voice, and Image independently', 'เลือกส่งงานวิดีโอ เสียง และภาพแยกอิสระได้') }}</span>
+      </div>
+      <button type="submit" class="btn-ios-primary btn-small">{{ L('Save Routing', 'บันทึกการส่งงาน') }}</button>
+    </div>
+    <div class="grid-3" style="gap:10px">
+      <div class="field" style="margin:0;min-width:0">
+        <label for="rt-video" class="tiny">{{ L('Video Gen Target', 'ระบบสร้างวิดีโอ') }}</label>
+        <select id="rt-video" name="video_target" style="max-width:100%">
+          {% for val, lbl in v_t_choices %}
+            <option value="{{ val }}" {% if c_mode == val %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" style="margin:0;min-width:0">
+        <label for="rt-voice" class="tiny">{{ L('Voice Gen Target', 'ระบบสร้างเสียงพากย์') }}</label>
+        <select id="rt-voice" name="voice_target" style="max-width:100%">
+          {% for val, lbl in a_t_choices %}
+            <option value="{{ val }}" {% if c_voice == val %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" style="margin:0;min-width:0">
+        <label for="rt-image" class="tiny">{{ L('Image / Keyframe Target', 'ระบบสร้างภาพ / Keyframe') }}</label>
+        <select id="rt-image" name="image_target" style="max-width:100%">
+          {% for val, lbl in i_t_choices %}
+            <option value="{{ val }}" {% if c_image == val %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+  </form>
+
   <div class="row mt-12" style="gap:6px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;background:var(--ios-input-bg);border:1px solid var(--ios-line)">
-    <span class="tiny" style="font-weight:600;color:var(--ios-text)">{{ L('Pipeline:', 'ลำดับงาน:') }}</span>
+    <span class="tiny" style="font-weight:600;color:var(--ios-text)">{{ L('4-Stage Pipeline:', 'ลำดับงาน 4 ขั้น:') }}</span>
     <span class="badge gray">1. {{ c_prefs.get('keyframe_engine', 'flux1-dev-pulid') }}</span>
     <span class="tiny">→</span>
-    <span class="badge green">2. {{ c_prefs.get('video_model', 'ltx-2.5-22b') }}</span>
+    <span class="badge green">2. {{ c_prefs.get('video_model', 'ltx-2.5-22b') }} ({{ c_mode }})</span>
     <span class="tiny">→</span>
     <span class="badge gray">3. {{ c_prefs.get('tts_model', 'eleven_multilingual_v2') }} + {{ c_prefs.get('lipsync_engine', 'latentsync') }}</span>
     <span class="tiny">→</span>

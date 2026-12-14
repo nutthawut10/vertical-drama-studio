@@ -117,6 +117,9 @@ def preview_scene_voice(request: Request, episode_id: int, scene_id: int, csrf: 
             )
             return decrypt_secret(row.encrypted_key) if row else ""
 
+        from app.services.compute_router import load_compute_prefs
+
+        c_prefs = load_compute_prefs(episode.series.user_id)
         folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
         folder.mkdir(parents=True, exist_ok=True)
         audio = folder / f"scene_{scene.scene_order:02d}.mp3"
@@ -132,6 +135,8 @@ def preview_scene_voice(request: Request, episode_id: int, scene_id: int, csrf: 
             google_key=_key("gemini"),
             voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
             voice_ref_text=sample_txt,
+            tts_model=str(c_prefs.get("tts_model") or ""),
+            voice_target=str(c_prefs.get("voice_target") or ""),
         )
         if provider == "silent" or not audio.is_file():
             return JSONResponse({"ok": False, "error": "สร้างเสียงไม่สำเร็จ"}, status_code=500)
@@ -731,6 +736,10 @@ def generate_scene_storyboard_image(
         if not secret:
             return JSONResponse({"ok": False, "error": "ยังไม่ได้ตั้งค่าคีย์ AI Gateway ในหน้าตั้งค่า"}, status_code=400)
 
+        from app.services.character_sheet import is_real_portrait, select_best_character_ref
+        from app.services.compute_router import load_compute_prefs
+        from app.services.storyboard_gen import generate_storyboard_image
+
         prompt_parts = [(scene.visual_prompt or "").strip()]
         loc_lock = match_location_prompt(episode.series_id, scene.visual_prompt or "")
         if loc_lock:
@@ -739,57 +748,109 @@ def generate_scene_storyboard_image(
         if not full_prompt:
             return JSONResponse({"ok": False, "error": "ฉากนี้ยังไม่มีพรอมป์ภาพ"}, status_code=400)
 
-        try:
-            r = httpx.post(
-                f"{settings.ai_gateway_url.rstrip('/')}/v1/images/storyboard",
-                headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
-                json={"prompt": full_prompt[:1500], "aspect_ratio": "9:16"},
-                timeout=185,
+        c_prefs = load_compute_prefs(episode.series.user_id)
+        img_target = str(c_prefs.get("image_target") or "vast_flux_pulid")
+        ref_path: Path | None = None
+        if scene.speaker_character_id:
+            ch = db.get(SeriesCharacter, scene.speaker_character_id)
+            fallback_p = Path(ch.reference_image_path) if (ch and ch.reference_image_path) else None
+            best_p, _slot = select_best_character_ref(
+                episode.series_id,
+                scene.speaker_character_id,
+                visual_prompt=full_prompt,
+                camera=scene.camera_movement or "",
+                fallback_path=fallback_p if is_real_portrait(fallback_p) else None,
             )
-        except httpx.HTTPError as exc:
-            return JSONResponse(
-                {"ok": False, "error": f"เชื่อมต่อ Colab AI Gateway ไม่สำเร็จ ({exc.__class__.__name__})"},
-                status_code=503,
-            )
+            ref_path = best_p
 
-        if r.status_code == 503:
+        res = generate_storyboard_image(
+            api_key=secret,
+            prompt=full_prompt,
+            image_target=img_target,
+            aspect_ratio="9:16",
+            reference_image_path=ref_path,
+            origin=settings.ai_gateway_url,
+        )
+        if not res.get("ok"):
             return JSONResponse(
-                {"ok": False, "error": "Colab GPU ออฟไลน์อยู่ กรุณาเปิดเครื่อง Colab ก่อนเจนภาพ Storyboard"},
-                status_code=503,
+                {"ok": False, "error": str(res.get("error") or "สร้างภาพ Storyboard ไม่สำเร็จ")},
+                status_code=int(res.get("status_code") or 502),
             )
-        if r.status_code >= 400:
-            detail = ""
-            try:
-                detail = str((r.json() or {}).get("detail") or "")
-            except Exception:
-                pass
-            return JSONResponse(
-                {"ok": False, "error": detail or f"AI Gateway ตอบกลับ {r.status_code}"},
-                status_code=r.status_code,
-            )
-
-        body = r.json() if r.content else {}
-        img_b64 = str(body.get("image_base64") or "").strip()
-        if not img_b64:
-            return JSONResponse({"ok": False, "error": "ไม่พบข้อมูลภาพจาก Colab"}, status_code=502)
-        try:
-            img_bytes = base64.b64decode(img_b64)
-        except Exception:
-            return JSONResponse({"ok": False, "error": "ข้อมูลภาพจาก Colab ไม่ถูกต้อง"}, status_code=502)
 
         folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
         folder.mkdir(parents=True, exist_ok=True)
         dest = folder / f"storyboard_scene_{scene.id}.png"
-        dest.write_bytes(img_bytes)
+        dest.write_bytes(res["image_bytes"])
         rel = _rel(str(dest))
         return JSONResponse(
             {
                 "ok": True,
                 "image_url": f"/media/{rel}?v={int(time.time())}",
-                "model": str(body.get("model") or "sdxl-turbo"),
-                "latency_ms": int(body.get("latency_ms") or 0),
+                "model": str(res.get("model") or "flux1-dev-pulid"),
+                "image_target": str(res.get("image_target") or img_target),
+                "backend_used": str(res.get("backend_used") or ""),
+                "latency_ms": int(res.get("latency_ms") or 0),
             }
         )
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/characters/{character_id}/generate-portrait")
+def generate_character_portrait_route(
+    request: Request,
+    series_id: int,
+    character_id: int,
+    csrf: str = Form(""),
+):
+    """สร้างภาพหน้าตัวละครด้วย AI โดยใช้ Image Target ที่ผู้ใช้เลือก (Vast.ai FLUX / AI Gateway Imagen / Colab GPU)."""
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+    from app.services.character_sheet import portrait_path_for, save_character_ref_slot
+    from app.services.compute_router import load_compute_prefs
+    from app.services.storyboard_gen import generate_character_portrait
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 20, 60)
+        series = _own_series(db, user, series_id)
+        character = db.get(SeriesCharacter, character_id)
+        if series is None or character is None or character.series_id != series.id:
+            return RedirectResponse("/studio", status_code=303)
+        gw_row = (
+            db.query(ApiKey)
+            .filter(ApiKey.user_id == series.user_id, ApiKey.provider == "ai_gateway")
+            .one_or_none()
+        )
+        secret = decrypt_secret(gw_row.encrypted_key) if gw_row else ""
+        if not secret:
+            flash(request, "ยังไม่ได้ตั้งค่าคีย์ AI Gateway ในหน้าตั้งค่า", "warn")
+            return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+        c_prefs = load_compute_prefs(series.user_id)
+        img_target = str(c_prefs.get("image_target") or "vast_flux_pulid")
+        res = generate_character_portrait(
+            api_key=secret,
+            name=character.name,
+            role_type=character.role_type,
+            appearance_prompt=character.appearance_prompt,
+            image_target=img_target,
+            origin=settings.ai_gateway_url,
+        )
+        if not res.get("ok"):
+            flash(request, f"สร้างภาพตัวละครไม่สำเร็จ: {res.get('error')}", "warn")
+            return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+        save_character_ref_slot(res["image_bytes"], series.id, character.id, "front_neutral")
+        character.reference_image_path = str(portrait_path_for(series.id, character.id))
+        db.commit()
+        flash(
+            request,
+            f"สร้างภาพหน้าตัวละคร «{character.name}» เรียบร้อยแล้ว ({res.get('model')} · {res.get('backend_used')})",
+            "ok",
+        )
+        return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
     finally:
         db.close()
 
@@ -1156,6 +1217,9 @@ def batch_generate_episode_voices(request: Request, episode_id: int, csrf: str =
                     )
                     return decrypt_secret(row.encrypted_key) if row else ""
 
+                from app.services.compute_router import load_compute_prefs
+
+                c_prefs = load_compute_prefs(ep.series.user_id)
                 gw_k, el_k, gem_k = _k("ai_gateway"), _k("elevenlabs"), _k("gemini")
                 folder = settings.storage_path / f"series_{ep.series_id}" / "episodes" / str(ep.id)
                 folder.mkdir(parents=True, exist_ok=True)
@@ -1178,6 +1242,8 @@ def batch_generate_episode_voices(request: Request, episode_id: int, csrf: str =
                         google_key=gem_k,
                         voice_sample_path=sp if (sp and sp.is_file()) else None,
                         voice_ref_text=stxt,
+                        tts_model=str(c_prefs.get("tts_model") or ""),
+                        voice_target=str(c_prefs.get("voice_target") or ""),
                     )
                     if prov != "silent" and audio.is_file():
                         sc.audio_path = str(audio)
@@ -1246,6 +1312,9 @@ def export_series_bible_markdown(request: Request, series_id: int):
 def save_compute_backend_route(
     request: Request,
     backend: str = Form(""),
+    video_target: str = Form(""),
+    voice_target: str = Form(""),
+    image_target: str = Form(""),
     keyframe_engine: str = Form(""),
     video_model: str = Form(""),
     llm_model: str = Form(""),
@@ -1257,7 +1326,7 @@ def save_compute_backend_route(
     back: str = Form("/dashboard"),
     csrf: str = Form(""),
 ):
-    """บันทึกโหมด GPU (Auto / Split Vast+Colab / Vast.ai / Colab) และสูตร Production Pipeline 4 ขั้นตอน."""
+    """บันทึกการตั้งค่า Compute Routing แยกตามประเภทงาน (Video / Voice / Image) และสูตร Production Pipeline 4 ขั้นตอน."""
     from app.i18n import safe_redirect_target
     from app.main import check_csrf, current_user, db_session, flash, go_login
     from app.services.compute_router import save_compute_prefs
@@ -1272,9 +1341,13 @@ def save_compute_backend_route(
             keyframe_engine.strip() or video_model.strip() or llm_model.strip()
             or tts_model.strip() or lipsync_engine.strip() or upscale_engine.strip() or upscale_res.strip()
         )
+        is_target_form = bool(video_target.strip() or voice_target.strip() or image_target.strip())
         saved = save_compute_prefs(
             user.id,
             backend=backend.strip() or None,
+            video_target=video_target.strip() or None,
+            voice_target=voice_target.strip() or None,
+            image_target=image_target.strip() or None,
             keyframe_engine=keyframe_engine.strip() or None,
             video_model=video_model.strip() or None,
             llm_model=llm_model.strip() or None,
@@ -1300,6 +1373,12 @@ def save_compute_backend_route(
             flash(
                 request,
                 f"บันทึก Production Pipeline แล้ว: {saved['keyframe_engine']} → {saved['video_model']} → {saved['tts_model']} + {saved['lipsync_engine']} → {saved['upscale_engine']} ({saved['upscale_res']})",
+                "ok",
+            )
+        elif is_target_form:
+            flash(
+                request,
+                f"บันทึก Per-Task Routing แล้ว: Video={saved['video_target']} · Voice={saved['voice_target']} · Image={saved['image_target']}",
                 "ok",
             )
         else:

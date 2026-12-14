@@ -1,11 +1,21 @@
 {% extends "base.html" %}
 {% block title %}{{ L('Cast', 'จัดการตัวละคร') }} — {{ series.title }}{% endblock %}
 {% block content %}
+{% set c_prefs = compute_prefs|default({}) %}
+{% set active_image = c_prefs.get('image_target', 'vast_flux_pulid') %}
+{% set active_voice = c_prefs.get('voice_target', 'elevenlabs_v2') %}
+{% set image_labels = {'vast_flux_pulid': 'Vast.ai FLUX.1-dev + PuLID', 'vast_flux_faceid': 'Vast.ai FLUX.1-dev + FaceID', 'gateway_imagen': 'AI Gateway Gemini Imagen', 'colab_gpu': 'Colab Pro+ GPU'} %}
+{% set voice_labels = {'elevenlabs_v2': 'ElevenLabs Multilingual v2', 'elevenlabs_flash': 'ElevenLabs Flash v2.5', 'qwen3_vast': 'Qwen3-TTS (Vast.ai)', 'gemini_pro': 'Gemini 2.5 Pro TTS', 'colab_f5': 'Colab F5-TTS-Thai'} %}
 <p class="tiny" style="margin:0 0 4px"><a href="/studio/series/{{ series.id }}">← {{ series.title }}</a></p>
 <div class="studio-header">
   <div style="min-width:0">
     <h1 style="margin:0;word-break:break-word">{{ L('Cast & References', 'จัดการตัวละคร') }} ({{ series.characters|length }})</h1>
     <p class="muted" style="margin:4px 0 0">{{ L('Manage visual reference packs, appearance prompts, and character voices.', 'แก้ไขลักษณะใบหน้า รูปอ้างอิงหลายมุม เสียงพากย์ หรือให้ AI ออกแบบตัวละครใหม่') }}</p>
+    <div class="row mt-8" style="gap:6px;flex-wrap:wrap">
+      <span class="badge gray">{{ L('Image Target', 'ระบบภาพ') }}: {{ image_labels.get(active_image, active_image) }}</span>
+      <span class="badge gray">{{ L('Voice Target', 'ระบบเสียง') }}: {{ voice_labels.get(active_voice, active_voice) }}</span>
+      <a class="tiny" href="/dashboard">{{ L('Change routing', 'เปลี่ยนระบบปลายทาง') }}</a>
+    </div>
   </div>
   <div class="row" style="gap:6px;flex-wrap:wrap">
     {% if series.characters %}
@@ -53,6 +63,10 @@
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <label for="av-{{ character.id }}" class="btn-ios-quiet btn-small" style="cursor:pointer;text-align:center;padding:4px 6px;font-size:11px;margin:0">{{ L('Upload', 'อัปโหลดรูป') }}</label>
           <input id="av-{{ character.id }}" type="file" name="avatar" accept="image/*" style="display:none" onchange="this.form.submit()">
+        </form>
+        <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/generate-portrait" style="margin:4px 0 0;display:grid">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn-ios-quiet btn-small" type="submit" style="padding:4px 6px;font-size:11px" title="{{ L('Generate portrait using active Image Target', 'เจนรูปหน้าตัวละครด้วยระบบภาพที่ตั้งไว้') }}">{{ L('AI Portrait', 'เจนรูป AI') }}</button>
         </form>
       </div>
       <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/update" style="flex:1 1 220px;min-width:0">
