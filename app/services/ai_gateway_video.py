@@ -84,37 +84,44 @@ def enhance_prompt_via_gateway(
     api_key: str,
     visual_prompt: str,
     appearance_notes: str = "",
+    dialogue_context: str = "",
+    location_context: str = "",
     shot_hint: str = "",
     is_i2v: bool = False,
     origin: str = GATEWAY_ORIGIN,
 ) -> str:
-    """สร้าง SS-class photorealistic human cinema prompt ภาษาอังกฤษผ่าน AI Gateway."""
-    base = visual_prompt.strip()
+    """สร้าง SS-class photorealistic human cinema prompt ภาษาอังกฤษที่สอดคล้องกับบท ตัวละคร และสถานที่ 100% (ป้องกันการตัดคำจาก thinking tokens)."""
+    parts = [visual_prompt.strip()]
+    if location_context.strip() and location_context.strip().lower()[:32] not in visual_prompt.lower():
+        parts.append(f"Mandatory setting & environment lock: {location_context.strip()}")
+    if dialogue_context.strip():
+        parts.append(f"Actor emotional performance & physical action matching spoken line: {dialogue_context.strip()[:260]}")
     if appearance_notes.strip():
-        base = f"{base}\nCharacter consistency lock: {appearance_notes.strip()}"
+        parts.append(f"Character appearance lock: {appearance_notes.strip()}")
     if shot_hint:
-        base = f"{base}\nShot direction: {shot_hint}"
+        parts.append(f"Camera & shot direction: {shot_hint}")
+    deterministic_full = " | ".join(p for p in parts if p)
     if not api_key:
-        return _cinema_suffix(base, is_i2v=is_i2v)[:1500]
+        return _cinema_suffix(deterministic_full, is_i2v=is_i2v)[:1500]
     motion_rule = (
-        "CRITICAL FOR IMAGE-TO-VIDEO MOTION: Describe clear, continuous, natural human movement "
-        "(head turn, slow blink, breathing chest rise, subtle hand gesture, walking or leaning forward, "
-        "hair/clothing swaying) paired with smooth camera motion so the clip is genuinely alive, never frozen. "
+        "CRITICAL FOR IMAGE-TO-VIDEO: The input keyframe already establishes the exact actor face, outfit, and setting. "
+        "Keep the EXACT same setting, props, injuries, and lighting from the input description — NEVER invent a plain studio or different room! "
+        "Describe clear, continuous physical motion matching the scene action and dialogue emotion (speaking lips/jaw movement, intense eye shift, "
+        "breathing, hand/weapon action, atmospheric mist/rain/mana embers moving) plus smooth motivated camera motion. "
         if is_i2v
-        else "Include authentic subject motion and smooth motivated camera movement. "
+        else "Keep the exact setting, props, and character appearance; include vivid physical action and smooth camera motion. "
     )
     system_prompt = (
-        "You are an elite Thai cinema director of photography writing prompts for realistic live-action "
-        "drama video generation. Convert the scene description (Thai or English) into ONE "
-        "vivid English prompt (90-125 words) depicting REAL LIVE-ACTION HUMAN ACTORS (never CGI, cartoon, "
-        "or plastic skin). Explicitly include: natural human skin texture with subtle pores, authentic "
-        "Thai facial features matching character lock, natural eye catchlights, realistic hair strands, "
-        "natural fabric folds, emotional micro-expressions, shot framing, camera movement, lens look "
-        "(ARRI Alexa 35, 85mm f/1.8 lens, natural bokeh, volumetric soft lighting). "
+        "You are an elite cinema director of photography writing ONE complete English video generation prompt (95-135 words) "
+        "for a live-action Thai blockbuster drama. STRICT RULES: "
+        "1) Preserve EVERY story detail from the input: exact location/environment, injuries/props/mana effects, character action, and emotional expression. "
+        "2) NEVER drop the background setting or replace it with a generic room. "
+        "3) Real live-action human actors with natural skin pores, ARRI Alexa 65, 85mm f/1.4 cinema lighting. "
         f"{motion_rule}"
-        "No subtitles, no text on screen, no markdown. Output the English prompt only."
+        "No subtitles, no text on screen, no markdown. Output ONE complete paragraph ending with a period."
     )
-    for model_name in ("gemini-3-flash-preview", "gemini-2.5-flash", "openai/gpt-oss-120b", "auto"):
+    # Prefer gemini-2.5-flash first (fast, non-truncating) with high max_tokens=4096 so thinking models never cut off mid-sentence!
+    for model_name in ("gemini-2.5-flash", "gemini-3-flash-preview", "openai/gpt-oss-120b", "auto"):
         try:
             resp = httpx.post(
                 f"{origin.rstrip('/')}/v1/chat/completions",
@@ -123,21 +130,29 @@ def enhance_prompt_via_gateway(
                     "model": model_name,
                     "messages": [
                         {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": base[:2200]},
+                        {"role": "user", "content": deterministic_full[:2600]},
                     ],
-                    "temperature": 0.4,
-                    "max_tokens": 1200,
+                    "temperature": 0.35,
+                    "max_tokens": 4096,
                 },
                 timeout=45,
             )
             if resp.status_code == 200:
                 data = resp.json() if resp.content else {}
-                content = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-                if content:
+                choice = (data.get("choices") or [{}])[0]
+                finish_reason = str(choice.get("finish_reason") or "").lower()
+                content = str((choice.get("message") or {}).get("content") or "").strip()
+                # Reject truncated outputs (e.g. finish_reason=='length' or <40 words or cut mid-sentence)
+                if (
+                    content
+                    and finish_reason != "length"
+                    and len(content.split()) >= 40
+                    and content[-1] in ".!?"
+                ):
                     return _cinema_suffix(content, is_i2v=is_i2v)[:1500]
         except httpx.HTTPError:
             continue
-    return _cinema_suffix(base, is_i2v=is_i2v)[:1500]
+    return _cinema_suffix(deterministic_full, is_i2v=is_i2v)[:1500]
 
 
 def _cinema_suffix(prompt: str, is_i2v: bool = False) -> str:
@@ -311,8 +326,9 @@ def _generate_single_shot(
         body = polled.json() if polled.content else {}
         status = str(body.get("status") or "")
         if status in {"failed", "cancelled", "expired"}:
-            err = str(body.get("error") or status)[:120]
-            return False, f"Colab L4 จบงานไม่สำเร็จ ({err})", job_id, status != "cancelled"
+            err = str(body.get("error") or status)[:140]
+            node_err = str(body.get("node_name") or "GPU Node")
+            return False, f"{node_err} จบงานไม่สำเร็จ ({err})", job_id, status != "cancelled"
         if status != "completed":
             continue
 
@@ -339,8 +355,8 @@ def _generate_single_shot(
     return False, f"รอผลจาก Colab L4 เกินเวลา ({max_wait_sec // 60} นาที)", job_id, False
 
 
-def _shot_manifest_hash(prompt: str, duration_sec: float, steps: int, guidance: float, seed: int, has_ref: bool, ratio: str) -> str:
-    raw = json.dumps([prompt, round(duration_sec, 2), steps, round(guidance, 2), seed, has_ref, ratio], ensure_ascii=False)
+def _shot_manifest_hash(prompt: str, duration_sec: float, steps: int, guidance: float, seed: int, has_ref: bool, ratio: str, ref_sig: str = "") -> str:
+    raw = json.dumps([prompt, round(duration_sec, 2), steps, round(guidance, 2), seed, has_ref, ratio, ref_sig], ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -369,6 +385,9 @@ def try_generate_colab_video(
     duration_sec: float,
     destination: Path,
     appearance_notes: str = "",
+    dialogue_context: str = "",
+    location_context: str = "",
+    shot_plan: list[str] | None = None,
     reference_image_path: Path | None = None,
     aspect_ratio: str = "9:16",
     num_steps: int | None = None,
@@ -409,14 +428,18 @@ def try_generate_colab_video(
         return False, "พรอมป์ฉากว่าง ไม่ส่งให้โมเดลวิดีโอ"
     if _is_cancelled(cancel_check):
         raise JobCancelled("ยกเลิกโดยผู้ใช้")
-    # Enhance prompt ONCE for continuity across the whole scene
+    # Enhance prompt ONCE with full Story + Location + Character + Dialogue context
     base_en_prompt = enhance_prompt_via_gateway(
         api_key=api_key,
         visual_prompt=prompt,
         appearance_notes=appearance_notes,
+        dialogue_context=dialogue_context,
+        location_context=location_context,
+        shot_hint=(shot_plan[0] if (shot_plan and len(shot_durations) == 1) else ""),
         is_i2v=is_i2v,
         origin=origin,
     )
+    ref_sig = hashlib.sha256(ref_b64[:4096].encode("ascii")).hexdigest()[:10] if ref_b64 else "noref"
 
     if len(shot_durations) == 1:
         if on_progress:
@@ -475,11 +498,15 @@ def try_generate_colab_video(
             if _is_cancelled(cancel_check):
                 raise JobCancelled("ยกเลิกโดยผู้ใช้")
             angle = _SHOT_ANGLES[idx % len(_SHOT_ANGLES)]
-            shot_prompt = f"{base_en_prompt} Camera framing and motion: {angle}."
+            beat = str(shot_plan[idx]).strip() if (shot_plan and idx < len(shot_plan) and str(shot_plan[idx]).strip()) else ""
+            if beat:
+                shot_prompt = f"{base_en_prompt} Specific action in this shot ({idx + 1}/{len(shot_durations)}): {beat}. Camera framing: {angle}."[:1600]
+            else:
+                shot_prompt = f"{base_en_prompt} Camera framing and motion: {angle}."[:1600]
             shot_seed = (base_seed + idx * 17) & 0x7FFFFFFF
             shot_raw = work_dir / f"shot_{idx + 1:02d}_raw.mp4"
             shot_up = work_dir / f"shot_{idx + 1:02d}.mp4"
-            sig = _shot_manifest_hash(shot_prompt, dur, steps, guidance, shot_seed, is_i2v, aspect_ratio)
+            sig = _shot_manifest_hash(shot_prompt, dur, steps, guidance, shot_seed, is_i2v, aspect_ratio, ref_sig=ref_sig)
             key = f"shot_{idx + 1:02d}"
 
             if shot_up.is_file() and shot_up.stat().st_size > 10_000 and manifest.get(key) == sig:

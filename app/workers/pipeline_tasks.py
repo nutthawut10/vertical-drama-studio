@@ -50,6 +50,124 @@ _last_db_check: dict[int, float] = {}
 _last_auto_resume_ts: float = 0.0
 
 
+def _extract_shot_plan_beats(scene: EpisodeScene) -> list[str]:
+    raw = getattr(scene, "shot_plan_data", None)
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+        items = data.get("shots") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        beats: list[str] = []
+        for it in (items or []):
+            if isinstance(it, str) and it.strip():
+                beats.append(it.strip()[:240])
+            elif isinstance(it, dict):
+                desc = str(it.get("visual") or it.get("action") or it.get("prompt") or it.get("description") or "").strip()
+                cam = str(it.get("camera") or "").strip()
+                if desc:
+                    beats.append(f"{desc} ({cam})"[:240] if cam else desc[:240])
+        return beats
+    except Exception:
+        return []
+
+
+def _prepare_scene_keyframe_and_context(
+    *,
+    series_id: int,
+    episode_id: int,
+    folder: Path,
+    scene: EpisodeScene,
+    resolved_cid: int | None,
+    char_obj: SeriesCharacter | None,
+    appearances: dict[int, str],
+    ref_images: dict[int, Path],
+    wf_node: dict,
+    wf_locs_map: dict,
+    spoken_tag: str,
+    ai_gateway_key: str,
+    prev_end_state: str = "",
+    on_note=None,
+) -> tuple[str, str, str, list[str], Path | None, str]:
+    """Compile full Story+Location+Character+ShotPlan context AND auto-generate Stage 1 Scene Keyframe PNG for 100% locked I2V."""
+    from app.services.workflow_graph import compile_deterministic_prompt as _compile_p
+
+    base_vis = (scene.visual_prompt or "").strip() or (
+        "Vertical 9:16 cinematic live-action Thai drama scene, " + (scene.dialogue_text or "").strip()[:200]
+    ).strip(" ,")
+    wf_loc = wf_locs_map.get(str(wf_node.get("location_id") or ""))
+    if not wf_loc and wf_locs_map:
+        matched = _match_location(series_id, base_vis)
+        if matched:
+            wf_loc = {"name": "Matched Set", "prompt": matched}
+        else:
+            wf_loc = next(iter(wf_locs_map.values()), None)
+    loc_prompt = str((wf_loc or {}).get("prompt") or "").strip() or _match_location(series_id, base_vis)
+
+    best_ref, ref_slot_used = select_best_character_ref(
+        series_id,
+        resolved_cid,
+        visual_prompt=base_vis,
+        camera=scene.camera_movement or "",
+        emotion=spoken_tag.split(":")[-1] if ":" in spoken_tag else "",
+        fallback_path=ref_images.get(resolved_cid),
+        preferred_slot="" if wf_node.get("ref_slot") in (None, "", "auto") else str(wf_node.get("ref_slot")),
+    )
+
+    scene_prompt = base_vis
+    try:
+        compiled = _compile_p(scene, wf_node, char_obj, wf_loc, prev_end_state=prev_end_state)
+        if compiled.get("final_prompt"):
+            scene_prompt = compiled["final_prompt"]
+    except Exception:
+        pass
+    if scene.camera_movement and scene.camera_movement.lower() not in scene_prompt.lower():
+        scene_prompt = f"{scene_prompt}. Camera movement: {scene.camera_movement}"
+
+    combined_appearance = appearances.get(resolved_cid, "")
+    if loc_prompt:
+        combined_appearance = f"{combined_appearance}. Location set lock: {loc_prompt}" if combined_appearance else f"Location set lock: {loc_prompt}"
+
+    shot_beats = _extract_shot_plan_beats(scene)
+    dlg_ctx = (scene.dialogue_text or "").strip()
+
+    # STAGE 1: Auto-generate (or reuse up-to-date) Scene Keyframe PNG combining Character Face + Exact Location Set + Action!
+    sb_path = folder / f"storyboard_scene_{scene.id}.png"
+    sb_sig_path = folder / f".sb_sig_{scene.id}.txt"
+    kf_prompt = (
+        f"Vertical 9:16 photorealistic live-action Thai blockbuster film frame. "
+        f"Scene action: {base_vis}. "
+        + (f"Environment & location set: {loc_prompt}. " if loc_prompt else "")
+        + (f"Character ({char_obj.name}): {appearances.get(resolved_cid, '')}. " if char_obj else "")
+        + (f"Dialogue emotion & expression: {dlg_ctx[:180]}. " if dlg_ctx else "")
+        + (f"Opening shot framing: {shot_beats[0]}. " if shot_beats else "")
+        + "ARRI Alexa 65, 85mm f/1.4, natural skin texture, dramatic cinematic lighting, zero text, zero subtitles, zero watermark."
+    )
+    kf_sig = hashlib.sha1(f"{kf_prompt}|{best_ref}|{ref_slot_used}".encode("utf-8")).hexdigest()[:16]
+    need_kf = (not sb_path.is_file()) or (sb_path.stat().st_size < 5000) or (not sb_sig_path.is_file()) or (sb_sig_path.read_text(encoding="utf-8").strip() != kf_sig)
+    if need_kf and ai_gateway_key.strip():
+        try:
+            if on_note:
+                on_note("กำลังสร้างภาพ Keyframe ล็อกหน้าตัวละคร + ฉากสถานที่...")
+            from app.services.storyboard_gen import generate_storyboard_image
+            kf_res = generate_storyboard_image(
+                api_key=ai_gateway_key,
+                prompt=kf_prompt[:1450],
+                image_target="gateway_imagen",
+                aspect_ratio="9:16",
+                reference_image_path=best_ref,
+            )
+            if kf_res.get("ok") and kf_res.get("image_bytes"):
+                folder.mkdir(parents=True, exist_ok=True)
+                sb_path.write_bytes(kf_res["image_bytes"])
+                sb_sig_path.write_text(kf_sig, encoding="utf-8")
+        except Exception:
+            pass
+
+    effective_ref = sb_path if (sb_path.is_file() and sb_path.stat().st_size >= 5000) else best_ref
+    ref_tag = f"keyframe+{ref_slot_used or 'portrait'}" if effective_ref == sb_path else (ref_slot_used or "portrait")
+    return scene_prompt, combined_appearance, loc_prompt, shot_beats, effective_ref, ref_tag
+
+
 def _match_location(series_id: int, visual_prompt: str) -> str:
     try:
         from app.services.location_bible import match_location_prompt
@@ -773,40 +891,23 @@ def _render_scenes(job_id: int) -> None:
             target_dur = max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0)
             target_dur = min(30.0, target_dur)
 
-            scene_prompt = (scene.visual_prompt or "").strip() or (
-                "Vertical 9:16 cinematic live-action Thai drama scene, " + (scene.dialogue_text or "").strip()[:200]
-            ).strip(" ,")
-            loc_prompt = _match_location(series.id, scene_prompt)
-            combined_appearance = appearances.get(resolved_cid, "")
-            if loc_prompt:
-                combined_appearance = (
-                    f"{combined_appearance}. Location set lock: {loc_prompt}"
-                    if combined_appearance
-                    else f"Location set lock: {loc_prompt}"
-                )
             wf_node = _wf_nodes.get(scene.id, {})
-            wf_loc = _wf_locs_map.get(str(wf_node.get("location_id") or ""))
-            best_ref, ref_slot_used = select_best_character_ref(
-                series.id,
-                resolved_cid,
-                visual_prompt=scene_prompt,
-                camera=scene.camera_movement or "",
-                emotion=spoken.split(":")[-1] if ":" in spoken else "",
-                fallback_path=ref_images.get(resolved_cid),
-                preferred_slot="" if wf_node.get("ref_slot") in (None, "", "auto") else str(wf_node.get("ref_slot")),
+            scene_prompt, combined_appearance, loc_prompt, shot_beats, effective_ref, ref_slot_used = _prepare_scene_keyframe_and_context(
+                series_id=series.id,
+                episode_id=episode.id,
+                folder=folder,
+                scene=scene,
+                resolved_cid=resolved_cid,
+                char_obj=chars_by_id.get(resolved_cid) if resolved_cid else None,
+                appearances=appearances,
+                ref_images=ref_images,
+                wf_node=wf_node,
+                wf_locs_map=_wf_locs_map,
+                spoken_tag=spoken,
+                ai_gateway_key=secrets.get("ai_gateway", ""),
+                prev_end_state=_prev_end_state,
+                on_note=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
             )
-            if wf_loc or _prev_end_state:
-                try:
-                    compiled = _compile_prompt(
-                        scene,
-                        wf_node,
-                        chars_by_id.get(resolved_cid) if resolved_cid else None,
-                        wf_loc,
-                        prev_end_state=_prev_end_state,
-                    )
-                    scene_prompt = compiled["final_prompt"]
-                except Exception:
-                    pass
             use_chain = bool(audio_cfg.get("chain_frames", True)) and wf_node.get("transition_to_next", "last_frame_chain") == "last_frame_chain"
             if local_only:
                 ok, note = False, "พรีวิวในเครื่อง ไม่ได้เรียก API"
@@ -823,7 +924,10 @@ def _render_scenes(job_id: int) -> None:
                     duration_sec=target_dur,
                     destination=raw,
                     appearance_notes=combined_appearance,
-                    reference_image_path=best_ref,
+                    dialogue_context=scene.dialogue_text or "",
+                    location_context=loc_prompt,
+                    shot_plan=shot_beats,
+                    reference_image_path=effective_ref,
                     aspect_ratio="9:16",
                     quality=quality,
                     seed_key=f"s{series.id}-e{episode.id}-c{scene.id}",
@@ -1100,22 +1204,21 @@ def _render_scenes_split_cluster(
                     audio_dur = probe_duration(audio) if voiced_ok else 0.0
                     target_dur = min(30.0, max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0))
 
-                    scene_prompt = (scene.visual_prompt or "").strip() or (
-                        "Vertical 9:16 cinematic live-action Thai drama scene, " + (scene.dialogue_text or "").strip()[:200]
-                    ).strip(" ,")
-                    loc_prompt = _match_location(series_id, scene_prompt)
-                    combined_appearance = appearances.get(resolved_cid, "")
-                    if loc_prompt:
-                        combined_appearance = f"{combined_appearance}. Location set lock: {loc_prompt}" if combined_appearance else f"Location set lock: {loc_prompt}"
                     wf_node = wf_nodes.get(scene.id, {})
-                    best_ref, ref_slot_used = select_best_character_ref(
-                        series_id,
-                        resolved_cid,
-                        visual_prompt=scene_prompt,
-                        camera=scene.camera_movement or "",
-                        emotion=spoken.split(":")[-1] if ":" in spoken else "",
-                        fallback_path=ref_images.get(resolved_cid),
-                        preferred_slot="" if wf_node.get("ref_slot") in (None, "", "auto") else str(wf_node.get("ref_slot")),
+                    scene_prompt, combined_appearance, loc_prompt, shot_beats, effective_ref, ref_slot_used = _prepare_scene_keyframe_and_context(
+                        series_id=series_id,
+                        episode_id=episode_id,
+                        folder=folder,
+                        scene=scene,
+                        resolved_cid=resolved_cid,
+                        char_obj=chars_by_id.get(resolved_cid) if resolved_cid else None,
+                        appearances=appearances,
+                        ref_images=ref_images,
+                        wf_node=wf_node,
+                        wf_locs_map=wf_locs_map,
+                        spoken_tag=spoken,
+                        ai_gateway_key=secrets.get("ai_gateway", ""),
+                        on_note=lambda msg, _sid=sid, _tag=srv_tag: _update_scene_note_by_id(_sid, f"[{_tag}] {msg}"),
                     )
                     ok, note = try_generate_colab_video(
                         api_key=secrets.get("ai_gateway", ""),
@@ -1124,12 +1227,15 @@ def _render_scenes_split_cluster(
                         duration_sec=target_dur,
                         destination=raw,
                         appearance_notes=combined_appearance,
-                        reference_image_path=best_ref,
+                        dialogue_context=scene.dialogue_text or "",
+                        location_context=loc_prompt,
+                        shot_plan=shot_beats,
+                        reference_image_path=effective_ref,
                         aspect_ratio="9:16",
                         quality=run_quality,
                         seed_key=f"s{series_id}-e{episode_id}-c{scene.id}",
                         on_progress=lambda msg, _sid=sid, _tag=srv_tag: _update_scene_note_by_id(_sid, f"[{_tag}] {msg}"),
-                        chain_frames=False,
+                        chain_frames=True,
                         target_backend=pinned_backend,
                         video_model=locked_video_model,
                         keyframe_engine=locked_keyframe,
