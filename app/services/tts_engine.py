@@ -520,14 +520,42 @@ def direct_voice_with_llm(
     return raw, emo, r0, p0
 
 
+_ELEVEN_VOICE_MAP: dict[str, str] = {
+    # 4 Distinct Handsome Male Voices (ElevenLabs Multilingual v2 / Flash v2.5)
+    "google-charon": "pNInz6obpgDQGcFmaJgB",   # Adam — deep charismatic male lead
+    "google-fenrir": "VR6AewLTigWG4xSOukaG",   # Arnold — commanding intense villain
+    "google-puck": "TxGEqnHWrfWFTfGW9XjX",     # Josh — warm energetic young ally
+    "google-orus": "onwK4e9ZLuTAKqWW03F9",     # Daniel — mature executive baritone
+    # 4 Distinct Beautiful Female Voices (ElevenLabs Multilingual v2 / Flash v2.5)
+    "google-leda": "EXAVITQu4vr4xnSDxMaL",     # Bella — sweet expressive heroine
+    "google-kore": "21m00Tcm4TlvDq8ikWAM",     # Rachel — crisp confident female
+    "google-aoede": "AZnzlk1XvdvUeBnXmlld",    # Domi — sharp glamorous rival
+    "google-zephyr": "MF3mGyEYCl7XYWbV9V6O",   # Elli — gentle soothing healer
+}
+
+
 def _eleven_voice(voice: str) -> str:
     v = (voice or "").strip()
     if re.fullmatch(r"[A-Za-z0-9]{18,32}", v):
         return v
     low = v.lower()
-    if any(token in low for token in ("niwat", "guy", "andrew", "-male-", "puck", "charon", "fenrir", "orus")):
-        return _ELEVEN_MALE
-    return _ELEVEN_FEMALE
+    if low in _ELEVEN_VOICE_MAP:
+        return _ELEVEN_VOICE_MAP[low]
+    if any(token in low for token in ("patriarch", "chairman", "elder", "orus")):
+        return _ELEVEN_VOICE_MAP["google-orus"]
+    if any(token in low for token in ("villain", "fenrir")) and any(t in low for t in ("male", "niwat", "fenrir")):
+        return _ELEVEN_VOICE_MAP["google-fenrir"]
+    if any(token in low for token in ("puck", "ally", "friend")) and any(t in low for t in ("male", "niwat", "puck")):
+        return _ELEVEN_VOICE_MAP["google-puck"]
+    if any(token in low for token in ("niwat", "guy", "andrew", "-male-", "charon")):
+        return _ELEVEN_VOICE_MAP["google-charon"]
+    if any(token in low for token in ("villain", "aoede")):
+        return _ELEVEN_VOICE_MAP["google-aoede"]
+    if any(token in low for token in ("zephyr", "healer", "soft")):
+        return _ELEVEN_VOICE_MAP["google-zephyr"]
+    if "kore" in low:
+        return _ELEVEN_VOICE_MAP["google-kore"]
+    return _ELEVEN_VOICE_MAP["google-leda"]
 
 
 def _elevenlabs(api_key: str, text: str, voice: str, destination: Path, *, model_id: str = "eleven_multilingual_v2") -> bool:
