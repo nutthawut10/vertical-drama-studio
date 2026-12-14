@@ -30,6 +30,8 @@ QUALITY_STEPS = {
     "production": 28,
     "ss_cinema": 40,
     "a100_cinema": 45,
+    "tela_h3_ref2va": 20,
+    "tela_h3_fl2va": 20,
 }
 
 QUALITY_SETTINGS: dict[str, dict[str, float | int | bool]] = {
@@ -37,6 +39,8 @@ QUALITY_SETTINGS: dict[str, dict[str, float | int | bool]] = {
     "production": {"steps": 28, "guidance_scale": 5.5, "i2v_guidance_scale": 3.5, "max_shot_sec": 5.0, "hd": False},
     "ss_cinema": {"steps": 40, "guidance_scale": 6.0, "i2v_guidance_scale": 3.2, "max_shot_sec": 4.5, "hd": False},
     "a100_cinema": {"steps": 36, "guidance_scale": 6.0, "i2v_guidance_scale": 3.2, "max_shot_sec": 4.5, "hd": True},
+    "tela_h3_ref2va": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 5.0, "hd": True},
+    "tela_h3_fl2va": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 5.0, "hd": True},
 }
 
 NEGATIVE_PROMPT_DEFAULT = (
@@ -258,10 +262,15 @@ def _generate_single_shot(
         raise JobCancelled("ยกเลิกโดยผู้ใช้")
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     num_frames = snap_wan_frames(duration_sec)
-    locked_model = (video_model or "").strip() or (
-        "ltx-2.5-22b" if quality == "a100_cinema"
-        else ("wan2.2-i2v-14b" if reference_image_b64 else "ltx-video-0.9.7")
-    )
+    if quality == "tela_h3_ref2va":
+        locked_model = "tela-minimax-h3-ref2va"
+    elif quality == "tela_h3_fl2va":
+        locked_model = "tela-minimax-h3-fl2va"
+    else:
+        locked_model = (video_model or "").strip() or (
+            "ltx-2.5-22b" if quality == "a100_cinema"
+            else ("wan2.2-i2v-14b" if reference_image_b64 else "ltx-video-0.9.7")
+        )
     payload: dict[str, object] = {
         "model": locked_model,
         "video_model": locked_model,

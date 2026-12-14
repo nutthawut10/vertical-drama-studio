@@ -2663,7 +2663,7 @@ def render_episode_colab(
         if not has_key:
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
             return RedirectResponse("/settings/vault", status_code=303)
-        q = quality if quality in {"a100_cinema", "ss_cinema", "production", "fast"} else "ss_cinema"
+        q = quality if quality in {"tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "ss_cinema", "production", "fast"} else "ss_cinema"
         _cp = load_compute_prefs(user.id)
         chosen_bk = server_target.strip().lower() or str(_cp.get("video_target") or _cp.get("backend") or "split")
         task_mode = format_render_task_id(q, chosen_bk)
@@ -2673,6 +2673,8 @@ def render_episode_colab(
         else:
             db.commit()
             label = {
+                "tela_h3_ref2va": "Tela MiniMax-H3 Ref2VA (INT4 · L4/A100)",
+                "tela_h3_fl2va": "Tela MiniMax-H3 FL2VA (INT4 · L4/A100)",
                 "a100_cinema": "Wan 2.1/2.2 14B Cinema (Vast A100)",
                 "ss_cinema": "LTX-Video Fast I2V (A100/L4)",
                 "production": "Production (28 steps)",

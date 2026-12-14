@@ -87,6 +87,8 @@ KEYFRAME_ENGINE_CHOICES: tuple[tuple[str, str], ...] = (
 VALID_KEYFRAME_ENGINES = {k for k, _ in KEYFRAME_ENGINE_CHOICES}
 
 VIDEO_MODEL_CHOICES: tuple[tuple[str, str], ...] = (
+    ("tela-minimax-h3-ref2va", "Tela MiniMax-H3 Ref2VA (INT4 · L4/A100 Character Lock)"),
+    ("tela-minimax-h3-fl2va", "Tela MiniMax-H3 FL2VA (INT4 · L4/A100 Keyframe I2V)"),
     ("ltx-2.5-22b", "LTX-2.5 (22B) — Primary Cinema Motion (Vast.ai A100/5090)"),
     ("wan2.2-i2v-14b", "Wan 2.2 (I2V-14B) — Face-Locked Character Motion"),
     ("wan2.1-i2v-14b-720p", "Wan 2.1 (I2V-14B 720P)"),

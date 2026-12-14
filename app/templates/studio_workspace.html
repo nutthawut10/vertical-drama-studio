@@ -103,7 +103,9 @@
     <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" class="sh-render-form">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <select name="quality" aria-label="คุณภาพการเรนเดอร์" class="sh-quality-sel">
-        <option value="a100_cinema" selected>Wan 2.1/2.2 14B Cinema (Vast A100)</option>
+        <option value="tela_h3_ref2va" selected>Tela MiniMax-H3 Ref2VA (INT4 · L4/A100 Character Lock)</option>
+        <option value="tela_h3_fl2va">Tela MiniMax-H3 FL2VA (INT4 · L4/A100 Keyframe I2V)</option>
+        <option value="a100_cinema">Wan 2.1/2.2 14B Cinema (Vast/Colab A100)</option>
         <option value="ss_cinema">LTX-Video Fast I2V (A100/L4)</option>
         <option value="production">Production (28 steps)</option>
         <option value="fast">Fast Draft (20 steps)</option>
