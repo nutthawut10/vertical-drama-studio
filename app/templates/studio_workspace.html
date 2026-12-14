@@ -134,6 +134,10 @@
       {% set avg_c = workflow_graph.avg_consistency|default(0) %}
       <span class="badge {% if avg_c >= 75 %}green{% elif avg_c >= 50 %}orange{% else %}gray{% endif %}" id="wf-avg-score" title="คะแนนความสอดคล้องของ Workflow (ตัวละคร/รูป/สถานที่/ความต่อเนื่อง)">Consistency {{ avg_c }}%</span>
       <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ episode.id }}/export-dataset.jsonl" download title="ส่งออกซีนที่อนุมัติแล้วเป็นไฟล์ JSONL สำหรับเทรน AI LLM">{{ L('Export JSONL', 'ส่งออก JSONL') }}</a>
+      <form method="post" action="/studio/episodes/{{ episode.id }}/generate-voices" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn-ios-quiet btn-small" type="submit">{{ L('Generate All Voices', 'สร้างเสียงทั้งตอน') }}</button>
+      </form>
     </div>
   </div>
   {% endif %}

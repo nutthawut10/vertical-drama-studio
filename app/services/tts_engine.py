@@ -15,6 +15,7 @@ _ELEVEN_MALE = "pNInz6obpgDQGcFmaJgB"
 
 _EMOTION_PROSODY = {
     "neutral": ("+0%", "+0Hz"),
+    "cute": ("+4%", "+4Hz"),
     "romantic": ("-8%", "-2Hz"),
     "sad": ("-14%", "-5Hz"),
     "tense": ("+4%", "+2Hz"),
@@ -37,6 +38,7 @@ def _normalize_thai_speech(text: str) -> str:
 
 
 _CUE_EMOTION_MAP = (
+    (re.compile(r"น่ารัก|สดใส|อ้อน|ขำ|ยิ้ม|ขี้เล่น|cute|playful|sweet|cheerful", re.I), "cute"),
     (re.compile(r"โกรธ|เดือด|ตวาด|ฟาด|แค้น|angry|furious", re.I), "angry"),
     (re.compile(r"เร่ง|ด่วน|หนี|อันตราย|ตึงเครียด|ช็อก|ตกใจ|หอบ|tense|urgent|panic|action", re.I), "tense"),
     (re.compile(r"กระซิบ|เบา|ซุ่ม|เงียบ|เย็นชา|เยือกเย็น|whisper|cold", re.I), "whisper"),

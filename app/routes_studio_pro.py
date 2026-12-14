@@ -1117,3 +1117,126 @@ def delete_series_trailer_route(request: Request, series_id: int, csrf: str = Fo
         return RedirectResponse(f"/studio/series/{series.id}/trailer", status_code=303)
     finally:
         db.close()
+
+
+@router.post("/studio/episodes/{episode_id}/generate-voices")
+def batch_generate_episode_voices(request: Request, episode_id: int, csrf: str = Form("")):
+    """สร้างเสียงพากย์ทุกฉากของตอนในเบื้องหลัง เพื่อให้ทดลองฟังเสียงทั้งตอนก่อนสั่งเรนเดอร์วิดีโอ."""
+    import threading
+    from app.database import SessionLocal
+    from app.main import _own_episode, check_csrf, current_user, db_session, flash, go_login
+    from app.models import Episode
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 12, 60)
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        ep_id = episode.id
+        sc_count = len(episode.scenes)
+
+        def _bg_voices() -> None:
+            sdb = SessionLocal()
+            try:
+                ep = sdb.get(Episode, ep_id)
+                if ep is None:
+                    return
+                chars = {c.id: c for c in ep.series.characters}
+
+                def _k(prov: str) -> str:
+                    row = (
+                        sdb.query(ApiKey)
+                        .filter(ApiKey.user_id == ep.series.user_id, ApiKey.provider == prov)
+                        .one_or_none()
+                    )
+                    return decrypt_secret(row.encrypted_key) if row else ""
+
+                gw_k, el_k, gem_k = _k("ai_gateway"), _k("elevenlabs"), _k("gemini")
+                folder = settings.storage_path / f"series_{ep.series_id}" / "episodes" / str(ep.id)
+                folder.mkdir(parents=True, exist_ok=True)
+                for sc in sorted(ep.scenes, key=lambda s: s.scene_order):
+                    text = (sc.dialogue_text or "").strip()
+                    if not text:
+                        continue
+                    char = chars.get(sc.speaker_character_id) if sc.speaker_character_id else None
+                    vid = (char.voice_id if (char and char.voice_id) else "google-leda")
+                    audio = folder / f"scene_{sc.scene_order:02d}.mp3"
+                    sp = voice_sample_path_for(ep.series_id, char.id) if char else None
+                    stxt = voice_sample_ref_text(ep.series_id, char.id) if char else ""
+                    prov = synthesize(
+                        text,
+                        vid,
+                        audio,
+                        el_k,
+                        ai_gateway_key=gw_k,
+                        ai_gateway_url=settings.ai_gateway_url,
+                        google_key=gem_k,
+                        voice_sample_path=sp if (sp and sp.is_file()) else None,
+                        voice_ref_text=stxt,
+                    )
+                    if prov != "silent" and audio.is_file():
+                        sc.audio_path = str(audio)
+                        sdb.commit()
+            finally:
+                sdb.close()
+
+        threading.Thread(target=_bg_voices, name=f"voices-ep{ep_id}", daemon=True).start()
+        flash(request, f"เริ่มสร้างเสียงพากย์ทั้ง {sc_count} ฉากเบื้องหลังแล้ว (รีเฟรชใน ~30–60 วิเพื่อกดฟังทุกฉาก)", "ok")
+        return RedirectResponse(f"/studio/episodes/{ep_id}", status_code=303)
+    finally:
+        db.close()
+
+
+@router.get("/studio/series/{series_id}/bible.md")
+def export_series_bible_markdown(request: Request, series_id: int):
+    """ส่งออก Series Bible และบทพูดทุกตอนเป็นไฟล์ Markdown (.md) สำหรับอ่าน/พิมพ์/ตรวจสอบ."""
+    from fastapi.responses import PlainTextResponse
+    from app.main import _own_series, current_user, db_session, go_login
+    from app.services.location_bible import list_locations
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        locs = list_locations(series.id)
+        lines = [
+            f"# {series.title}",
+            f"- **Genre:** {series.genre} | **Aspect:** {series.default_aspect_ratio}",
+            f"- **Synopsis:** {series.synopsis or ''}",
+            "",
+            "## Cast",
+        ]
+        for c in series.characters:
+            lines.append(f"- **{c.name}** ({c.role_type} · `{c.voice_id}`): {c.appearance_prompt}")
+        if locs:
+            lines.extend(["", "## Locations"])
+            for loc in locs:
+                lines.append(f"- **{loc['name']}** ({loc.get('mood', '')}): {loc.get('prompt', '')}")
+        lines.extend(["", "## Episodes & Screenplay"])
+        for ep in sorted(series.episodes, key=lambda e: e.episode_number):
+            ep_sec = sum(s.duration_sec or 0 for s in ep.scenes)
+            lines.append(f"\n### {ep.title} (~{ep_sec/60:.1f} min)")
+            if ep.cliffhanger_hook:
+                lines.append(f"> **Hook:** {ep.cliffhanger_hook}")
+            for sc in sorted(ep.scenes, key=lambda s: s.scene_order):
+                cam = f" | Camera: {sc.camera_movement}" if sc.camera_movement else ""
+                lines.append(f"\n**Scene {sc.scene_order:02d}** ({sc.duration_sec}s{cam})")
+                lines.append(f"- Dialogue: {sc.dialogue_text or ''}")
+                lines.append(f"- Visual: {sc.visual_prompt or ''}")
+        body = "\n".join(lines) + "\n"
+        return PlainTextResponse(
+            content=body,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="series_{series.id}_screenplay_bible.md"'},
+        )
+    finally:
+        db.close()
