@@ -978,16 +978,18 @@ def generate_series_trailer_sync(
 
         final_9x16 = tdir / "trailer_9x16.mp4"
         mood = bgm_mood if bgm_mood in BGM_MOODS else "revenge"
+        mixed = False
         if mood != "none":
-            mix_bgm_ducking(
-                raw_master,
-                final_9x16,
-                mood=mood,
-                volume=0.22,
-                auto_duck=True,
-                series_id=series.id,
+            mixed = bool(
+                mix_bgm_ducking(
+                    raw_master,
+                    final_9x16,
+                    bgm_mood=mood,
+                    bgm_volume=0.22,
+                    auto_duck=True,
+                )
             )
-        else:
+        if not mixed or not final_9x16.is_file():
             shutil.copyfile(raw_master, final_9x16)
 
         # 5. Export 16:9 Widescreen Cinema Version
