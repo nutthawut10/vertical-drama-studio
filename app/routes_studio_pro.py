@@ -105,12 +105,15 @@ def preview_sound_asset(request: Request, kind: str, key: str):
     k_type = str(kind or "").strip().lower()
     k_name = str(key or "").strip().lower()
     track: Path | None = None
-    if k_type == "sfx":
-        track = ensure_sfx_track(k_name)
-    elif k_type == "ambience":
-        track = ensure_ambience_track(k_name)
-    elif k_type == "bgm":
-        track = ensure_bgm_track(k_name, duration_sec=16.0)
+    try:
+        if k_type == "sfx":
+            track = ensure_sfx_track(k_name)
+        elif k_type == "ambience":
+            track = ensure_ambience_track(k_name)
+        elif k_type == "bgm":
+            track = ensure_bgm_track(k_name, duration_sec=16.0)
+    except Exception:
+        track = None
     if track is None or not track.is_file():
         return JSONResponse({"ok": False, "error": "track_not_found"}, status_code=404)
     return FileResponse(str(track), media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=3600"})
@@ -311,6 +314,7 @@ def apply_episode_soundscape_route(request: Request, episode_id: int, csrf: str 
 
         ready_scenes = [s for s in ordered if s.clip_path and Path(s.clip_path).is_file()]
         rebuilt_master = False
+        master_err = ""
         if updated and episode.final_video_9_16 and len(ready_scenes) == len(ordered):
             master = folder / "final_9x16.mp4"
             out_4_5 = folder / "final_4x5.mp4"
@@ -318,29 +322,34 @@ def apply_episode_soundscape_route(request: Request, episode_id: int, csrf: str 
             sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
             burn_subs = bool(sub_style.get("enabled", True))
             wm_path = settings.storage_path / f"series_{episode.series_id}" / "channel_logo.png"
-            burn_master(
-                [Path(s.clip_path) for s in ready_scenes],
-                [s.dialogue_text or "" for s in ready_scenes] if burn_subs else [],
-                [max(1, int(round(probe_duration(Path(s.clip_path)) or (s.duration_sec or 4)))) for s in ready_scenes],
-                master,
-                (720, 1280),
-                subtitle_style=sub_style,
-                watermark_path=wm_path,
-            )
-            if audio_cfg.get("bgm_mood", "none") != "none":
-                mix_bgm_ducking(
-                    master, master,
-                    str(audio_cfg["bgm_mood"]),
-                    float(audio_cfg.get("bgm_volume", 0.16)),
-                    bool(audio_cfg.get("auto_duck", True)),
-                    custom_bgm_path=folder / "custom_bgm.mp3",
+            try:
+                burn_master(
+                    [Path(s.clip_path) for s in ready_scenes],
+                    [s.dialogue_text or "" for s in ready_scenes] if burn_subs else [],
+                    [max(1, int(round(probe_duration(Path(s.clip_path)) or (s.duration_sec or 4)))) for s in ready_scenes],
+                    master,
+                    (720, 1280),
+                    subtitle_style=sub_style,
+                    watermark_path=wm_path if wm_path.is_file() else None,
                 )
-            export_ratios(master, out_4_5, out_16_9)
-            rebuilt_master = True
+                if audio_cfg.get("bgm_mood", "none") != "none":
+                    mix_bgm_ducking(
+                        master, master,
+                        str(audio_cfg["bgm_mood"]),
+                        float(audio_cfg.get("bgm_volume", 0.16)),
+                        bool(audio_cfg.get("auto_duck", True)),
+                        custom_bgm_path=folder / "custom_bgm.mp3",
+                    )
+                export_ratios(master, out_4_5, out_16_9)
+                rebuilt_master = True
+            except Exception as exc:
+                master_err = f"{exc.__class__.__name__}: {str(exc)[:100]}"
 
         db.commit()
         if updated == 0:
             flash(request, "ยังไม่มีคลิปฉากที่เรนเดอร์ไว้ (การตั้งค่าเสียงจะมีผลอัตโนมัติทันทีที่เรนเดอร์)", "warn")
+        elif master_err:
+            flash(request, f"ผสมเสียงครบ {updated} ฉากแล้ว แต่อัปเดตวิดีโอหลักไม่สำเร็จ ({master_err})", "warn")
         elif rebuilt_master:
             flash(request, f"ผสมเสียงบรรยากาศ & เอฟเฟกต์ครบ {updated} ฉาก และอัปเดตวิดีโอหลักทั้งตอนเรียบร้อยแล้ว", "ok")
         else:
@@ -396,19 +405,22 @@ def preview_scene_voice(request: Request, episode_id: int, scene_id: int, csrf: 
         audio = folder / f"scene_{scene.scene_order:02d}.mp3"
         sample_p = voice_sample_path_for(episode.series_id, char.id) if char else None
         sample_txt = voice_sample_ref_text(episode.series_id, char.id) if char else ""
-        provider = synthesize(
-            text,
-            voice_id,
-            audio,
-            _key("elevenlabs"),
-            ai_gateway_key=_key("ai_gateway"),
-            ai_gateway_url=settings.ai_gateway_url,
-            google_key=_key("gemini"),
-            voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
-            voice_ref_text=sample_txt,
-            tts_model=str(c_prefs.get("tts_model") or ""),
-            voice_target=str(c_prefs.get("voice_target") or ""),
-        )
+        try:
+            provider = synthesize(
+                text,
+                voice_id,
+                audio,
+                _key("elevenlabs"),
+                ai_gateway_key=_key("ai_gateway"),
+                ai_gateway_url=settings.ai_gateway_url,
+                google_key=_key("gemini"),
+                voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
+                voice_ref_text=sample_txt,
+                tts_model=str(c_prefs.get("tts_model") or ""),
+                voice_target=str(c_prefs.get("voice_target") or ""),
+            )
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"สร้างเสียงไม่สำเร็จ ({exc.__class__.__name__})"}, status_code=500)
         if provider == "silent" or not audio.is_file():
             return JSONResponse({"ok": False, "error": "สร้างเสียงไม่สำเร็จ"}, status_code=500)
         scene.audio_path = str(audio)
@@ -489,9 +501,11 @@ async def reorder_scenes(request: Request, episode_id: int):
         episode = _own_episode(db, user, episode_id)
         if episode is None:
             return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+        if not isinstance(raw_order, list):
+            raw_order = []
         wanted = [int(x) for x in raw_order if str(x).isdigit()]
         by_id = {s.id: s for s in episode.scenes}
-        if not wanted or set(wanted) != set(by_id.keys()):
+        if not wanted or len(wanted) != len(by_id) or set(wanted) != set(by_id.keys()):
             return JSONResponse({"ok": False, "error": "รายการลำดับฉากไม่ครบถ้วน"}, status_code=400)
         for idx, sid in enumerate(wanted, start=1):
             by_id[sid].scene_order = idx
@@ -593,23 +607,26 @@ def score_episode_hook(request: Request, episode_id: int, csrf: str = Form("")):
         )
         gw_key = decrypt_secret(gw_row.encrypted_key) if gw_row else ""
         ordered = sorted(episode.scenes, key=lambda s: s.scene_order)
-        res = compute_and_save_hook_score(
-            series_id=episode.series_id,
-            episode_id=episode.id,
-            title=episode.title,
-            cliffhanger_hook=episode.cliffhanger_hook or "",
-            scenes=[
-                {"dialogue": s.dialogue_text or "", "visual": s.visual_prompt or "", "duration": s.duration_sec}
-                for s in ordered
-            ],
-            ai_gateway_key=gw_key,
-            origin=settings.ai_gateway_url,
-        )
-        flash(
-            request,
-            f"วิเคราะห์แล้ว: Hook {res['hook_score']}/100 · Cliffhanger {res['cliffhanger_score']}/100 ({res['source']})",
-            "ok",
-        )
+        try:
+            res = compute_and_save_hook_score(
+                series_id=episode.series_id,
+                episode_id=episode.id,
+                title=episode.title,
+                cliffhanger_hook=episode.cliffhanger_hook or "",
+                scenes=[
+                    {"dialogue": s.dialogue_text or "", "visual": s.visual_prompt or "", "duration": s.duration_sec}
+                    for s in ordered
+                ],
+                ai_gateway_key=gw_key,
+                origin=settings.ai_gateway_url,
+            )
+            flash(
+                request,
+                f"วิเคราะห์แล้ว: Hook {res['hook_score']}/100 · Cliffhanger {res['cliffhanger_score']}/100 ({res['source']})",
+                "ok",
+            )
+        except Exception as exc:
+            flash(request, f"วิเคราะห์ Hook ไม่สำเร็จ ({exc.__class__.__name__})", "warn")
         return RedirectResponse(f"/studio/episodes/{episode.id}#hook-card", status_code=303)
     finally:
         db.close()
@@ -832,6 +849,9 @@ async def add_series_location(
             raw_img = await image.read()
             if not raw_img:
                 raw_img = None
+            elif len(raw_img) > 15 * 1024 * 1024:
+                flash(request, "ไฟล์รูปสถานที่ต้องมีขนาดไม่เกิน 15 MB", "warn")
+                return RedirectResponse(f"/studio/series/{series.id}#locations-card", status_code=303)
         try:
             loc = add_location(series.id, name, prompt, mood, image_bytes=raw_img)
             flash(request, f"เพิ่มสถานที่ «{loc['name']}» เข้าคลัง Location Bible แล้ว", "ok")
@@ -1037,14 +1057,20 @@ def generate_scene_storyboard_image(
             )
             ref_path = best_p
 
-        res = generate_storyboard_image(
-            api_key=secret,
-            prompt=full_prompt,
-            image_target=img_target,
-            aspect_ratio="9:16",
-            reference_image_path=ref_path,
-            origin=settings.ai_gateway_url,
-        )
+        try:
+            res = generate_storyboard_image(
+                api_key=secret,
+                prompt=full_prompt,
+                image_target=img_target,
+                aspect_ratio="9:16",
+                reference_image_path=ref_path,
+                origin=settings.ai_gateway_url,
+            )
+        except Exception as exc:
+            return JSONResponse(
+                {"ok": False, "error": f"สร้างภาพ Storyboard ไม่สำเร็จ ({exc.__class__.__name__})"},
+                status_code=502,
+            )
         if not res.get("ok"):
             return JSONResponse(
                 {"ok": False, "error": str(res.get("error") or "สร้างภาพ Storyboard ไม่สำเร็จ")},
@@ -1105,25 +1131,28 @@ def generate_character_portrait_route(
             return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
         c_prefs = load_compute_prefs(series.user_id)
         img_target = str(c_prefs.get("image_target") or "vast_flux_pulid")
-        res = generate_character_portrait(
-            api_key=secret,
-            name=character.name,
-            role_type=character.role_type,
-            appearance_prompt=character.appearance_prompt,
-            image_target=img_target,
-            origin=settings.ai_gateway_url,
-        )
-        if not res.get("ok"):
-            flash(request, f"สร้างภาพตัวละครไม่สำเร็จ: {res.get('error')}", "warn")
-            return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
-        save_character_ref_slot(res["image_bytes"], series.id, character.id, "front_neutral")
-        character.reference_image_path = str(portrait_path_for(series.id, character.id))
-        db.commit()
-        flash(
-            request,
-            f"สร้างภาพหน้าตัวละคร «{character.name}» เรียบร้อยแล้ว ({res.get('model')} · {res.get('backend_used')})",
-            "ok",
-        )
+        try:
+            res = generate_character_portrait(
+                api_key=secret,
+                name=character.name,
+                role_type=character.role_type,
+                appearance_prompt=character.appearance_prompt,
+                image_target=img_target,
+                origin=settings.ai_gateway_url,
+            )
+            if not res.get("ok"):
+                flash(request, f"สร้างภาพตัวละครไม่สำเร็จ: {res.get('error')}", "warn")
+                return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
+            save_character_ref_slot(res["image_bytes"], series.id, character.id, "front_neutral")
+            character.reference_image_path = str(portrait_path_for(series.id, character.id))
+            db.commit()
+            flash(
+                request,
+                f"สร้างภาพหน้าตัวละคร «{character.name}» เรียบร้อยแล้ว ({res.get('model')} · {res.get('backend_used')})",
+                "ok",
+            )
+        except Exception as exc:
+            flash(request, f"สร้างภาพตัวละครไม่สำเร็จ ({exc.__class__.__name__})", "warn")
         return RedirectResponse(f"/studio/series/{series_id}/characters", status_code=303)
     finally:
         db.close()
@@ -1243,10 +1272,14 @@ async def update_workflow_graph(request: Request, episode_id: int):
             return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
 
         nodes_in = (body or {}).get("nodes") or []
+        if not isinstance(nodes_in, list):
+            return JSONResponse({"ok": False, "error": "invalid_nodes"}, status_code=400)
         by_id = {s.id: s for s in episode.scenes}
         valid_cids = {c.id for c in episode.series.characters}
         ordered_ids: list[int] = []
         for item in nodes_in:
+            if not isinstance(item, dict):
+                continue
             try:
                 sid = int(item.get("scene_id"))
             except (TypeError, ValueError):
@@ -1479,7 +1512,7 @@ def batch_generate_episode_voices(request: Request, episode_id: int, csrf: str =
             sdb = SessionLocal()
             try:
                 ep = sdb.get(Episode, ep_id)
-                if ep is None:
+                if ep is None or ep.series is None:
                     return
                 chars = {c.id: c for c in ep.series.characters}
 
@@ -1506,22 +1539,25 @@ def batch_generate_episode_voices(request: Request, episode_id: int, csrf: str =
                     audio = folder / f"scene_{sc.scene_order:02d}.mp3"
                     sp = voice_sample_path_for(ep.series_id, char.id) if char else None
                     stxt = voice_sample_ref_text(ep.series_id, char.id) if char else ""
-                    prov = synthesize(
-                        text,
-                        vid,
-                        audio,
-                        el_k,
-                        ai_gateway_key=gw_k,
-                        ai_gateway_url=settings.ai_gateway_url,
-                        google_key=gem_k,
-                        voice_sample_path=sp if (sp and sp.is_file()) else None,
-                        voice_ref_text=stxt,
-                        tts_model=str(c_prefs.get("tts_model") or ""),
-                        voice_target=str(c_prefs.get("voice_target") or ""),
-                    )
-                    if prov != "silent" and audio.is_file():
-                        sc.audio_path = str(audio)
-                        sdb.commit()
+                    try:
+                        prov = synthesize(
+                            text,
+                            vid,
+                            audio,
+                            el_k,
+                            ai_gateway_key=gw_k,
+                            ai_gateway_url=settings.ai_gateway_url,
+                            google_key=gem_k,
+                            voice_sample_path=sp if (sp and sp.is_file()) else None,
+                            voice_ref_text=stxt,
+                            tts_model=str(c_prefs.get("tts_model") or ""),
+                            voice_target=str(c_prefs.get("voice_target") or ""),
+                        )
+                        if prov != "silent" and audio.is_file():
+                            sc.audio_path = str(audio)
+                            sdb.commit()
+                    except Exception:
+                        sdb.rollback()
             finally:
                 sdb.close()
 
@@ -2047,19 +2083,22 @@ def regen_voice_and_remix_route(
         sample_p = voice_sample_path_for(episode.series_id, char.id) if char else None
         sample_txt = voice_sample_ref_text(episode.series_id, char.id) if char else ""
 
-        provider = synthesize(
-            text,
-            voice_id,
-            audio,
-            _key("elevenlabs"),
-            ai_gateway_key=_key("ai_gateway"),
-            ai_gateway_url=settings.ai_gateway_url,
-            google_key=_key("gemini"),
-            voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
-            voice_ref_text=sample_txt,
-            tts_model=str(c_prefs.get("tts_model") or ""),
-            voice_target=str(c_prefs.get("voice_target") or ""),
-        )
+        try:
+            provider = synthesize(
+                text,
+                voice_id,
+                audio,
+                _key("elevenlabs"),
+                ai_gateway_key=_key("ai_gateway"),
+                ai_gateway_url=settings.ai_gateway_url,
+                google_key=_key("gemini"),
+                voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
+                voice_ref_text=sample_txt,
+                tts_model=str(c_prefs.get("tts_model") or ""),
+                voice_target=str(c_prefs.get("voice_target") or ""),
+            )
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"สร้างเสียงไม่สำเร็จ ({exc.__class__.__name__})"}, status_code=500)
         if provider == "silent" or not audio.is_file() or audio.stat().st_size == 0:
             msg = "สร้างเสียงพากย์ใหม่ไม่สำเร็จ"
             if wants_json:
@@ -2599,15 +2638,15 @@ def update_series_visual_style(
         key = (preset or visual_style or "").strip().lower()
         if key in VISUAL_STYLE_PRESETS:
             meta = VISUAL_STYLE_PRESETS[key]
-            series.visual_style = meta["value"]
+            series.visual_style = meta["value"][:150]
             chosen_label = meta["label"]
         elif visual_style.strip():
-            series.visual_style = visual_style.strip()[:500]
+            series.visual_style = visual_style.strip()[:150]
             chosen_label = "Custom"
         else:
             meta = VISUAL_STYLE_PRESETS["luxury_glam"]
             key = "luxury_glam"
-            series.visual_style = meta["value"]
+            series.visual_style = meta["value"][:150]
             chosen_label = meta["label"]
 
         db.commit()
@@ -2619,7 +2658,8 @@ def update_series_visual_style(
                 "visual_style": series.visual_style,
             })
         flash(request, f"เปลี่ยนโทนภาพซีรีส์เป็น {chosen_label} เรียบร้อยแล้ว", "ok")
-        target = back.strip() if back.strip().startswith("/studio/") else f"/studio/series/{series.id}"
+        back_clean = back.strip()
+        target = back_clean if (back_clean.startswith("/studio/") and "\\" not in back_clean) else f"/studio/series/{series.id}"
         return RedirectResponse(target, status_code=303)
     finally:
         db.close()

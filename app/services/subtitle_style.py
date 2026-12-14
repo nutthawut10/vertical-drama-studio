@@ -103,6 +103,7 @@ DEFAULT_STYLE = {
 
 _EMOTION_TAG_RE = re.compile(r"\[[^\]]{1,48}\]")
 _SPEAKER_PREFIX_RE = re.compile(r"^[^:\n]{1,36}:\s*")
+_THAI_LEADING_VOWELS = frozenset("เแโใไ")
 _THAI_COMBINING = frozenset(
     "\u0e31\u0e33\u0e34\u0e35\u0e36\u0e37\u0e38\u0e39\u0e3a"
     "\u0e47\u0e48\u0e49\u0e4a\u0e4b\u0e4c\u0e4d\u0e4e\u0e30\u0e32\u0e45\u0e46"
@@ -184,8 +185,10 @@ def _safe_split_index(text: str, target: int, min_idx: int, max_idx: int) -> int
     if best_marker != -1:
         return best_marker
 
-    # 3. Fallback: split near target, advancing past any combining vowel/tone mark
+    # 3. Fallback: split near target, never leaving a leading vowel dangling or splitting before a combining mark
     cut = max(lo, min(target, hi))
+    while cut > 1 and text[cut - 1] in _THAI_LEADING_VOWELS:
+        cut -= 1
     while cut < n - 1 and text[cut] in _THAI_COMBINING:
         cut += 1
     return cut

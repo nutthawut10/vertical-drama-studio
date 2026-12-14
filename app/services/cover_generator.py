@@ -182,6 +182,17 @@ def _genre_display_label(genre: str) -> str:
     return raw.replace("_", " ").title() if raw.isascii() else raw
 
 
+def _is_valid_image_file(path: Path) -> bool:
+    if not path.is_file() or path.stat().st_size <= 2048:
+        return False
+    try:
+        with Image.open(path) as im:
+            im.verify()
+        return True
+    except Exception:
+        return False
+
+
 def resolve_character_portrait(series_id: int, character: Any) -> Path | None:
     """Locate the highest-quality real face portrait for a character."""
     char_id = getattr(character, "id", None)
@@ -189,10 +200,10 @@ def resolve_character_portrait(series_id: int, character: Any) -> Path | None:
         rdir = character_ref_dir(series_id, int(char_id))
         for slot in ("front_neutral", "outfit_alt", "expr_angry", "expr_sad", "profile_side", "full_body"):
             cand = rdir / f"{slot}.png"
-            if cand.is_file() and cand.stat().st_size > 2048:
+            if _is_valid_image_file(cand):
                 return cand
         main_p = portrait_path_for(series_id, int(char_id))
-        if main_p.is_file() and main_p.stat().st_size > 2048:
+        if _is_valid_image_file(main_p):
             return main_p
 
     # Check avatar_path / reference_image_path attributes
@@ -200,11 +211,11 @@ def resolve_character_portrait(series_id: int, character: Any) -> Path | None:
         val = getattr(character, attr, None)
         if val:
             p = Path(str(val))
-            if is_real_portrait(p):
+            if is_real_portrait(p) and _is_valid_image_file(p):
                 return p
             # Check relative to storage_path
             p2 = settings.storage_path / str(val).lstrip("/\\")
-            if is_real_portrait(p2):
+            if is_real_portrait(p2) and _is_valid_image_file(p2):
                 return p2
     return None
 
@@ -268,7 +279,7 @@ def _make_monogram_portrait(
         width=max(2, w // 140),
     )
     # Subtle initial monogram
-    initial = (name.strip()[:1] or "?").upper()
+    initial = ((name or "").strip()[:1] or "?").upper()
     fnt = _load_font(int(head_r * 1.05), "bold")
     bb = draw.textbbox((0, 0), initial, font=fnt)
     tw, th = bb[2] - bb[0], bb[3] - bb[1]
@@ -730,9 +741,9 @@ def _composite_cast_pyramid(
                 graded = _grade_portrait(cropped, is_lead=is_lead, palette=palette, depth_dim=float(slot["dim"]))
                 real_count += 1
             except Exception:
-                graded = _make_monogram_portrait(getattr(char, "name", "?"), role, (pw, ph), palette)
+                graded = _make_monogram_portrait(str(getattr(char, "name", None) or "?"), role, (pw, ph), palette)
         else:
-            graded = _make_monogram_portrait(getattr(char, "name", "?"), role, (pw, ph), palette)
+            graded = _make_monogram_portrait(str(getattr(char, "name", None) or "?"), role, (pw, ph), palette)
 
         mask = _feathered_portrait_mask(
             pw,
@@ -791,6 +802,74 @@ def _apply_cinema_scrims_and_vignette(canvas: Image.Image, ratio: str) -> Image.
     return Image.alpha_composite(canvas, scrim_full)
 
 
+_THAI_LEADING_VOWELS = set("เแโใไ")
+_THAI_COMBINING_OR_FOLLOWING = set("ัิีึืุู็่้๊๋์ํะาำๆฯๅ")
+
+
+def _thai_grapheme_clusters(text: str) -> list[str]:
+    """Split text into indivisible Thai/Latin grapheme clusters (leading vowels stay with their consonant, combining marks attach)."""
+    clusters: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        # Attach leading Thai vowel(s) to the following base consonant
+        buf = ch
+        i += 1
+        if ch in _THAI_LEADING_VOWELS and i < n:
+            buf += text[i]
+            i += 1
+        # Attach all trailing combining marks / tone marks / following short vowels
+        while i < n and text[i] in _THAI_COMBINING_OR_FOLLOWING:
+            buf += text[i]
+            i += 1
+        clusters.append(buf)
+    return clusters
+
+
+def _thai_word_segments(text: str) -> list[str]:
+    """Segment Thai/mixed text into word/syllable units without ever splitting a leading vowel or combining mark."""
+    # Optional pythainlp if installed in environment
+    try:
+        from pythainlp.tokenize import word_tokenize  # type: ignore
+
+        segs = [s for s in word_tokenize(text, engine="newmm") if s]
+        if len(segs) >= 2:
+            return segs
+    except Exception:
+        pass
+
+    # Pure-Python syllable-aware segmentation:
+    # Group grapheme clusters and prefer breaking before leading vowels (เ แ โ ใ ไ),
+    # punctuation/spaces, or after trailing vowels (า ะ ำ ๆ ฯ).
+    clusters = _thai_grapheme_clusters(text)
+    if len(clusters) <= 1:
+        return clusters
+    segments: list[str] = []
+    cur = clusters[0]
+    for cl in clusters[1:]:
+        starts_with_leading = cl[0] in _THAI_LEADING_VOWELS
+        prev_ends_vowel = cur[-1] in set("ะาำๆฯ")
+        is_space_or_punct = cl[0].isspace() or cl[0] in ":|-—–·•,/()[]"
+        prev_is_space_or_punct = cur[-1].isspace() or cur[-1] in ":|-—–·•,/()[]"
+        if starts_with_leading or prev_ends_vowel or is_space_or_punct or prev_is_space_or_punct:
+            segments.append(cur)
+            cur = cl
+        else:
+            cur += cl
+    if cur:
+        segments.append(cur)
+    # If segmentation produced only 1 long chunk (no leading/trailing vowels), fall back to clusters
+    if len(segments) <= 1 and len(clusters) >= 2:
+        return clusters
+    return segments
+
+
+def _measure_text_w(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> int:
+    bb = draw.textbbox((0, 0), text, font=font)
+    return int(bb[2] - bb[0])
+
+
 def _wrap_text_to_width(
     draw: ImageDraw.ImageDraw,
     text: str,
@@ -798,36 +877,36 @@ def _wrap_text_to_width(
     max_width: int,
     max_lines: int = 2,
 ) -> list[str]:
-    """Wrap Thai or English title cleanly into 1-2 balanced lines without mid-word breaks if possible."""
+    """Wrap Thai or English title cleanly into 1-2 balanced lines without mid-word/floating-vowel breaks."""
     clean = " ".join((text or "").strip().split())
     if not clean:
         return []
-    bb = draw.textbbox((0, 0), clean, font=font)
-    if (bb[2] - bb[0]) <= max_width or max_lines <= 1:
+    if _measure_text_w(draw, clean, font) <= max_width or max_lines <= 1:
         return [clean]
 
-    # Prefer clean natural split on subtitle separators (`:`, `|`, `—`, ` - `)
-    for sep in (" : ", ": ", " | ", " — ", " - "):
+    # 1. Prefer clean natural split on subtitle separators (`:`, `|`, `—`, ` - `)
+    for sep in (" : ", ": ", ":", " | ", " — ", " - ", " – "):
         if sep in clean:
             left, right = clean.split(sep, 1)
             l1, l2 = left.strip(), right.strip()
             if l1 and l2:
-                w1 = draw.textbbox((0, 0), l1, font=font)[2]
-                w2 = draw.textbbox((0, 0), l2, font=font)[2]
+                w1 = _measure_text_w(draw, l1, font)
+                w2 = _measure_text_w(draw, l2, font)
                 if w1 <= max_width and w2 <= max_width:
                     return [l1, l2]
 
-    # Word-based wrap if spaces exist
+    # 2. Word-based wrap if spaces exist
     words = clean.split(" ")
     if len(words) >= 2:
-        # Try finding the most balanced 2-line split
         best_split: tuple[str, str] | None = None
         best_diff = 10**9
         for i in range(1, len(words)):
-            l1 = " ".join(words[:i])
-            l2 = " ".join(words[i:])
-            w1 = draw.textbbox((0, 0), l1, font=font)[2]
-            w2 = draw.textbbox((0, 0), l2, font=font)[2]
+            l1 = " ".join(words[:i]).strip()
+            l2 = " ".join(words[i:]).strip()
+            if not l1 or not l2:
+                continue
+            w1 = _measure_text_w(draw, l1, font)
+            w2 = _measure_text_w(draw, l2, font)
             if w1 <= max_width and w2 <= max_width:
                 diff = abs(w1 - w2)
                 if diff < best_diff:
@@ -836,14 +915,47 @@ def _wrap_text_to_width(
         if best_split:
             return [best_split[0], best_split[1]]
 
-    # Character-balanced split for continuous Thai titles without spaces
-    mid = len(clean) // 2
-    # Avoid breaking right before a Thai combining mark (tone/upper/lower vowel)
-    combining = set("ัิีึืุู็่้๊๋์ํ")
-    split_idx = mid
-    while split_idx < len(clean) - 1 and clean[split_idx] in combining:
-        split_idx += 1
-    return [clean[:split_idx].strip(), clean[split_idx:].strip()]
+    # 3. Thai word/syllable-aware balanced split (never splits a leading vowel or combining mark!)
+    segs = _thai_word_segments(clean)
+    if len(segs) >= 2:
+        best_seg_split: tuple[str, str] | None = None
+        best_seg_score = 10**9
+        # First try splits where both lines fit within max_width
+        for i in range(1, len(segs)):
+            l1 = "".join(segs[:i]).strip()
+            l2 = "".join(segs[i:]).strip()
+            if not l1 or not l2:
+                continue
+            w1 = _measure_text_w(draw, l1, font)
+            w2 = _measure_text_w(draw, l2, font)
+            if w1 <= max_width and w2 <= max_width:
+                score = abs(w1 - w2)
+                if score < best_seg_score:
+                    best_seg_score = score
+                    best_seg_split = (l1, l2)
+        if best_seg_split:
+            return [best_seg_split[0], best_seg_split[1]]
+        # Otherwise pick the most balanced segment split (caller shrinks font size to fit)
+        for i in range(1, len(segs)):
+            l1 = "".join(segs[:i]).strip()
+            l2 = "".join(segs[i:]).strip()
+            if not l1 or not l2:
+                continue
+            w1 = _measure_text_w(draw, l1, font)
+            w2 = _measure_text_w(draw, l2, font)
+            score = abs(w1 - w2) + max(0, max(w1, w2) - max_width) * 2
+            if score < best_seg_score:
+                best_seg_score = score
+                best_seg_split = (l1, l2)
+        if best_seg_split:
+            return [best_seg_split[0], best_seg_split[1]]
+
+    # 4. Last-resort grapheme-cluster midpoint split (still never splits leading vowel or combining mark)
+    clusters = _thai_grapheme_clusters(clean)
+    if len(clusters) >= 2:
+        mid = len(clusters) // 2
+        return ["".join(clusters[:mid]).strip(), "".join(clusters[mid:]).strip()]
+    return [clean]
 
 
 def _draw_metallic_title(
@@ -1051,6 +1163,7 @@ def _draw_editorial_typography(
                 by += bth + int(h * 0.008)
 
     # Stamp sleek Drama Studio emblem watermark at top-right corner of cover
+    is_wide = ratio == "16x9"
     wm_file = Path(__file__).resolve().parent.parent / "static" / "img" / "logo-watermark.png"
     if wm_file.is_file():
         try:
@@ -1071,9 +1184,17 @@ def _draw_editorial_typography(
 
 def _save_jpeg_atomic(image: Image.Image, dest: Path, quality: int = 93) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix(".tmp.jpg")
-    image.convert("RGB").save(tmp, format="JPEG", quality=quality, subsampling=0, optimize=True)
-    os.replace(tmp, dest)
+    tmp = dest.with_name(f".{dest.stem}.{os.getpid()}.{random.randint(1000, 9999)}.tmp.jpg")
+    try:
+        image.convert("RGB").save(tmp, format="JPEG", quality=quality, subsampling=0, optimize=True)
+        os.replace(tmp, dest)
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+        raise
     return dest
 
 

@@ -139,9 +139,12 @@ def _detect_glam_gender(name: str, current_appearance: str, gender_hint: str = "
     if f_score > m_score:
         return "female"
     try:
+        from types import SimpleNamespace
         from app.services.tts_engine import _infer_gender
 
-        inferred = _infer_gender(name or "", current_appearance or "")
+        inferred = _infer_gender(
+            SimpleNamespace(name=name or "", appearance_prompt=current_appearance or "", role_type="", voice_id="")
+        )
         if inferred in ("male", "female"):
             return inferred
     except Exception:

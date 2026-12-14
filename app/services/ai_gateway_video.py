@@ -194,13 +194,16 @@ def build_cinematic_video_prompt(
     visual_style: str = "",
 ) -> str:
     """Build a deterministic Thai TV lakorn / Luxury Glam / dark-cinema photorealistic video prompt."""
-    parts = [visual_prompt.strip()]
-    if location_context.strip() and location_context.strip().lower()[:32] not in visual_prompt.lower():
-        parts.append(f"Mandatory setting & environment lock: {location_context.strip()}")
-    if dialogue_context.strip():
-        parts.append(f"Actor emotional performance & physical action matching spoken line: {dialogue_context.strip()[:260]}")
-    if appearance_notes.strip():
-        parts.append(f"Character appearance lock: {appearance_notes.strip()}")
+    parts = [(visual_prompt or "").strip()]
+    loc_clean = (location_context or "").strip()
+    dlg_clean = (dialogue_context or "").strip()
+    app_clean = (appearance_notes or "").strip()
+    if loc_clean and loc_clean.lower()[:32] not in (visual_prompt or "").lower():
+        parts.append(f"Mandatory setting & environment lock: {loc_clean}")
+    if dlg_clean:
+        parts.append(f"Actor emotional performance & physical action matching spoken line: {dlg_clean[:260]}")
+    if app_clean:
+        parts.append(f"Character appearance lock: {app_clean}")
     if shot_hint:
         parts.append(f"Camera & shot direction: {shot_hint}")
     parts.append("Upright vertical 9:16 portrait orientation with level horizon; never rotate sideways or upside down, never invent extra hands or unrelated objects")
@@ -226,13 +229,16 @@ def enhance_prompt_via_gateway(
     """สร้าง SS-class photorealistic human cinema prompt ภาษาอังกฤษที่สอดคล้องกับบท ตัวละคร และสถานที่ 100% (ป้องกันการตัดคำจาก thinking tokens)."""
     dark_scene = is_dark_cinematic_scene(visual_prompt, location_context, dialogue_context, shot_hint)
     glam_scene = is_luxury_glam_scene(visual_style, visual_prompt, appearance_notes, location_context, dialogue_context, shot_hint)
-    parts = [visual_prompt.strip()]
-    if location_context.strip() and location_context.strip().lower()[:32] not in visual_prompt.lower():
-        parts.append(f"Mandatory setting & environment lock: {location_context.strip()}")
-    if dialogue_context.strip():
-        parts.append(f"Actor emotional performance & physical action matching spoken line: {dialogue_context.strip()[:260]}")
-    if appearance_notes.strip():
-        parts.append(f"Character appearance lock: {appearance_notes.strip()}")
+    parts = [(visual_prompt or "").strip()]
+    loc_clean = (location_context or "").strip()
+    dlg_clean = (dialogue_context or "").strip()
+    app_clean = (appearance_notes or "").strip()
+    if loc_clean and loc_clean.lower()[:32] not in (visual_prompt or "").lower():
+        parts.append(f"Mandatory setting & environment lock: {loc_clean}")
+    if dlg_clean:
+        parts.append(f"Actor emotional performance & physical action matching spoken line: {dlg_clean[:260]}")
+    if app_clean:
+        parts.append(f"Character appearance lock: {app_clean}")
     if shot_hint:
         parts.append(f"Camera & shot direction: {shot_hint}")
     deterministic_full = " | ".join(p for p in parts if p)
@@ -615,11 +621,11 @@ def try_generate_colab_video(
     glam_grade: bool | None = None,
 ) -> tuple[bool, str]:
     """สร้างวิดีโอระดับ Production ผ่าน ai.nutthawut.dev: I2V, Multi-shot ต่อเนื่อง, Seed lock, Shot resume และ Color grade ครั้งเดียว."""
-    api_key = api_key.strip()
+    api_key = (api_key or "").strip()
     if not api_key:
         return False, "ยังไม่มีคีย์ AI Gateway (ai.nutthawut.dev) จึงเรนเดอร์พรีวิวในเครื่อง"
 
-    origin = origin.rstrip("/")
+    origin = (origin or GATEWAY_ORIGIN).rstrip("/")
     preset = QUALITY_SETTINGS.get(quality, QUALITY_SETTINGS["ss_cinema"])
     steps = int(num_steps if num_steps is not None else preset["steps"])
     # For Tela MiniMax-H3 Ref2VA (--ref <Picture 1>), prefer the clean user-prepared character portrait
@@ -694,8 +700,11 @@ def try_generate_colab_video(
             return False, f"{info} ใช้พรีวิวในเครื่อง"
         try:
             upscale_and_match(raw_tmp, duration_sec, destination, target_w, target_h, grade=True, crf=18, glam_grade=use_glam_grade)
+        except JobCancelled:
+            raise
         except Exception:
-            shutil.move(str(raw_tmp), str(destination))
+            if raw_tmp.is_file():
+                shutil.move(str(raw_tmp), str(destination))
         finally:
             raw_tmp.unlink(missing_ok=True)
         return True, f"Production {info} ({steps} steps · seed {base_seed} · job {job_id[:8]})"
@@ -794,8 +803,12 @@ def try_generate_colab_video(
                 # Keep work_dir intact so next retry resumes from the failed shot!
                 return False, f"Shot {idx + 1}/{len(shot_durations)} ไม่สำเร็จ ({info}) ใช้พรีวิวในเครื่อง"
 
-            upscale_and_match(shot_raw, dur, shot_up, target_w, target_h, grade=True, crf=18, glam_grade=use_glam_grade)
-            shot_raw.unlink(missing_ok=True)
+            try:
+                upscale_and_match(shot_raw, dur, shot_up, target_w, target_h, grade=True, crf=18, glam_grade=use_glam_grade)
+            except JobCancelled:
+                raise
+            finally:
+                shot_raw.unlink(missing_ok=True)
             manifest[key] = sig
             _save_manifest(manifest_path, manifest)
             shot_paths.append(shot_up)

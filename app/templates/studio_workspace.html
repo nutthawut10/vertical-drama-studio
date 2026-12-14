@@ -24,6 +24,9 @@
   .wx-step.is-done .n{background:var(--ios-green);color:#fff}
   .wx-step.is-active{background:var(--ios-blue-soft);color:var(--ios-blue);box-shadow:inset 0 0 0 1px rgba(0,122,255,.35)}
   .wx-step.is-active .n{background:var(--ios-blue);color:#fff}
+  html[data-theme="dark"] .wx-step.is-done .n{background:#16a34a;color:#fff}
+  html[data-theme="dark"] .wx-step.is-active{box-shadow:inset 0 0 0 1px var(--ios-blue-ring)}
+  html[data-theme="dark"] .wx-step.is-active .n{background:#fafafa;color:#09090b}
   .wx-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between}
   .wx-chip{display:inline-block;padding:1px 8px;border-radius:6px;background:var(--ios-input-bg);color:var(--ios-muted);font-size:11px;margin:2px 4px 2px 0;border:1px solid var(--ios-line)}
   .wx-plan{background:var(--ios-input-bg);border:1px solid var(--ios-line);border-radius:12px;padding:8px 10px;margin:0 0 10px;font-size:12px}
@@ -83,7 +86,7 @@
     <div class="sh-meta-row mt-8">
       {% set _ws_vs = (episode.series.visual_style if (episode.series and episode.series.visual_style) else '')|lower %}
       {% if 'glam' in _ws_vs or 'luxury' in _ws_vs or 'ไฮแฟชั่น' in _ws_vs %}
-        <span class="badge" style="background:linear-gradient(135deg,rgba(212,163,74,.22),rgba(245,215,142,.12));color:#b87d14;border:1px solid rgba(212,163,74,.48)" title="{{ L('Warm golden-hour Luxury Glam lighting & soft beauty grade active', 'เปิดใช้งานโทนแสง Luxury Glam อบอุ่นและเกรดสีผิวสวยเนียนอัตโนมัติ') }}">Luxury Glam</span>
+        <span class="badge badge-glam" title="{{ L('Warm golden-hour Luxury Glam lighting & soft beauty grade active', 'เปิดใช้งานโทนแสง Luxury Glam อบอุ่นและเกรดสีผิวสวยเนียนอัตโนมัติ') }}">Luxury Glam</span>
       {% elif 'noir' in _ws_vs or 'dark' in _ws_vs %}
         <span class="badge gray" title="{{ L('Dark Noir Cinema lighting active', 'เปิดใช้งานโทนแสง Dark Noir Cinema') }}">Dark Cinema</span>
       {% elif 'raw' in _ws_vs or 'candid' in _ws_vs or '35mm' in _ws_vs %}
@@ -1017,7 +1020,8 @@
 
   var auditionAudio = document.getElementById("studio-audition-player");
   document.addEventListener("click", function (ev) {
-    var btn = ev.target.closest(".js-audition-btn");
+    var tgt = ev.target instanceof Element ? ev.target : (ev.target && ev.target.parentElement);
+    var btn = tgt ? tgt.closest(".js-audition-btn") : null;
     if (!btn) return;
     ev.preventDefault();
     var kind = btn.getAttribute("data-kind") || "sfx";
@@ -1052,7 +1056,7 @@
         body: new FormData(form),
         credentials: "same-origin"
       })
-        .then(function (r) { return r.json(); })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
         .then(function (d) {
           if (submitBtn) submitBtn.disabled = false;
           if (!d || !d.ok) {
@@ -1063,7 +1067,8 @@
           if (d.clip_url) {
             var vid = document.getElementById("scene-video-" + scId);
             if (vid) {
-              vid.src = d.clip_url;
+              var bust = (d.clip_url.indexOf("?") === -1 ? "?v=" : "&v=") + Date.now();
+              vid.src = d.clip_url + bust;
               vid.load();
             }
           }

@@ -175,28 +175,46 @@ async def security_headers(request: Request, call_next):
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
-    if request.url.path.startswith("/api/"):
-        return JSONResponse({"error": str(exc.detail or "error")}, status_code=exc.status_code)
+    accept = (request.headers.get("accept") or "").lower()
+    if request.url.path.startswith("/api/") or "application/json" in accept:
+        return JSONResponse({"ok": False, "error": str(exc.detail or "error")}, status_code=exc.status_code)
+    from app.i18n import get_lang, make_inline_l, make_translator
+
+    lang = get_lang(request)
+    is_th = lang == "th"
     db = db_session()
     try:
-        title = "ไม่พบหน้าที่ต้องการ" if exc.status_code == 404 else "เกิดข้อผิดพลาด"
-        detail = (
-            "หน้านี้อาจถูกย้ายหรือไม่มีอยู่แล้ว"
-            if exc.status_code == 404
-            else (str(exc.detail) if exc.status_code < 500 else "ระบบขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง")
-        )
+        try:
+            user = current_user(request, db)
+        except Exception:
+            user = None
+        if exc.status_code == 404:
+            title = "ไม่พบหน้าที่ต้องการ" if is_th else "Page Not Found"
+            detail = "หน้านี้อาจถูกย้ายหรือไม่มีอยู่แล้ว" if is_th else "This page may have been moved or does not exist."
+        else:
+            title = "เกิดข้อผิดพลาด" if is_th else "Something Went Wrong"
+            detail = (
+                str(exc.detail)
+                if exc.status_code < 500 and exc.detail
+                else ("ระบบขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง" if is_th else "Temporary server error. Please try again.")
+            )
         return templates.TemplateResponse(
             request,
             "error.html",
             {
                 "request": request,
-                "user": current_user(request, db),
+                "user": user,
+                "lang": lang,
+                "t": make_translator(lang),
+                "L": make_inline_l(lang),
                 "csrf": ensure_csrf(request),
                 "flash_messages": [],
                 "app_name": settings.app_name,
                 "asset_v": _ASSET_V,
                 "active_path": request.url.path,
                 "base_url": settings.base_url.rstrip("/"),
+                "ai_gateway_url": settings.ai_gateway_url.rstrip("/"),
+                "openrouter_enabled": settings.openrouter_enabled,
                 "status_code": exc.status_code,
                 "error_title": title,
                 "error_detail": detail,
@@ -327,6 +345,8 @@ def _gateway_status(db: Session, user: User | None, *, force_refresh: bool = Fal
             )
             if r.status_code == 200:
                 body = r.json() if r.content else {}
+                if not isinstance(body, dict):
+                    body = {}
                 info = {
                     "configured": True,
                     "online": bool(body.get("online")),
@@ -342,7 +362,7 @@ def _gateway_status(db: Session, user: User | None, *, force_refresh: bool = Fal
                     "wake_status": str(body.get("wake_status") or ""),
                     "wake_detail": str(body.get("wake_detail") or ""),
                 }
-        except httpx.HTTPError:
+        except (httpx.HTTPError, ValueError):
             pass
     _GW_CACHE[user.id] = (now, info)
     return info
@@ -381,18 +401,18 @@ def _save_episode_draft(db: Session, episode: Episode, draft, characters: list[S
                 episode_id=episode.id,
                 scene_order=scene.scene_order,
                 duration_sec=scene.duration_sec,
-                camera_movement=scene.camera_movement,
+                camera_movement=(scene.camera_movement or "")[:100] or None,
                 dialogue_text=scene.dialogue_text,
                 speaker_character_id=by_name.get(scene.speaker_name),
                 visual_prompt=scene.visual_prompt,
                 video_provider=scene.video_provider,
-                recommendation_reason=scene.recommendation_reason[:255],
+                recommendation_reason=(scene.recommendation_reason or "")[:255],
                 scene_cost_usd=cost,
                 approval_status="draft",
                 status="pending",
             )
         )
-    episode.title = draft.title
+    episode.title = (draft.title or episode.title or f"ตอนที่ {episode.episode_number}")[:255]
     episode.cliffhanger_hook = draft.cliffhanger_hook
     episode.estimated_cost_usd = estimated
     episode.status = "draft"
@@ -555,7 +575,7 @@ def register_submit(
             300,
             "สมัครสมาชิกถี่เกินไป กรุณารอ 5 นาทีแล้วลองใหม่อีกครั้ง",
         )
-        email_clean = email.strip().lower()
+        email_clean = email.strip().lower()[:255]
         if "@" not in email_clean or len(password) < 8 or len(full_name.strip()) < 2:
             flash(request, "กรอกชื่อ อีเมล และรหัสผ่านอย่างน้อย 8 ตัว", "danger")
             return RedirectResponse("/register", status_code=303)
@@ -565,7 +585,7 @@ def register_submit(
         user = User(
             email=email_clean,
             password_hash=hash_password(password),
-            full_name=full_name.strip(),
+            full_name=full_name.strip()[:150],
             role="user",
             plan_tier="free",
             is_active=True,
@@ -1110,13 +1130,13 @@ def account_save(
             return go_login()
         if full_name.strip():
             user.full_name = full_name.strip()[:150]
-        handle = username.strip().lower()
+        handle = username.strip().lower()[:64]
         if handle:
             taken = db.query(User).filter(User.username == handle, User.id != user.id).first()
             if taken:
                 flash(request, "ชื่อผู้ใช้นี้มีคนใช้แล้ว", "danger")
                 return RedirectResponse("/settings/account", status_code=303)
-            user.username = handle[:64]
+            user.username = handle
         if new_password:
             if len(new_password) < 8 or not verify_password(current_password, user.password_hash):
                 flash(request, "รหัสเดิมไม่ถูกต้อง หรือรหัสใหม่สั้นกว่า 8 ตัว", "danger")
@@ -1224,6 +1244,7 @@ def create_series(
     idea: str = Form(""),
     episode_target: int = Form(3),
     audience: str = Form("ผู้ชมซีรีส์สั้นอายุ 18-35"),
+    visual_style: str = Form(""),
     routing_mode: str = Form(DEFAULT_VIDEO_PROVIDER),
     video_provider: str = Form(""),
     voice_target: str = Form(""),
@@ -1245,10 +1266,20 @@ def create_series(
             return RedirectResponse("/studio", status_code=303)
         if genre not in GENRE_LABELS:
             genre = "romance"
-        title = title.strip() or "ซีรีส์ไม่มีชื่อ"
+        title = (title.strip() or "ซีรีส์ไม่มีชื่อ")[:255]
         idea = idea.strip() or title
         count = max(1, min(int(episode_target or 1), 20))
-        visual_style = "Live-action Thai cinema drama, ARRI Alexa 35, 85mm f/1.8, natural skin pores, moody lighting, 9:16 vertical"
+        from app.routes_studio_pro import VISUAL_STYLE_PRESETS
+
+        vs_raw = (visual_style or "").strip()
+        vs_key = vs_raw.lower()
+        if vs_key in VISUAL_STYLE_PRESETS:
+            resolved_visual_style = VISUAL_STYLE_PRESETS[vs_key]["value"][:120]
+        elif vs_raw:
+            resolved_visual_style = vs_raw[:120]
+        else:
+            resolved_visual_style = VISUAL_STYLE_PRESETS["luxury_glam"]["value"][:120]
+        visual_style = resolved_visual_style
 
         gw_row = (
             db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
@@ -1303,7 +1334,7 @@ def create_series(
             synopsis=synopsis,
             idea=idea,
             visual_style=visual_style,
-            target_audience=audience.strip() or "ผู้ชมซีรีส์สั้นอายุ 18-35",
+            target_audience=(audience.strip() or "ผู้ชมซีรีส์สั้นอายุ 18-35")[:150],
             episode_target=count,
             routing_mode=db_routing_mode,
             default_aspect_ratio=aspect if aspect in {"9:16", "4:5", "16:9"} else "9:16",
@@ -1314,10 +1345,10 @@ def create_series(
         for character in characters:
             row = SeriesCharacter(
                 series_id=series.id,
-                name=character.name,
-                role_type=character.role_type,
+                name=(character.name or "ตัวละคร")[:100],
+                role_type=character.role_type if character.role_type in {"protagonist", "antagonist", "supporting"} else "supporting",
                 appearance_prompt=character.appearance_prompt,
-                voice_id=character.voice_id,
+                voice_id=(character.voice_id or "th-TH-PremwadeeNeural")[:100],
             )
             db.add(row)
             char_rows.append(row)
@@ -1326,7 +1357,7 @@ def create_series(
             episode = Episode(
                 series_id=series.id,
                 episode_number=draft.episode_number,
-                title=draft.title,
+                title=(draft.title or f"ตอนที่ {draft.episode_number}")[:255],
                 cliffhanger_hook=draft.cliffhanger_hook,
                 status="queued" if gw_key else "draft",
             )
@@ -1587,7 +1618,7 @@ def update_character(
             character.role_type = role_type
         if appearance.strip():
             character.appearance_prompt = appearance.strip()
-        character.voice_id = voice_id.strip() or "th-TH-PremwadeeNeural"
+        character.voice_id = (voice_id.strip() or "th-TH-PremwadeeNeural")[:100]
         # Keep real uploaded portraits intact! Only regenerate wireframe placeholder sheets.
         existing = Path(character.reference_image_path) if character.reference_image_path else None
         if not is_real_portrait(existing):
@@ -1778,7 +1809,7 @@ async def add_character(
             name=name.strip()[:100],
             role_type=role_type,
             appearance_prompt=appearance.strip(),
-            voice_id=voice_id.strip() or "th-TH-PremwadeeNeural",
+            voice_id=(voice_id.strip() or "th-TH-PremwadeeNeural")[:100],
         )
         db.add(character)
         db.flush()
@@ -2124,7 +2155,7 @@ def _own_episode(db: Session, user: User, episode_id: int) -> Episode | None:
         .filter(Episode.id == episode_id)
         .one_or_none()
     )
-    if episode is None:
+    if episode is None or episode.series is None:
         return None
     if episode.series.user_id != user.id and user.role != "admin":
         return None
@@ -2209,7 +2240,7 @@ def add_episode(request: Request, series_id: int, csrf: str = Form("")):
         episode = Episode(
             series_id=series.id,
             episode_number=next_num,
-            title=draft.title,
+            title=(draft.title or f"ตอนที่ {next_num}")[:255],
             cliffhanger_hook=draft.cliffhanger_hook,
             status="draft",
         )
@@ -2217,7 +2248,7 @@ def add_episode(request: Request, series_id: int, csrf: str = Form("")):
         db.flush()
         _save_episode_draft(db, episode, draft, list(series.characters))
         for scene in episode.scenes:
-            scene.render_note = note
+            scene.render_note = note[:255]
         series.episode_target = max(series.episode_target or 0, next_num)
         db.commit()
         flash(request, f"เพิ่มตอนที่ {next_num} แล้ว ({note})", "ok")
@@ -2392,7 +2423,7 @@ def update_scene(
         scene.dialogue_text = dialogue_text.strip()
         scene.visual_prompt = visual_prompt.strip() or scene.visual_prompt
         scene.video_provider = video_provider
-        scene.camera_movement = camera_movement.strip() or scene.camera_movement
+        scene.camera_movement = (camera_movement.strip() or scene.camera_movement or "")[:100] or None
         scene.duration_sec = _snap_duration(video_provider, duration_sec)
         if speaker_character_id.strip():
             try:
@@ -2408,7 +2439,7 @@ def update_scene(
             if scene.status in {"completed", "failed"}:
                 scene.status = "pending"  # content changed -> needs a fresh render (old clip is kept until then)
         scene.scene_cost_usd = estimate_scene_cost(scene.video_provider, scene.duration_sec)
-        scene.recommendation_reason = VIDEO_PROVIDERS[scene.video_provider].best_for
+        scene.recommendation_reason = VIDEO_PROVIDERS[scene.video_provider].best_for[:255]
         episode.estimated_cost_usd = sum((s.scene_cost_usd or 0 for s in episode.scenes), Decimal("0"))
         db.commit()
         flash(request, f"บันทึกฉาก {scene.scene_order} แล้ว", "ok")
@@ -2426,7 +2457,7 @@ def _rewrite_background(episode_id: int) -> None:
             .filter(Episode.id == episode_id)
             .one_or_none()
         )
-        if episode is None:
+        if episode is None or episode.series is None:
             return
         series = episode.series
         had_scenes = bool(list(episode.scenes))
@@ -2941,7 +2972,13 @@ def admin_page(request: Request, q: str = "", plan: str = ""):
             .all()
         )
         usage = shutil.disk_usage(settings.storage_path)
-        storage_bytes = sum(p.stat().st_size for p in settings.storage_path.rglob("*") if p.is_file())
+        storage_bytes = 0
+        for p in settings.storage_path.rglob("*"):
+            try:
+                if p.is_file():
+                    storage_bytes += p.stat().st_size
+            except OSError:
+                pass
         return render_page(
             request,
             "admin.html",
@@ -3063,9 +3100,11 @@ def colab_power_route(request: Request, action: str, back: str = Form("/dashboar
                 timeout=30,
             )
             body = r.json() if r.content else {}
+            if not isinstance(body, dict):
+                body = {}
             msg = str(body.get("message") or body.get("detail") or f"HTTP {r.status_code}")
             flash(request, msg, "ok" if r.status_code == 200 else "warn")
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ValueError) as exc:
             flash(request, f"สั่ง {action} เครื่องไม่สำเร็จ ({exc.__class__.__name__})", "danger")
         _GW_CACHE.pop(user.id, None)
         return RedirectResponse(safe_back, status_code=303)
@@ -3155,8 +3194,11 @@ def nas_test_route(request: Request, csrf: str = Form("")):
 def _video_size_bytes(path_str: str | None) -> int:
     if not path_str:
         return 0
-    p = Path(path_str)
-    return p.stat().st_size if p.is_file() else 0
+    try:
+        p = Path(path_str)
+        return p.stat().st_size if p.is_file() else 0
+    except OSError:
+        return 0
 
 
 @app.get("/videos", response_class=HTMLResponse)

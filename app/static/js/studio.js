@@ -4,7 +4,9 @@
 
   const STATUS_TH = {
     draft: "ร่าง",
+    pending: "รอคิว",
     queued: "รอคิว",
+    generating: "กำลังสร้าง",
     rendering: "กำลังเรนเดอร์",
     completed: "เสร็จสิ้น",
     ready: "พร้อมโพสต์",
@@ -135,7 +137,7 @@
     async function poll() {
       try {
         const [response, rs] = await Promise.all([
-          fetch("/api/episodes/" + episodeId + "/progress", { headers: { Accept: "application/json" } }),
+          fetch("/api/episodes/" + episodeId + "/progress", { headers: { Accept: "application/json" } }).catch(() => null),
           renderStateOk
             ? fetch("/studio/episodes/" + episodeId + "/render-state", { headers: { Accept: "application/json" } }).catch(() => null)
             : Promise.resolve(null),
@@ -145,8 +147,8 @@
           if (rs.status === 404) renderStateOk = false;
           else if (rs.ok) state = await rs.json().catch(() => null);
         }
-        if (!response.ok && !state) return;
-        const payload = response.ok ? await response.json() : {};
+        if ((!response || !response.ok) && !state) return;
+        const payload = (response && response.ok) ? await response.json().catch(() => ({})) : {};
         if (state) {
           if (state.status) payload.status = state.status;
           if (typeof state.progress === "number") payload.progress = state.progress;
@@ -289,6 +291,8 @@
         }
 
         if (isWaiting && status && status !== "queued") {
+          clearInterval(timer);
+          clearInterval(clockTimer);
           window.location.reload();
           return;
         }
@@ -656,7 +660,10 @@
               : (/T4/i.test(info + " " + rawTier) ? "T4" : "GPU")))));
             tier = `${prefix}${chip}`.trim();
           }
-          colabPill.innerHTML = `<span class="status-dot" aria-hidden="true"></span>${tier}`;
+          const dot = document.createElement("span");
+          dot.className = "status-dot";
+          dot.setAttribute("aria-hidden", "true");
+          colabPill.replaceChildren(dot, document.createTextNode(tier));
           colabPill.classList.add("is-online");
           colabPill.classList.remove("is-offline");
           const parts = [data.node_name || "Colab GPU"];
@@ -873,9 +880,13 @@
   /* ── Drag-and-Drop Scene Reorder ─────────────────────────────────────── */
   const sortable = document.getElementById("scene-sortable");
   if (sortable) {
+    const closestEl = (node, sel) => {
+      const el = node instanceof Element ? node : (node && node.parentElement);
+      return el ? el.closest(sel) : null;
+    };
     let dragged = null;
     sortable.addEventListener("dragstart", (e) => {
-      const item = e.target.closest(".scene-link[data-scene-id]");
+      const item = closestEl(e.target, ".scene-link[data-scene-id]");
       if (!item) return;
       dragged = item;
       item.style.opacity = "0.5";
@@ -887,7 +898,7 @@
     });
     sortable.addEventListener("dragover", (e) => {
       e.preventDefault();
-      const target = e.target.closest(".scene-link[data-scene-id]");
+      const target = closestEl(e.target, ".scene-link[data-scene-id]");
       if (!dragged || !target || target === dragged) return;
       const rect = target.getBoundingClientRect();
       const after = (e.clientY - rect.top) > rect.height / 2;
@@ -911,9 +922,11 @@
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.ok) {
           window.location.reload();
+        } else {
+          window.location.reload();
         }
       } catch (_err) {
-        // Ignore network errors silently
+        window.location.reload();
       }
     });
   }
@@ -1154,9 +1167,13 @@
 
     // Scene card drag/drop (reorder OR receive character/location drop)
     if (track) {
+      const closestWf = (node, sel) => {
+        const el = node instanceof Element ? node : (node && node.parentElement);
+        return el ? el.closest(sel) : null;
+      };
       let dragWrap = null;
       track.addEventListener("dragstart", (e) => {
-        const card = e.target.closest(".wf-node-card");
+        const card = closestWf(e.target, ".wf-node-card");
         if (!card) return;
         dragWrap = card.closest(".wf-node-wrap");
         dragPayload = { kind: "node" };
@@ -1164,7 +1181,7 @@
         e.dataTransfer.effectAllowed = "move";
       });
       track.addEventListener("dragend", (e) => {
-        const card = e.target.closest(".wf-node-card");
+        const card = closestWf(e.target, ".wf-node-card");
         if (card) card.style.opacity = "";
         track.querySelectorAll(".wf-drop-hot").forEach((el) => el.classList.remove("wf-drop-hot"));
         dragWrap = null;
@@ -1172,7 +1189,7 @@
       });
       track.addEventListener("dragover", (e) => {
         e.preventDefault();
-        const card = e.target.closest(".wf-node-card");
+        const card = closestWf(e.target, ".wf-node-card");
         if (!card) return;
         if (dragPayload && dragPayload.kind === "asset") {
           card.classList.add("wf-drop-hot");
@@ -1186,12 +1203,12 @@
         }
       });
       track.addEventListener("dragleave", (e) => {
-        const card = e.target.closest(".wf-node-card");
+        const card = closestWf(e.target, ".wf-node-card");
         if (card) card.classList.remove("wf-drop-hot");
       });
       track.addEventListener("drop", (e) => {
         e.preventDefault();
-        const card = e.target.closest(".wf-node-card");
+        const card = closestWf(e.target, ".wf-node-card");
         track.querySelectorAll(".wf-drop-hot").forEach((el) => el.classList.remove("wf-drop-hot"));
         if (dragPayload && dragPayload.kind === "asset" && card) {
           if (dragPayload.type === "character") {
@@ -1211,7 +1228,7 @@
 
       // Connector transition cycle
       track.addEventListener("click", (e) => {
-        const btn = e.target.closest(".wf-edge-btn");
+        const btn = closestWf(e.target, ".wf-edge-btn");
         if (!btn) return;
         const wrap = btn.closest(".wf-node-wrap");
         const card = wrap && wrap.querySelector(".wf-node-card");

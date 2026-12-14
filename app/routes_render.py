@@ -279,6 +279,8 @@ def colab_live_status(request: Request):
                 )
                 if r.status_code == 200:
                     body = r.json() if r.content else {}
+                    if not isinstance(body, dict):
+                        body = {}
                     online = bool(body.get("online"))
                     gpu_info = str(body.get("gpu_info") or "")
                     vram_used = int(body.get("vram_used_mb") or 0)
@@ -297,7 +299,7 @@ def colab_live_status(request: Request):
                         "status": str(body.get("status") or ("ONLINE" if online else "OFFLINE")),
                         "active_backend": "colab" if online else "none",
                     })
-            except httpx.HTTPError:
+            except (httpx.HTTPError, ValueError):
                 pass
             try:
                 vast = fetch_vast_status(secret)
@@ -393,6 +395,8 @@ async def colab_free_gpu(request: Request):
                 timeout=25,
             )
             payload = r.json() if r.content else {}
+            if not isinstance(payload, dict):
+                payload = {}
             if r.status_code == 200:
                 return JSONResponse(
                     {
@@ -411,7 +415,7 @@ async def colab_free_gpu(request: Request):
                 },
                 status_code=503 if r.status_code == 503 else r.status_code,
             )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ValueError) as exc:
             return JSONResponse(
                 {"ok": False, "vram_used_mb": 0, "vram_total_mb": 0, "error": f"เชื่อมต่อ AI Gateway ไม่สำเร็จ ({exc.__class__.__name__})"},
                 status_code=503,
@@ -499,13 +503,20 @@ def generate_episode_auto_subtitle(
 
         sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
         sub_style["font_family"] = sub_style.get("font_family") or "Prompt"
-        result = auto_generate_episode_subtitles(
-            episode.series_id,
-            episode.id,
-            scene_inputs,
-            size=(1080, 1920),
-            subtitle_style=sub_style,
-        )
+        try:
+            result = auto_generate_episode_subtitles(
+                episode.series_id,
+                episode.id,
+                scene_inputs,
+                size=(1080, 1920),
+                subtitle_style=sub_style,
+            )
+        except Exception as exc:
+            msg = f"สร้าง Auto Subtitle ไม่สำเร็จ ({exc.__class__.__name__}: {str(exc)[:100]})"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=500)
+            flash(request, msg, "danger")
+            return RedirectResponse(_safe_back(back, f"/studio/episodes/{episode.id}"), status_code=303)
 
         reburned = False
         should_reburn = str(reburn or "1").strip().lower() not in {"0", "false", "no", "off"}
@@ -597,13 +608,16 @@ def download_auto_srt(request: Request, episode_id: int):
         if not srt_path.is_file() or srt_path.stat().st_size == 0:
             _folder, scene_inputs = _episode_scene_subtitle_inputs(episode)
             sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
-            auto_generate_episode_subtitles(
-                episode.series_id,
-                episode.id,
-                scene_inputs,
-                size=(1080, 1920),
-                subtitle_style=sub_style,
-            )
+            try:
+                auto_generate_episode_subtitles(
+                    episode.series_id,
+                    episode.id,
+                    scene_inputs,
+                    size=(1080, 1920),
+                    subtitle_style=sub_style,
+                )
+            except Exception:
+                pass
         body = srt_path.read_text(encoding="utf-8") if srt_path.is_file() else "1\n00:00:00,000 --> 00:00:04,000\n...\n"
         return PlainTextResponse(
             body,
@@ -634,13 +648,16 @@ def download_auto_ass(request: Request, episode_id: int):
         if not ass_path.is_file() or ass_path.stat().st_size == 0:
             _folder, scene_inputs = _episode_scene_subtitle_inputs(episode)
             sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
-            auto_generate_episode_subtitles(
-                episode.series_id,
-                episode.id,
-                scene_inputs,
-                size=(1080, 1920),
-                subtitle_style=sub_style,
-            )
+            try:
+                auto_generate_episode_subtitles(
+                    episode.series_id,
+                    episode.id,
+                    scene_inputs,
+                    size=(1080, 1920),
+                    subtitle_style=sub_style,
+                )
+            except Exception:
+                pass
         body = ass_path.read_text(encoding="utf-8") if ass_path.is_file() else ""
         return PlainTextResponse(
             body,

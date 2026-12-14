@@ -676,9 +676,11 @@ def direct_voice_with_llm(
     """ใช้ LLM บน ai.nutthawut.dev กำหนดอารมณ์และจังหวะการพูด (คงคำพูดต้นฉบับและเพศตัวละครไว้ 100% เพื่อไม่ให้โทนภาษาเปลี่ยนไปมา)."""
     cue_emo = _extract_cue_emotion(text)
     raw = _spoken_text(text)
-    if not raw:
+    if not raw or not re.search(r"[\w\u0E00-\u0E7F]", raw):
         return raw, cue_emo or "neutral", "+0%", "+0Hz"
-    if not ai_gateway_key.strip():
+    gw_key = (ai_gateway_key or "").strip()
+    origin_clean = (origin or "https://ai.nutthawut.dev").strip() or "https://ai.nutthawut.dev"
+    if not gw_key:
         emo = cue_emo or "neutral"
         r0, p0 = _EMOTION_PROSODY.get(emo, ("+0%", "+0Hz"))
         return raw, emo, r0, p0
@@ -710,9 +712,9 @@ def direct_voice_with_llm(
     for model_name in ("gemini-2.5-flash", "gemini-3-flash-preview", "openai/gpt-oss-120b", "auto"):
         try:
             r = httpx.post(
-                f"{origin.rstrip('/')}/v1/chat/completions",
+                f"{origin_clean.rstrip('/')}/v1/chat/completions",
                 headers={
-                    "Authorization": f"Bearer {ai_gateway_key.strip()}",
+                    "Authorization": f"Bearer {gw_key}",
                     "Content-Type": "application/json",
                 },
                 json={
@@ -1089,7 +1091,10 @@ def _synth_expressive(spoken: str, voice: str, destination: Path, rate: str, pit
                 )
                 inputs.append(str(sil))
         lst = tmpdir / "list.txt"
-        lst.write_text("".join(f"file '{Path(x).as_posix()}'\n" for x in inputs), encoding="utf-8")
+        lst.write_text(
+            "".join("file '" + Path(x).as_posix().replace("'", "'\\''") + "'\n" for x in inputs),
+            encoding="utf-8",
+        )
         subprocess.run(
             [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-ar", "24000", "-ac", "1",
              "-c:a", "libmp3lame", "-b:a", "160k", str(destination)],
@@ -1124,12 +1129,12 @@ def _edge_fallback_voice(voice: str, lang: str, character_gender: str = "") -> s
         if lang == "en":
             return "en-US-GuyNeural" if is_male_voice_id(low) else "en-US-JennyNeural"
         return _EDGE_PERSONA_FROM_GOOGLE[low]
-    if low.startswith(("google-", "gateway-")) or not v:
-        is_male = is_male_voice_id(low) or (character_gender.lower() == "male")
-        if lang == "en":
-            return "en-US-GuyNeural" if is_male else "en-US-JennyNeural"
-        return "th-male-lead" if is_male else "th-female-lead"
-    return v
+    if v in VOICE_PERSONAS or v.endswith("Neural"):
+        return v
+    is_male = is_male_voice_id(low) or (character_gender.lower() == "male")
+    if lang == "en":
+        return "en-US-GuyNeural" if is_male else "en-US-JennyNeural"
+    return "th-male-lead" if is_male else "th-female-lead"
 
 
 def synthesize(
@@ -1153,8 +1158,12 @@ def synthesize(
     """สร้างไฟล์เสียงพากย์แบบธรรมชาติด้วย Per-Character Vocal Anchor + Broadcast Mastering (ล็อกเสียงตัวละครให้เหมือนกันทุกฉากทุกตอน)."""
     raw_spoken = _spoken_text(text)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if not raw_spoken:
+    if not raw_spoken or not re.search(r"[\w\u0E00-\u0E7F]", raw_spoken):
         return "silent"
+
+    eleven_key = (eleven_key or "").strip()
+    google_key = (google_key or "").strip()
+    ai_gateway_url = (ai_gateway_url or "https://ai.nutthawut.dev").strip() or "https://ai.nutthawut.dev"
 
     lang = _lang_for_voice(voice)
     raw_cue = _extract_raw_cue(text)

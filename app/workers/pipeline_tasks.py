@@ -274,6 +274,7 @@ def try_lip_sync_via_gateway(
     send_video = video_path
     send_audio = audio_path
     tmp_slim: Path | None = None
+    tmp_slim_720: Path | None = None
     tmp_pad_audio: Path | None = None
     tmp_out: Path | None = None
     try:
@@ -332,6 +333,8 @@ def try_lip_sync_via_gateway(
             backends_to_try = [pref_bk, "auto"]
         last_err = ""
         for bk in backends_to_try:
+            if cancel_registry.is_cancelled():
+                raise JobCancelled(_CANCEL_NOTE)
             try:
                 resp = _hx.post(
                     f"{gw_origin}/v1/videos/lip-sync",
@@ -369,7 +372,7 @@ def try_lip_sync_via_gateway(
             last_err = str(data.get("note") or data.get("detail") or "not_applied")[:80]
         return False, "", last_err or "unavailable"
     finally:
-        for _tmp in (tmp_slim, tmp_pad_audio, tmp_out):
+        for _tmp in (tmp_slim, tmp_slim_720, tmp_pad_audio, tmp_out):
             if _tmp is not None:
                 _tmp.unlink(missing_ok=True)
 
@@ -735,7 +738,7 @@ def _touch(job_id: int, step: str, progress: int) -> None:
             return
         if job.current_step in _CANCEL_STEPS or cancel_registry.is_cancelled(job_id):
             raise JobCancelled(_CANCEL_NOTE)
-        job.current_step = step
+        job.current_step = str(step or "running")[:100]
         job.progress_percent = progress
         db.commit()
     finally:
@@ -831,18 +834,18 @@ def _ensure_script(job_id: int) -> None:
                 episode_id=episode.id,
                 scene_order=scene.scene_order,
                 duration_sec=scene.duration_sec,
-                camera_movement=scene.camera_movement,
+                camera_movement=(scene.camera_movement or "static")[:100],
                 dialogue_text=scene.dialogue_text,
                 speaker_character_id=by_name.get(scene.speaker_name),
                 visual_prompt=scene.visual_prompt,
                 video_provider=scene.video_provider,
-                recommendation_reason=scene.recommendation_reason[:255],
+                recommendation_reason=(scene.recommendation_reason or "")[:255],
                 scene_cost_usd=Decimal(scene.scene_cost_usd),
                 status="pending",
             )
             estimated += Decimal(scene.scene_cost_usd)
             db.add(row)
-        episode.title = draft.title
+        episode.title = (draft.title or f"ตอนที่ {episode.episode_number}")[:255]
         episode.cliffhanger_hook = draft.cliffhanger_hook
         episode.estimated_cost_usd = estimated
         db.commit()
@@ -1281,9 +1284,13 @@ def _render_scenes(job_id: int) -> None:
                         if _ur.status_code == 200:
                             _ud = _ur.json() or {}
                             if _ud.get("applied") and _ud.get("video_base64"):
-                                voiced.write_bytes(_b64.b64decode(_ud["video_base64"]))
-                                pic_src = voiced
-                                note = f"{note} · {locked_upscale} {locked_upscale_res}"
+                                _up_bytes = _b64.b64decode(_ud["video_base64"])
+                                if len(_up_bytes) > 1000:
+                                    _up_tmp = voiced.with_suffix(".up4k.mp4")
+                                    _up_tmp.write_bytes(_up_bytes)
+                                    _up_tmp.replace(voiced)
+                                    pic_src = voiced
+                                    note = f"{note} · {locked_upscale} {locked_upscale_res}"
                     except Exception:
                         pass
             _check_cancel(job_id)
@@ -1460,7 +1467,7 @@ def _render_scenes_split_cluster(
                         else ("tela-minimax-h3-fl2va" if run_quality == "tela_h3_fl2va" else locked_video_model)
                     )
                     scene.status = "generating"
-                    scene.render_note = f"[{srv_tag}] กำลังเริ่ม ({eff_video_model})"
+                    scene.render_note = f"[{srv_tag}] กำลังเริ่ม ({eff_video_model})"[:255]
                     db.commit()
                     raw = folder / f"scene_{scene.scene_order:02d}_raw.mp4"
                     voiced = folder / f"scene_{scene.scene_order:02d}.mp4"
@@ -1603,9 +1610,13 @@ def _render_scenes_split_cluster(
                                 if _ur.status_code == 200:
                                     _ud = _ur.json() or {}
                                     if _ud.get("applied") and _ud.get("video_base64"):
-                                        voiced.write_bytes(_b64.b64decode(_ud["video_base64"]))
-                                        pic_src = voiced
-                                        note = f"{note} · {locked_upscale} {locked_upscale_res}"
+                                        _up_bytes = _b64.b64decode(_ud["video_base64"])
+                                        if len(_up_bytes) > 1000:
+                                            _up_tmp = voiced.with_suffix(".up4k.mp4")
+                                            _up_tmp.write_bytes(_up_bytes)
+                                            _up_tmp.replace(voiced)
+                                            pic_src = voiced
+                                            note = f"{note} · {locked_upscale} {locked_upscale_res}"
                             except Exception:
                                 pass
                     _check_cancel(job_id)
@@ -1833,7 +1844,7 @@ def _publish_due() -> None:
             ok, detail = publish(item.platform, token, item.caption or "", video)
             if ok:
                 item.publish_status = "published"
-                item.platform_post_url = detail or None
+                item.platform_post_url = (detail or "")[:500] or None
                 episode.status = "published"
             else:
                 item.publish_status = "failed"

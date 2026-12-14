@@ -237,16 +237,19 @@
     const poll = async () => {
       try {
         const r = await fetch(`/studio/series/${sid}/trailer/status`, { credentials: "same-origin" });
-        const d = await r.json();
-        if (!d || !d.ok) return;
-        if (stepEl && d.step) stepEl.textContent = d.step;
-        if (pctEl) pctEl.textContent = `${d.progress || 0}%`;
-        if (barEl) barEl.style.width = `${d.progress || 0}%`;
-        if (d.status === "ready") { window.location.reload(); return; }
-        if (d.status === "failed") {
-          if (errEl) { errEl.textContent = d.error || "Generation failed"; errEl.hidden = false; }
-          if (pctEl) pctEl.className = "badge red";
-          return;
+        if (r.ok) {
+          const d = await r.json().catch(() => null);
+          if (d && d.ok) {
+            if (stepEl && d.step) stepEl.textContent = d.step;
+            if (pctEl) pctEl.textContent = `${d.progress || 0}%`;
+            if (barEl) barEl.style.width = `${d.progress || 0}%`;
+            if (d.status === "ready") { window.location.reload(); return; }
+            if (d.status === "failed") {
+              if (errEl) { errEl.textContent = d.error || "Generation failed"; errEl.hidden = false; }
+              if (pctEl) pctEl.className = "badge red";
+              return;
+            }
+          }
         }
       } catch (_e) {}
       setTimeout(poll, 2200);

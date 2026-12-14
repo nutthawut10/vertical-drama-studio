@@ -23,7 +23,7 @@
     {% set _is_raw = (not _is_glam and not _is_dark) and (('raw' in _vs_low) or ('candid' in _vs_low) or ('35mm' in _vs_low)) %}
     <div class="row mt-8" style="gap:6px;flex-wrap:wrap;align-items:center">
       {% if _is_glam %}
-        <span class="badge" style="background:linear-gradient(135deg,rgba(212,163,74,.22),rgba(245,215,142,.12));color:#b87d14;border:1px solid rgba(212,163,74,.48)" title="{{ series.visual_style }}">{{ L('Style: Luxury Glam', 'โทนภาพ: Luxury Glam') }}</span>
+        <span class="badge badge-glam" title="{{ series.visual_style }}">{{ L('Style: Luxury Glam', 'โทนภาพ: Luxury Glam') }}</span>
       {% elif _is_dark %}
         <span class="badge gray" title="{{ series.visual_style }}">{{ L('Style: Dark Cinema', 'โทนภาพ: Dark Cinema') }}</span>
       {% else %}
@@ -32,7 +32,7 @@
       <form method="post" action="/studio/series/{{ series.id }}/visual-style" class="row" style="margin:0;gap:4px;flex-wrap:wrap" aria-label="{{ L('Switch Visual Style Preset', 'สลับโทนภาพซีรีส์') }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="back" value="/studio/series/{{ series.id }}">
-        <button type="submit" name="preset" value="luxury_glam" class="btn-ios-quiet btn-small" style="padding:3px 9px;font-size:11.5px;{% if _is_glam %}border-color:rgba(212,163,74,.7);background:rgba(212,163,74,.16);font-weight:700{% endif %}">{{ L('Luxury Glam', 'Luxury Glam') }}</button>
+        <button type="submit" name="preset" value="luxury_glam" class="btn-ios-quiet btn-small btn-glam {% if _is_glam %}is-active{% endif %}" style="padding:3px 9px;font-size:11.5px">{{ L('Luxury Glam', 'Luxury Glam') }}</button>
         <button type="submit" name="preset" value="raw_candid" class="btn-ios-quiet btn-small" style="padding:3px 9px;font-size:11.5px;{% if _is_raw %}border-color:var(--ios-blue);background:var(--ios-blue-soft);color:var(--ios-blue);font-weight:700{% endif %}">{{ L('Raw 35mm', 'Raw 35mm') }}</button>
         <button type="submit" name="preset" value="dark_thriller" class="btn-ios-quiet btn-small" style="padding:3px 9px;font-size:11.5px;{% if _is_dark %}border-color:var(--ios-blue);background:var(--ios-blue-soft);color:var(--ios-blue);font-weight:700{% endif %}">{{ L('Dark Cinema', 'Dark Cinema') }}</button>
       </form>
@@ -46,7 +46,7 @@
     <form method="post" action="/studio/series/{{ series.id }}/render-all" class="row" style="margin:0;gap:4px;flex-wrap:wrap" data-confirm="{{ L('Queue all approved episodes to render on the selected GPU server(s)?', 'ส่งทุกตอนที่อนุมัติแล้วเข้าคิวเรนเดอร์บนเซิร์ฟเวอร์ที่เลือกหรือไม่?') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="quality" value="a100_cinema">
-      <select name="server_target" aria-label="{{ L('Target Render Server', 'เลือกเซิร์ฟเวอร์เรนเดอร์') }}" style="width:auto;padding:5px 8px;font-size:12px">
+      <select name="server_target" aria-label="{{ L('Target Render Server', 'เลือกเซิร์ฟเวอร์เรนเดอร์') }}" style="width:auto;max-width:100%;min-width:0;padding:5px 8px;font-size:12px">
         <option value="split" {% if c_vtarget == 'split' %}selected{% endif %}>{{ L('Vast.ai + Colab Offload', 'Vast หลัก + Colab ช่วย') }}</option>
         <option value="balance">{{ L('Split Episodes 2x (Vast / Colab)', 'แบ่งตอนรัน 2 เครื่องพร้อมกัน') }}</option>
         <option value="vast" {% if c_vtarget == 'vast' %}selected{% endif %}>{{ L('Vast.ai A100/5090 Only', 'Vast.ai A100/5090 ล้วน') }}</option>
@@ -120,8 +120,8 @@
           <a id="cover-dl-9x16" class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/cover/9x16?download=1" download style="display:none">{{ L('Download 9:16', 'ดาวน์โหลด 9:16') }}</a>
           <a id="cover-dl-16x9" class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/cover/16x9?download=1" download style="display:none">{{ L('Download 16:9', 'ดาวน์โหลด 16:9') }}</a>
         </div>
-        <label class="tiny" style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer">
-          <input type="checkbox" name="use_ai_bg" value="1" style="width:auto;margin:0">
+        <label class="tiny" style="display:flex;align-items:flex-start;gap:6px;margin-top:8px;cursor:pointer">
+          <input type="checkbox" name="use_ai_bg" value="1" style="width:auto;margin:2px 0 0;flex-shrink:0">
           <span>{{ L('Generate AI cinema backdrop via AI Gateway (optional)', 'สร้างพื้นหลังภาพยนตร์ด้วย AI Gateway (ไม่บังคับ — มีฉากหลัง Cinema อัตโนมัติอยู่แล้ว)') }}</span>
         </label>
       </form>
@@ -150,12 +150,18 @@
           if (img9) {
             img9.addEventListener('load', function () { onReady(dl9); });
             img9.addEventListener('error', onFail);
-            if (img9.complete && img9.naturalWidth > 0) onReady(dl9);
+            if (img9.complete) {
+              if (img9.naturalWidth > 0) onReady(dl9);
+              else onFail();
+            }
           }
           if (img16) {
             img16.addEventListener('load', function () { onReady(dl16); });
             img16.addEventListener('error', onFail);
-            if (img16.complete && img16.naturalWidth > 0) onReady(dl16);
+            if (img16.complete) {
+              if (img16.naturalWidth > 0) onReady(dl16);
+              else onFail();
+            }
           }
         })();
       </script>

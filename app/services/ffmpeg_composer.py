@@ -96,32 +96,35 @@ def render_animatic(
         y += 58
     draw.text((72, 900), speaker or "", font=name_font, fill="#007AFF")
     image.save(card, "PNG")
-    _run(
-        [
-            ffmpeg_path(),
-            "-y",
-            "-loop",
-            "1",
-            "-i",
-            str(card),
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=channel_layout=stereo:sample_rate=44100",
-            "-t",
-            str(max(duration_sec, 1)),
-            "-r",
-            "30",
-            "-shortest",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            str(destination),
-        ]
-    )
+    try:
+        _run(
+            [
+                ffmpeg_path(),
+                "-y",
+                "-loop",
+                "1",
+                "-i",
+                str(card),
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=channel_layout=stereo:sample_rate=44100",
+                "-t",
+                str(max(duration_sec, 1)),
+                "-r",
+                "30",
+                "-shortest",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                str(destination),
+            ]
+        )
+    finally:
+        card.unlink(missing_ok=True)
 
 
 def render_color_clip(destination: Path, duration_sec: int, scene_order: int) -> None:
@@ -152,12 +155,14 @@ def mix_voice(clip: Path, voice: Path | None, destination: Path) -> None:
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
     if voice is None or not voice.exists() or voice.stat().st_size == 0:
-        if clip != destination:
+        if clip.resolve() != destination.resolve():
             shutil.copyfile(clip, destination)
         return
     video_len = probe_duration(clip)
     voice_len = probe_duration(voice)
     gap = voice_len - video_len
+    same_target = clip.resolve() == destination.resolve()
+    out_target = destination.with_suffix(".mixvoice.mp4") if same_target else destination
     args = [ffmpeg_path(), "-y", "-i", str(clip), "-i", str(voice), "-map", "0:v:0", "-map", "1:a:0"]
     if gap > 0.05:
         args += [
@@ -166,8 +171,15 @@ def mix_voice(clip: Path, voice: Path | None, destination: Path) -> None:
         ]
     else:
         args += ["-c:v", "copy"]
-    args += ["-af", "apad", "-c:a", "aac", "-b:a", "192k", "-shortest", str(destination)]
-    _run(args)
+    args += ["-af", "apad", "-c:a", "aac", "-b:a", "192k", "-shortest", str(out_target)]
+    try:
+        _run(args)
+        if same_target:
+            shutil.move(str(out_target), str(destination))
+    except Exception:
+        if same_target:
+            out_target.unlink(missing_ok=True)
+        raise
 
 
 def _wrap_subtitle_2lines(text: str, max_chars_per_line: int = 16) -> str:
@@ -550,31 +562,36 @@ def reburn_subtitles_on_video(
     ass_filter = f"ass=filename={_ffmpeg_filter_path(ass_path)}:fontsdir={_ffmpeg_filter_path(fonts_dir)}"
     tmp = destination.with_suffix(".reburn.mp4")
     has_wm = watermark_path is not None and watermark_path.is_file() and watermark_path.stat().st_size > 0
-    if has_wm:
-        fc = (
-            f"[0:v]{ass_filter}[vsub];"
-            f"[1:v]scale=188:-1,format=rgba,colorchannelmixer=aa=0.90[wm];"
-            f"[vsub][wm]overlay=W-w-22:24[vout]"
-        )
-        _run(
-            [
-                ffmpeg_path(), "-y", "-i", str(src_video), "-i", str(watermark_path),
-                "-filter_complex", fc,
-                "-map", "[vout]", "-map", "0:a:0?",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                "-c:a", "copy", "-movflags", "+faststart", str(tmp),
-            ]
-        )
-    else:
-        _run(
-            [
-                ffmpeg_path(), "-y", "-i", str(src_video),
-                "-vf", ass_filter,
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                "-c:a", "copy", "-movflags", "+faststart", str(tmp),
-            ]
-        )
-    shutil.move(str(tmp), str(destination))
+    try:
+        if has_wm:
+            fc = (
+                f"[0:v]{ass_filter}[vsub];"
+                f"[1:v]scale=188:-1,format=rgba,colorchannelmixer=aa=0.90[wm];"
+                f"[vsub][wm]overlay=W-w-22:24[vout]"
+            )
+            _run(
+                [
+                    ffmpeg_path(), "-y", "-i", str(src_video), "-i", str(watermark_path),
+                    "-filter_complex", fc,
+                    "-map", "[vout]", "-map", "0:a:0?",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:a", "copy", "-movflags", "+faststart", str(tmp),
+                ]
+            )
+        else:
+            _run(
+                [
+                    ffmpeg_path(), "-y", "-i", str(src_video),
+                    "-vf", ass_filter,
+                    "-map", "0:v:0", "-map", "0:a:0?",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:a", "copy", "-movflags", "+faststart", str(tmp),
+                ]
+            )
+        shutil.move(str(tmp), str(destination))
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _ts(seconds: float) -> str:
@@ -606,140 +623,142 @@ def burn_master(
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
-    scaled: list[Path] = []
-    real_durations: list[float] = []
-    width, height = size
-    for index, clip in enumerate(clips):
-        out = work / f"{index:02d}.mp4"
-        audio_ok = has_audio(clip)
-        args = [ffmpeg_path(), "-y", "-i", str(clip)]
-        if not audio_ok:
-            # every segment must carry an audio track, otherwise the concat step drops/desyncs sound
-            args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
-        args += [
-            "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,setsar=1",
-            "-map", "0:v:0", "-map", "0:a:0" if audio_ok else "1:a:0",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-ar", "44100", "-ac", "2",
-        ]
-        if not audio_ok:
-            args += ["-shortest"]
-        args += [str(out)]
-        _run(args)
-        scaled.append(out)
-        measured = probe_duration(out)
-        fallback = float(durations[index]) if index < len(durations) else 4.0
-        real_durations.append(measured if measured > 0.3 else fallback)
-    concat_list = work / "list.txt"
-    concat_list.write_text(
-        "".join("file '" + p.resolve().as_posix().replace("'", "'\\''") + "'\n" for p in scaled),
-        encoding="utf-8",
-    )
-    merged = work / "merged.mp4"
-    _run([ffmpeg_path(), "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(merged)])
-    st = {**DEFAULT_STYLE, **(subtitle_style or {})}
-    st["font_family"] = str(st.get("font_family") or "Prompt").strip() or "Prompt"
-    hide_speaker = bool(st.get("hide_speaker", True))
-    sub_enabled = bool(st.get("enabled", True))
-    max_cpl = 16 if height >= width else 32
-    cursor = 0.0
-    cues: list[tuple[float, float, str]] = []
-    audio_synced_scenes = 0
-    for clip_file, text, duration in zip(scaled, dialogues, real_durations):
-        scene_cues, synced = _align_scene_cues(
-            text or "",
-            cursor,
-            duration,
-            audio_path=clip_file,
-            max_chars_per_line=max_cpl,
-            hide_speaker=hide_speaker,
+    try:
+        scaled: list[Path] = []
+        real_durations: list[float] = []
+        width, height = size
+        for index, clip in enumerate(clips):
+            out = work / f"{index:02d}.mp4"
+            audio_ok = has_audio(clip)
+            args = [ffmpeg_path(), "-y", "-i", str(clip)]
+            if not audio_ok:
+                # every segment must carry an audio track, otherwise the concat step drops/desyncs sound
+                args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
+            args += [
+                "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,setsar=1",
+                "-map", "0:v:0", "-map", "0:a:0" if audio_ok else "1:a:0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-ar", "44100", "-ac", "2",
+            ]
+            if not audio_ok:
+                args += ["-shortest"]
+            args += [str(out)]
+            _run(args)
+            scaled.append(out)
+            measured = probe_duration(out)
+            fallback = float(durations[index]) if index < len(durations) else 4.0
+            real_durations.append(measured if measured > 0.3 else fallback)
+        concat_list = work / "list.txt"
+        concat_list.write_text(
+            "".join("file '" + p.resolve().as_posix().replace("'", "'\\''") + "'\n" for p in scaled),
+            encoding="utf-8",
         )
-        if synced:
-            audio_synced_scenes += 1
-        cues.extend(scene_cues)
-        cursor += duration
-    # Always persist Prompt-styled Auto Subtitles (SRT + ASS) alongside the master video
-    margin = int(height * 0.24) if height >= width else int(height * 0.14)
-    if cues:
-        try:
-            auto_srt = destination.parent / "episode_auto.srt"
-            auto_ass = destination.parent / "episode_auto.ass"
-            auto_srt.write_text(_srt_for(cues, max_chars_per_line=max_cpl, hide_speaker=hide_speaker), encoding="utf-8")
-            auto_ass.write_text(_ass_for(cues, width, height, margin, style=st), encoding="utf-8")
-            import json
-            from datetime import datetime, timezone
-
-            meta_path = destination.parent / ".subtitle_auto.json"
-            meta_path.write_text(
-                json.dumps(
-                    {
-                        "cue_count": len(cues),
-                        "font_family": st["font_family"],
-                        "audio_synced_scenes": audio_synced_scenes,
-                        "total_duration_sec": round(cursor, 2),
-                        "srt_exists": True,
-                        "ass_exists": True,
-                        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-                encoding="utf-8",
+        merged = work / "merged.mp4"
+        _run([ffmpeg_path(), "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(merged)])
+        st = {**DEFAULT_STYLE, **(subtitle_style or {})}
+        st["font_family"] = str(st.get("font_family") or "Prompt").strip() or "Prompt"
+        hide_speaker = bool(st.get("hide_speaker", True))
+        sub_enabled = bool(st.get("enabled", True))
+        max_cpl = 16 if height >= width else 32
+        cursor = 0.0
+        cues: list[tuple[float, float, str]] = []
+        audio_synced_scenes = 0
+        for clip_file, text, duration in zip(scaled, dialogues, real_durations):
+            scene_cues, synced = _align_scene_cues(
+                text or "",
+                cursor,
+                duration,
+                audio_path=clip_file,
+                max_chars_per_line=max_cpl,
+                hide_speaker=hide_speaker,
             )
-        except Exception:
-            pass
-    burn_cues = cues if sub_enabled else []
-    has_wm = watermark_path is not None and watermark_path.is_file() and watermark_path.stat().st_size > 0
-    if not burn_cues and not has_wm:
-        shutil.copyfile(merged, destination)
+            if synced:
+                audio_synced_scenes += 1
+            cues.extend(scene_cues)
+            cursor += duration
+        # Always persist Prompt-styled Auto Subtitles (SRT + ASS) alongside the master video
+        margin = int(height * 0.24) if height >= width else int(height * 0.14)
+        if cues:
+            try:
+                auto_srt = destination.parent / "episode_auto.srt"
+                auto_ass = destination.parent / "episode_auto.ass"
+                auto_srt.write_text(_srt_for(cues, max_chars_per_line=max_cpl, hide_speaker=hide_speaker), encoding="utf-8")
+                auto_ass.write_text(_ass_for(cues, width, height, margin, style=st), encoding="utf-8")
+                import json
+                from datetime import datetime, timezone
+
+                meta_path = destination.parent / ".subtitle_auto.json"
+                meta_path.write_text(
+                    json.dumps(
+                        {
+                            "cue_count": len(cues),
+                            "font_family": st["font_family"],
+                            "audio_synced_scenes": audio_synced_scenes,
+                            "total_duration_sec": round(cursor, 2),
+                            "srt_exists": True,
+                            "ass_exists": True,
+                            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
+        burn_cues = cues if sub_enabled else []
+        has_wm = watermark_path is not None and watermark_path.is_file() and watermark_path.stat().st_size > 0
+        if not burn_cues and not has_wm:
+            shutil.copyfile(merged, destination)
+            return
+        fonts = subtitle_fonts_dir()
+        ass_filter = ""
+        if burn_cues:
+            # Safe zone: keep subtitles cleanly above TikTok / Reels / FB bottom caption bar.
+            ass = work / "subs.ass"
+            ass.write_text(_ass_for(burn_cues, width, height, margin, style=st), encoding="utf-8")
+            ass_filter = f"ass=filename={_ffmpeg_filter_path(ass)}:fontsdir={_ffmpeg_filter_path(fonts)}"
+        if has_wm and burn_cues:
+            fc = (
+                f"[0:v]{ass_filter}[vsub];"
+                f"[1:v]scale=188:-1,format=rgba,colorchannelmixer=aa=0.90[wm];"
+                f"[vsub][wm]overlay=W-w-22:24[vout]"
+            )
+            _run(
+                [
+                    ffmpeg_path(), "-y", "-i", str(merged), "-i", str(watermark_path),
+                    "-filter_complex", fc,
+                    "-map", "[vout]", "-map", "0:a:0?",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:a", "copy", "-movflags", "+faststart", str(destination),
+                ]
+            )
+        elif has_wm:
+            fc = (
+                "[1:v]scale=188:-1,format=rgba,colorchannelmixer=aa=0.90[wm];"
+                "[0:v][wm]overlay=W-w-22:24[vout]"
+            )
+            _run(
+                [
+                    ffmpeg_path(), "-y", "-i", str(merged), "-i", str(watermark_path),
+                    "-filter_complex", fc,
+                    "-map", "[vout]", "-map", "0:a:0?",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:a", "copy", "-movflags", "+faststart", str(destination),
+                ]
+            )
+        else:
+            _run(
+                [
+                    ffmpeg_path(), "-y", "-i", str(merged),
+                    "-vf", ass_filter,
+                    "-map", "0:v:0", "-map", "0:a:0?",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:a", "copy", "-movflags", "+faststart", str(destination),
+                ]
+            )
+    finally:
         shutil.rmtree(work, ignore_errors=True)
-        return
-    fonts = subtitle_fonts_dir()
-    ass_filter = ""
-    if burn_cues:
-        # Safe zone: keep subtitles cleanly above TikTok / Reels / FB bottom caption bar.
-        ass = work / "subs.ass"
-        ass.write_text(_ass_for(burn_cues, width, height, margin, style=st), encoding="utf-8")
-        ass_filter = f"ass=filename={_ffmpeg_filter_path(ass)}:fontsdir={_ffmpeg_filter_path(fonts)}"
-    if has_wm and burn_cues:
-        fc = (
-            f"[0:v]{ass_filter}[vsub];"
-            f"[1:v]scale=188:-1,format=rgba,colorchannelmixer=aa=0.90[wm];"
-            f"[vsub][wm]overlay=W-w-22:24[vout]"
-        )
-        _run(
-            [
-                ffmpeg_path(), "-y", "-i", str(merged), "-i", str(watermark_path),
-                "-filter_complex", fc,
-                "-map", "[vout]", "-map", "0:a:0",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                "-c:a", "copy", "-movflags", "+faststart", str(destination),
-            ]
-        )
-    elif has_wm:
-        fc = (
-            "[1:v]scale=188:-1,format=rgba,colorchannelmixer=aa=0.90[wm];"
-            "[0:v][wm]overlay=W-w-22:24[vout]"
-        )
-        _run(
-            [
-                ffmpeg_path(), "-y", "-i", str(merged), "-i", str(watermark_path),
-                "-filter_complex", fc,
-                "-map", "[vout]", "-map", "0:a:0",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                "-c:a", "copy", "-movflags", "+faststart", str(destination),
-            ]
-        )
-    else:
-        _run(
-            [
-                ffmpeg_path(), "-y", "-i", str(merged),
-                "-vf", ass_filter,
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                "-c:a", "copy", "-movflags", "+faststart", str(destination),
-            ]
-        )
-    shutil.rmtree(work, ignore_errors=True)
 
 
 def export_ratios(master_9_16: Path, out_4_5: Path, out_16_9: Path) -> None:
@@ -862,43 +881,47 @@ def upscale_and_match(
             vf_parts.append(f"tpad=stop_mode=clone:stop_duration={pad_sec:.3f}")
     vf_parts.append("fps=30")
     tmp = dest.with_suffix(".upscaled.mp4")
-    _run(
-        [
-            ffmpeg_path(),
-            "-y",
-            "-i",
-            str(src),
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=channel_layout=stereo:sample_rate=44100",
-            "-vf",
-            ",".join(vf_parts),
-            "-t",
-            f"{target:.3f}",
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            str(max(14, min(28, int(crf)))),
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            "-shortest",
-            str(tmp),
-        ]
-    )
-    shutil.move(str(tmp), str(dest))
+    try:
+        _run(
+            [
+                ffmpeg_path(),
+                "-y",
+                "-i",
+                str(src),
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=channel_layout=stereo:sample_rate=44100",
+                "-vf",
+                ",".join(vf_parts),
+                "-t",
+                f"{target:.3f}",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                str(max(14, min(28, int(crf)))),
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+                "-shortest",
+                str(tmp),
+            ]
+        )
+        shutil.move(str(tmp), str(dest))
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def stitch_shots_crossfade(shots: list[Path], dest: Path, fade_sec: float = 0.0) -> None:
@@ -907,7 +930,8 @@ def stitch_shots_crossfade(shots: list[Path], dest: Path, fade_sec: float = 0.0)
     if not shots:
         raise ValueError("No shots to stitch")
     if len(shots) == 1:
-        shutil.copyfile(shots[0], dest)
+        if shots[0].resolve() != dest.resolve():
+            shutil.copyfile(shots[0], dest)
         return
     durations = [max(0.5, probe_duration(s)) for s in shots]
     args = [ffmpeg_path(), "-y"]

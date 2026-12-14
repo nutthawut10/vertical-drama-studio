@@ -723,13 +723,18 @@ def mix_scene_soundscape(
                 valid_sfx.append((ck, sp, SFX_CATALOG[ck]))
 
     # Fast path if neither ambience nor SFX is active: delegate to standard mix_voice
+    same_path = video_source.resolve() == destination.resolve()
     if amb_path is None and not valid_sfx:
-        if not has_vo and video_source == destination:
+        if not has_vo and same_path:
             return True, "ใช้เสียงเดิมของคลิป"
         tmp_vo = destination.with_suffix(".vo_only.mp4")
-        mix_voice(video_source, voice_path if has_vo else None, tmp_vo)
-        if tmp_vo.is_file():
-            shutil.move(str(tmp_vo), str(destination))
+        try:
+            mix_voice(video_source, voice_path if has_vo else None, tmp_vo)
+            if tmp_vo.is_file():
+                shutil.move(str(tmp_vo), str(destination))
+        except Exception:
+            tmp_vo.unlink(missing_ok=True)
+            raise
         return True, "ผสมเสียงพากย์เรียบร้อย"
 
     vid_dur = max(0.5, probe_duration(video_source))
@@ -747,7 +752,7 @@ def mix_scene_soundscape(
         inputs += ["-i", str(voice_path)]
         idx_vo = next_idx
         next_idx += 1
-    elif has_audio(video_source) and video_source == destination:
+    elif has_audio(video_source) and same_path:
         # Note: if caller didn't supply a separate voice_path, preserve existing audio stream [0:a]
         idx_vo = 0
 
@@ -782,7 +787,7 @@ def mix_scene_soundscape(
         amb_fade_out = max(0.0, target_dur - 0.85)
         fc_parts.append(
             f"[{idx_amb}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
-            f"aloop=loop=-1:size=2e9,atrim=0:{target_dur:.3f},asetpts=PTS-STARTPTS,"
+            f"aloop=loop=-1:size=2000000000,atrim=0:{target_dur:.3f},asetpts=PTS-STARTPTS,"
             f"volume={max(0.02, min(0.5, ambience_volume)):.3f},"
             f"afade=t=in:st=0:d=0.45,afade=t=out:st={amb_fade_out:.3f}:d=0.85[amb_raw]"
         )
@@ -802,7 +807,7 @@ def mix_scene_soundscape(
             s_fade = max(0.0, target_dur - 0.65)
             fc_parts.append(
                 f"[{in_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
-                f"aloop=loop=-1:size=2e9,atrim=0:{target_dur:.3f},asetpts=PTS-STARTPTS,"
+                f"aloop=loop=-1:size=2000000000,atrim=0:{target_dur:.3f},asetpts=PTS-STARTPTS,"
                 f"volume={s_vol:.3f},afade=t=in:st=0:d=0.25,afade=t=out:st={s_fade:.3f}:d=0.65[{lbl}]"
             )
         else:
@@ -820,10 +825,11 @@ def mix_scene_soundscape(
     if len(mix_labels) == 1:
         fc_parts.append(f"{mix_labels[0]}alimiter=limit=0.95[aout]")
     else:
-        # Use `weights` / `normalize=0` so `amix` NEVER divides voice volume by N inputs!
+        # FFmpeg 4.4.2-compatible unity-gain mix (amix divides by N inputs; compensate with volume=N, never use FFmpeg 5.0+ normalize=0)
+        n_in = len(mix_labels)
         fc_parts.append(
-            f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,"
-            f"alimiter=limit=0.95[aout]"
+            f"{''.join(mix_labels)}amix=inputs={n_in}:duration=first:dropout_transition=0,"
+            f"volume={n_in:.1f},alimiter=limit=0.95[aout]"
         )
 
     tmp = destination.with_suffix(".scape.tmp.mp4")
@@ -855,7 +861,7 @@ def mix_scene_soundscape(
     except Exception as exc:
         tmp.unlink(missing_ok=True)
         # Safe fallback so scene render never fails even on unusual audio stream edge cases
-        if video_source != destination:
+        if not same_path:
             mix_voice(video_source, voice_path if has_vo else None, destination)
         return False, f"soundscape fallback ({exc.__class__.__name__})"
     return False, "soundscape empty"

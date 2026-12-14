@@ -170,7 +170,10 @@ def _line_for(genre: str, title: str, speaker: str, names: list[str]) -> str:
 def _fill(text: str, names: list[str]) -> str:
     a = names[0] if names else "มีน"
     b = names[1] if len(names) > 1 else "เขา"
-    return text.format(a=a, b=b)
+    try:
+        return (text or "").format(a=a, b=b)
+    except (KeyError, ValueError, IndexError):
+        return text or ""
 
 
 def _scene_from_beat(
@@ -297,7 +300,7 @@ def draft_series_meta_with_ai_gateway(
     llm_model: str = "",
 ) -> tuple[str, list[DraftCharacter]] | None:
     """ใช้ LLM บน ai.nutthawut.dev ร่างเรื่องย่อและตัวละครหลักที่สมจริงพร้อมพรอมป์ล็อกหน้า."""
-    if not api_key.strip():
+    if not (api_key or "").strip():
         return None
     prompt = (
         "คุณเป็นหัวหน้านักเขียนบทซีรีส์แนวตั้งไทยระดับภาพยนตร์ ตอบกลับเป็น JSON เท่านั้น ไม่มี markdown.\n"
@@ -308,7 +311,7 @@ def draft_series_meta_with_ai_gateway(
         f"ชื่อเรื่อง: {title}\nแนว: {GENRE_LABELS.get(genre, genre)}\nไอเดีย: {idea}"
     )
     models_try: list[str] = []
-    for m in (llm_model.strip(), "gemini-3-flash-preview", "gemini-2.5-flash", "auto"):
+    for m in ((llm_model or "").strip(), "gemini-3-flash-preview", "gemini-2.5-flash", "auto"):
         if m and m not in models_try:
             models_try.append(m)
     for model_name in models_try:
@@ -367,7 +370,7 @@ def write_episode_with_ai_gateway(
     llm_model: str = "",
 ) -> DraftEpisode | None:
     """เขียนบท 1 ตอนผ่าน LLM ของ ai.nutthawut.dev พร้อมตรวจ schema/anti-hallucination + retry."""
-    if not api_key.strip():
+    if not (api_key or "").strip():
         return None
     prompt = _script_prompt(
         idea,
@@ -530,12 +533,12 @@ def _build_draft_episode(
             DraftScene(
                 scene_order=order,
                 duration_sec=duration,
-                camera_movement=str(item["camera_movement"] or "static"),
+                camera_movement=str(item["camera_movement"] or "static")[:100],
                 dialogue_text=dialogue,
                 speaker_name=speaker,
                 visual_prompt=visual,
                 video_provider=provider,
-                recommendation_reason=reason,
+                recommendation_reason=str(reason or "")[:255],
                 scene_cost_usd=str(estimate_scene_cost(provider, duration)),
                 is_climax=order == total,
             )
@@ -544,7 +547,7 @@ def _build_draft_episode(
         return None
     return DraftEpisode(
         episode_number=episode_number,
-        title=str(data.get("title") or f"ตอนที่ {episode_number}"),
+        title=str(data.get("title") or f"ตอนที่ {episode_number}")[:255],
         cliffhanger_hook=str(data.get("cliffhanger_hook") or scenes[-1].dialogue_text),
         scenes=scenes,
     )
