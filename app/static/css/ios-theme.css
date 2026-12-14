@@ -2236,3 +2236,86 @@ html[data-theme="dark"] .btn-ios-primary:hover:not(:disabled) {
 @media (max-width: 640px) {
   .sc-meta-grid { grid-template-columns: 1fr; }
 }
+
+/* ── Global Anti-Overflow & Galaxy Z Fold 7 Responsive System ───────────── */
+html, body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+.wrap, .ios-card, .studio > *, .studio-header > *, .grid-2 > *, .grid-3 > *, .grid-4 > * {
+  min-width: 0;
+}
+
+/* Galaxy Z Fold 7 — Cover Screen (Folded: 360px–440px, tall 21:9) */
+@media (max-width: 440px) {
+  :root { --nav-h: 52px; }
+  .wrap { width: calc(100% - 16px); }
+  .page { padding: 12px 0 calc(86px + env(safe-area-inset-bottom, 0px)); }
+  .ios-navbar { padding: 0 10px; gap: 6px; min-height: 52px; }
+  .brand { font-size: 14px; white-space: nowrap; }
+  .colab-pill { padding: 3px 8px; font-size: 11px; max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lang-switch { padding: 2px; font-size: 11px; }
+
+  .studio-header { gap: 10px; }
+  .studio-header h1 { font-size: 20px; line-height: 1.25; }
+  .studio-header > .row,
+  .studio-header form.row { width: 100%; }
+  .studio-header select,
+  .studio-header input { width: 100% !important; max-width: 100%; min-height: 38px; font-size: 13px; }
+  .studio-header button,
+  .studio-header a.btn-small { min-height: 36px; flex: 1 1 auto; justify-content: center; }
+
+  .grid-2, .grid-3, .grid-4, .video-grid, .sc-meta-grid {
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+  .ios-card { padding: 13px 12px; border-radius: 14px; }
+  .status-strip { padding: 11px 12px; flex-direction: column; align-items: stretch; gap: 8px; }
+
+  /* Episode workspace & preview phone tailored for tall Fold 7 cover */
+  .studio { grid-template-columns: 1fr !important; gap: 12px; }
+  .studio-preview-col { position: static !important; order: -1; }
+  .phone { width: min(252px, 84vw) !important; margin: 0 auto; }
+  .wx-stepper {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .wx-stepper::-webkit-scrollbar { display: none; }
+  .wx-step { flex: 0 0 auto; font-size: 11.5px; padding: 4px 9px; }
+  .scene-list { max-height: 210px; overflow-y: auto; padding-right: 2px; }
+  .wx-player-bar { gap: 6px; padding: 6px 8px; }
+  .sc-tools-strip { padding: 8px; gap: 6px; }
+  .sc-audio { width: 100%; }
+  .sc-actions-bar button, .sc-review-bar button { min-height: 36px; }
+  .sc-clip-editor input, .sc-clip-editor select { width: 100% !important; min-height: 36px; }
+
+  /* Tables (/queue, /dashboard) smooth horizontal scroll with compact cells */
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -4px; padding: 0 4px; }
+  th, td { padding: 8px 6px; font-size: 12px; white-space: nowrap; }
+  .char-thumb { width: 58px; height: 78px; }
+  .ios-tabbar { padding-bottom: env(safe-area-inset-bottom, 0px); }
+}
+
+/* Galaxy Z Fold 7 — Unfolded Inner Display (660px–920px, square-ish tablet) */
+@media (min-width: 660px) and (max-width: 920px) {
+  .wrap { width: calc(100% - 28px); }
+  .page { padding: 18px 0 calc(84px + env(safe-area-inset-bottom, 0px)); }
+  .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .video-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .studio {
+    grid-template-columns: 256px minmax(0, 1fr) !important;
+    gap: 14px;
+    align-items: start;
+  }
+  .studio > aside { grid-column: 1 / -1; order: -1; }
+  .studio-preview-col { position: sticky; top: calc(var(--nav-h) + 12px); order: 0; }
+  .phone { width: 244px !important; }
+  .sc-meta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .studio-header { gap: 10px; }
+  .studio-header h1 { font-size: 24px; }
+}

@@ -106,6 +106,13 @@
       </select>
       <button class="btn-ios-primary btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{% if c_mode == 'split' %}{{ L('Render Split 2x GPU', 'เรนเดอร์แบ่ง 2 เครื่อง') }}{% elif c_mode == 'vast' %}{{ L('Render Vast.ai GPU', 'เรนเดอร์ Vast.ai GPU') }}{% elif c_mode == 'colab' %}{{ L('Render Colab L4 GPU', 'เรนเดอร์ Colab L4') }}{% else %}{{ L('Render GPU', 'เรนเดอร์ GPU') }}{% endif %}</button>
     </form>
+    {% if not is_busy and (cnt.clips > 0 or episode.status in ['ready', 'published', 'failed']) %}
+    <form method="post" action="/studio/episodes/{{ episode.id }}/rerender" style="margin:0" data-confirm="{{ L('Re-render all approved scenes from scratch? Existing clips will be archived in version history.', 'เรนเดอร์ใหม่ทุกฉากตั้งแต่ต้นหรือไม่? (ระบบจะเก็บคลิปเดิมไว้ใน History ให้อัตโนมัติ)') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="quality" value="a100_cinema">
+      <button class="btn-ios-quiet btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{{ L('Re-Render All', 'เรนเดอร์ใหม่ทั้งหมด') }}</button>
+    </form>
+    {% endif %}
     {% if is_busy %}
     <form method="post" action="/studio/episodes/{{ episode.id }}/cancel-render" style="margin:0" data-confirm="หยุดการเรนเดอร์ทั้งหมดของตอนนี้?" data-confirm-tone="danger">
       <input type="hidden" name="csrf" value="{{ csrf }}">

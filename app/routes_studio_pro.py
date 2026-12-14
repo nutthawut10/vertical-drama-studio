@@ -1550,6 +1550,73 @@ def control_vast_instance_route(
         db.close()
 
 
+@router.post("/studio/episodes/{episode_id}/rerender")
+def rerender_episode_fresh(
+    request: Request,
+    episode_id: int,
+    quality: str = Form("a100_cinema"),
+    server_target: str = Form(""),
+    csrf: str = Form(""),
+):
+    """ล้างแคชคลิปเดิมทั้งหมดของตอน (พร้อม Backup เข้า History) แล้วสั่งเรนเดอร์ใหม่ทั้งตอนแบบสด 100%."""
+    from app.main import _approved_scene_count, _own_episode, _queue_episode, check_csrf, current_user, db_session, flash, go_login
+    from app.services.clip_versions import archive_clip_version
+    from app.services.compute_router import format_render_task_id, load_compute_prefs
+    from app.workers.pipeline_tasks import cancel_episode_jobs
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        enforce_rate_limit(request, f"ai:gen:{user.id}", 30, 60)
+        if _approved_scene_count(db, episode.id) == 0:
+            flash(request, "ยังไม่มีฉากที่อนุมัติ กรุณาอนุมัติฉากก่อนสั่งเรนเดอร์ใหม่", "warn")
+            return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+        has_key = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").first()
+        if not has_key:
+            flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าตั้งค่า API ก่อน", "warn")
+            return RedirectResponse("/settings/vault", status_code=303)
+
+        # Cancel any stuck job, clear scene signature cache, archive old clips & reset approved scenes
+        cancel_episode_jobs(db, episode.id)
+        ep_dir = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
+        sig_file = ep_dir / ".scene_sigs.json"
+        if sig_file.is_file():
+            try:
+                sig_file.unlink()
+            except OSError:
+                pass
+        for sc in episode.scenes:
+            if getattr(sc, "approval_status", "approved") == "approved":
+                if sc.clip_path and Path(sc.clip_path).is_file():
+                    try:
+                        archive_clip_version(episode.series_id, episode.id, sc.id, Path(sc.clip_path))
+                    except Exception:
+                        pass
+                sc.status = "pending"
+                sc.render_note = "รอเรนเดอร์ใหม่ทั้งหมด (Fresh Render)"
+        db.flush()
+
+        q = quality if quality in {"a100_cinema", "ss_cinema", "production", "fast"} else "a100_cinema"
+        chosen_bk = (server_target or "").strip().lower() or load_compute_prefs(user.id).get("video_target", "split")
+        task_mode = format_render_task_id(q, chosen_bk)
+        message = _queue_episode(db, user, episode, None, task_mode=task_mode)
+        if message:
+            flash(request, message, "warn")
+        else:
+            db.commit()
+            srv_lbl = {"auto": "Auto", "split": "Vast หลัก + Colab ช่วย", "colab": "Colab Pro+ L4", "vast": "Vast.ai A100/5090"}.get(chosen_bk, chosen_bk)
+            flash(request, f"ล้างแคชเดิมและเข้าคิวเรนเดอร์ใหม่ทั้งตอนบน {srv_lbl} แล้ว (เก็บคลิปเก่าใน History ให้เรียบร้อย)", "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+    finally:
+        db.close()
+
+
 def _wants_json(request: Request) -> bool:
     return "application/json" in (request.headers.get("accept") or "").lower()
 
