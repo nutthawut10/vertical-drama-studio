@@ -204,10 +204,14 @@ def _ass_for(
     events = []
     for start, end, text in lines:
         cleaned = clean_subtitle_text(text, hide_speaker=hide_speaker)
-        if not cleaned:
+        if not cleaned or not cleaned.strip(" .-–—…()[]"):
             continue
-        safe = cleaned.replace("{", "(").replace("}", ")")
-        wrapped = _wrap_subtitle_2lines(safe, max_chars_per_line=max_cpl)
+        safe = cleaned.replace("{", "(").replace("}", ")").strip()
+        if not safe:
+            continue
+        wrapped = _wrap_subtitle_2lines(safe, max_chars_per_line=max_cpl).strip()
+        if not wrapped:
+            continue
         events.append(
             f"Dialogue: 0,{_ts(start)},{_ts(end)},Default,,0,0,0,,{wrapped}"
         )
@@ -290,7 +294,7 @@ def burn_master(
     cues: list[tuple[float, float, str]] = []
     for text, duration in zip(dialogues, real_durations):
         spoken = clean_subtitle_text(text or "", hide_speaker=hide_speaker)
-        if spoken:
+        if spoken and spoken.strip(" .-–—…()[]"):
             cues.append((cursor + 0.2, cursor + max(duration - 0.2, 0.8), spoken))
         cursor += duration
     has_wm = watermark_path is not None and watermark_path.is_file() and watermark_path.stat().st_size > 0

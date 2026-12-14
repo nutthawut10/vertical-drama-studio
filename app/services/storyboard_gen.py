@@ -192,8 +192,9 @@ def generate_character_portrait(
     desc = (appearance_prompt or "").strip() or f"Thai drama {role_type} character named {name}"
     portrait_prompt = (
         f"Photorealistic studio casting portrait of a real Thai live-action actor ({role_type}): {desc}. "
-        "Front-facing head-and-shoulders close-up, natural skin pores, authentic eyes, soft cinema key lighting, "
-        "clean neutral studio background, ARRI Alexa 35, 85mm f/1.8 lens, sharp focus, no text, no watermark."
+        "Front-facing head-and-shoulders close-up, authentic human skin pores and natural Thai skin tones, "
+        "expressive natural eyes, warm natural soft key lighting, "
+        "clean neutral studio background, ARRI Alexa 35, 85mm f/1.8 shallow bokeh, sharp focus, no text, no watermark."
     )
     return generate_storyboard_image(
         api_key=api_key,

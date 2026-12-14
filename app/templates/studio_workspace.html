@@ -102,7 +102,7 @@
     </form>
     <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" class="sh-render-form">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <select name="quality" aria-label="คุณภาพการเรนเดอร์" class="sh-quality-sel">
+      <select id="render-quality-select" name="quality" aria-label="คุณภาพการเรนเดอร์" class="sh-quality-sel">
         <option value="tela_h3_ref2va" selected>Tela MiniMax-H3 Ref2VA (INT4 · L4/A100 Character Lock)</option>
         <option value="tela_h3_fl2va">Tela MiniMax-H3 FL2VA (INT4 · L4/A100 Keyframe I2V)</option>
         <option value="a100_cinema">Wan 2.1/2.2 14B Cinema (Vast/Colab A100)</option>
@@ -115,7 +115,7 @@
     {% if not is_busy and (cnt.clips > 0 or episode.status in ['ready', 'published', 'failed']) %}
     <form method="post" action="/studio/episodes/{{ episode.id }}/rerender" class="sh-act-full" data-confirm="{{ L('Re-render all approved scenes from scratch? Existing clips will be archived in version history.', 'เรนเดอร์ใหม่ทุกฉากตั้งแต่ต้นหรือไม่? (ระบบจะเก็บคลิปเดิมไว้ใน History ให้อัตโนมัติ)') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="quality" value="a100_cinema">
+      <input type="hidden" id="rerender-quality-input" name="quality" value="tela_h3_ref2va">
       <button class="btn-ios-quiet btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{{ L('Re-Render All', 'เรนเดอร์ใหม่ทั้งหมด') }}</button>
     </form>
     {% endif %}
@@ -938,6 +938,20 @@
 </div>
 <script>
 (function () {
+  var qualitySel = document.getElementById("render-quality-select");
+  var rerenderQuality = document.getElementById("rerender-quality-input");
+  if (qualitySel && rerenderQuality) {
+    var syncQuality = function () {
+      rerenderQuality.value = qualitySel.value || "tela_h3_ref2va";
+    };
+    syncQuality();
+    qualitySel.addEventListener("change", syncQuality);
+    var rerenderForm = rerenderQuality.closest("form");
+    if (rerenderForm) {
+      rerenderForm.addEventListener("submit", syncQuality);
+    }
+  }
+
   var auditionAudio = document.getElementById("studio-audition-player");
   document.addEventListener("click", function (ev) {
     var btn = ev.target.closest(".js-audition-btn");

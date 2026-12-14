@@ -84,6 +84,63 @@ def split_scene_durations(total_sec: float, max_shot_sec: float = 5.0) -> list[f
     return [per_shot for _ in range(count)]
 
 
+_DARK_SCENE_HINTS = (
+    "night", "midnight", "dark", "darkness", "dungeon", "crypt", "cave", "abyss",
+    "catacomb", "storm", "stormy", "rain", "rainy", "thunder", "lightning",
+    "rooftop rain", "moonlight", "moonlit", "candlelight", "torchlight", "torch",
+    "neon", "noir", "shadowy", "shadows", "alley", "blood moon", "underworld",
+    "haunted", "foggy night", "misty night", "dusk", "twilight", "obsidian",
+    "mana", "ruins", "lair", "throne room",
+    "กลางคืน", "ยามค่ำ", "มืด", "ดันเจี้ยน", "ถ้ำ", "พายุ", "ฝนตก", "ฟ้าผ่า",
+    "ดาดฟ้า", "แสงจันทร์", "แสงเทียน", "นีออน", "เงามืด", "ตรอกมืด",
+)
+
+_LAKORN_NATURAL_LOOK = (
+    "Prestigious Thai TV lakorn naturalism, warm natural interior daylight streaming softly through French windows, "
+    "authentic human skin pores and natural Thai skin tones, shot on ARRI Alexa 35 with 85mm f/1.8 shallow creamy bokeh, "
+    "realistic hand-prop interaction (holding envelopes, phones, or microphones cleanly with natural fingers), "
+    "expressive eye emotion and subtle facial micro-expressions, clean broadcast-grade color."
+)
+
+_DARK_CINEMA_LOOK = (
+    "Live-action photorealistic Thai cinema, real human actors with authentic human skin pores and natural Thai skin tones, "
+    "rich dramatic atmospheric lighting with motivated rim light and deep shadows, shot on ARRI Alexa 35 with 85mm f/1.4 shallow bokeh, "
+    "realistic hand-prop interaction, expressive eye emotion and micro-expressions, subtle film grain."
+)
+
+
+def is_dark_cinematic_scene(*texts: str) -> bool:
+    """Return True when the scene/location explicitly calls for dark, night, stormy, or dungeon lighting."""
+    hay = " ".join(str(t or "") for t in texts).lower()
+    if not hay.strip():
+        return False
+    return any(tok in hay for tok in _DARK_SCENE_HINTS)
+
+
+def build_cinematic_video_prompt(
+    visual_prompt: str,
+    *,
+    appearance_notes: str = "",
+    dialogue_context: str = "",
+    location_context: str = "",
+    shot_hint: str = "",
+    is_i2v: bool = False,
+) -> str:
+    """Build a deterministic Thai TV lakorn / dark-cinema photorealistic video prompt."""
+    parts = [visual_prompt.strip()]
+    if location_context.strip() and location_context.strip().lower()[:32] not in visual_prompt.lower():
+        parts.append(f"Mandatory setting & environment lock: {location_context.strip()}")
+    if dialogue_context.strip():
+        parts.append(f"Actor emotional performance & physical action matching spoken line: {dialogue_context.strip()[:260]}")
+    if appearance_notes.strip():
+        parts.append(f"Character appearance lock: {appearance_notes.strip()}")
+    if shot_hint:
+        parts.append(f"Camera & shot direction: {shot_hint}")
+    deterministic_full = " | ".join(p for p in parts if p)
+    dark_scene = is_dark_cinematic_scene(visual_prompt, location_context, dialogue_context, shot_hint)
+    return _cinema_suffix(deterministic_full, is_i2v=is_i2v, dark_scene=dark_scene)[:1500]
+
+
 def enhance_prompt_via_gateway(
     *,
     api_key: str,
@@ -96,6 +153,7 @@ def enhance_prompt_via_gateway(
     origin: str = GATEWAY_ORIGIN,
 ) -> str:
     """สร้าง SS-class photorealistic human cinema prompt ภาษาอังกฤษที่สอดคล้องกับบท ตัวละคร และสถานที่ 100% (ป้องกันการตัดคำจาก thinking tokens)."""
+    dark_scene = is_dark_cinematic_scene(visual_prompt, location_context, dialogue_context, shot_hint)
     parts = [visual_prompt.strip()]
     if location_context.strip() and location_context.strip().lower()[:32] not in visual_prompt.lower():
         parts.append(f"Mandatory setting & environment lock: {location_context.strip()}")
@@ -107,21 +165,36 @@ def enhance_prompt_via_gateway(
         parts.append(f"Camera & shot direction: {shot_hint}")
     deterministic_full = " | ".join(p for p in parts if p)
     if not api_key:
-        return _cinema_suffix(deterministic_full, is_i2v=is_i2v)[:1500]
+        return build_cinematic_video_prompt(
+            visual_prompt,
+            appearance_notes=appearance_notes,
+            dialogue_context=dialogue_context,
+            location_context=location_context,
+            shot_hint=shot_hint,
+            is_i2v=is_i2v,
+        )
     motion_rule = (
         "CRITICAL FOR IMAGE-TO-VIDEO: The input keyframe already establishes the exact actor face, outfit, and setting. "
         "Keep the EXACT same setting, props, injuries, and lighting from the input description — NEVER invent a plain studio or different room! "
-        "Describe clear, continuous physical motion matching the scene action and dialogue emotion (speaking lips/jaw movement, intense eye shift, "
-        "breathing, hand/weapon action, atmospheric mist/rain/mana embers moving) plus smooth motivated camera motion. "
+        "Describe clear, continuous physical motion matching the scene action and dialogue emotion (speaking lips/jaw movement, expressive eye micro-expressions, "
+        "breathing, realistic hand-prop interaction such as holding envelopes/phones/microphones cleanly, or atmospheric rain/mist/embers moving) plus smooth motivated camera motion. "
         if is_i2v
-        else "Keep the exact setting, props, and character appearance; include vivid physical action and smooth camera motion. "
+        else "Keep the exact setting, props, and character appearance; include vivid physical action, realistic hand-prop interaction, and smooth camera motion. "
+    )
+    cinematography_rule = (
+        "3) Rich cinematic dark/stormy/night live-action Thai drama lighting with deep atmospheric shadows and motivated practical rim light, "
+        "real human actors with authentic skin pores and natural Thai skin tones, ARRI Alexa 35, 85mm f/1.4 shallow bokeh, expressive eye emotion and micro-expressions. "
+        if dark_scene
+        else "3) Prestigious Thai TV lakorn naturalism (broadcast drama realism): warm natural interior daylight streaming through French windows, "
+        "authentic human skin pores and natural Thai skin tones, ARRI Alexa 35, 85mm f/1.8 shallow creamy bokeh, realistic hand-prop interaction (holding envelopes/phones/microphones cleanly), "
+        "expressive eye emotion and micro-expressions. "
     )
     system_prompt = (
         "You are an elite cinema director of photography writing ONE complete English video generation prompt (95-135 words) "
-        "for a live-action Thai blockbuster drama. STRICT RULES: "
-        "1) Preserve EVERY story detail from the input: exact location/environment, injuries/props/mana effects, character action, and emotional expression. "
+        "for a live-action Thai blockbuster TV drama. STRICT RULES: "
+        "1) Preserve EVERY story detail from the input: exact location/environment, injuries/props/effects, character action, and emotional expression. "
         "2) NEVER drop the background setting or replace it with a generic room. "
-        "3) Real live-action human actors with natural skin pores, ARRI Alexa 65, 85mm f/1.4 cinema lighting. "
+        f"{cinematography_rule}"
         f"{motion_rule}"
         "No subtitles, no text on screen, no markdown. Output ONE complete paragraph ending with a period."
     )
@@ -154,23 +227,28 @@ def enhance_prompt_via_gateway(
                     and len(content.split()) >= 40
                     and content[-1] in ".!?"
                 ):
-                    return _cinema_suffix(content, is_i2v=is_i2v)[:1500]
+                    return _cinema_suffix(content, is_i2v=is_i2v, dark_scene=dark_scene)[:1500]
         except httpx.HTTPError:
             continue
-    return _cinema_suffix(deterministic_full, is_i2v=is_i2v)[:1500]
+    return build_cinematic_video_prompt(
+        visual_prompt,
+        appearance_notes=appearance_notes,
+        dialogue_context=dialogue_context,
+        location_context=location_context,
+        shot_hint=shot_hint,
+        is_i2v=is_i2v,
+    )
 
 
-def _cinema_suffix(prompt: str, is_i2v: bool = False) -> str:
+def _cinema_suffix(prompt: str, is_i2v: bool = False, dark_scene: bool | None = None) -> str:
     lower = prompt.lower()
-    if "arri alexa" in lower or "live-action" in lower or "photorealistic" in lower:
+    is_dark = is_dark_cinematic_scene(prompt) if dark_scene is None else bool(dark_scene)
+    if "arri alexa" in lower or "live-action" in lower or "photorealistic" in lower or "lakorn naturalism" in lower:
         extra = ""
     else:
-        extra = (
-            " Live-action photorealistic cinema, real human actors, natural skin pores and texture, "
-            "shot on ARRI Alexa 35, 85mm f/1.8, soft filmic lighting, shallow depth of field, subtle film grain."
-        )
+        extra = f" {_DARK_CINEMA_LOOK if is_dark else _LAKORN_NATURAL_LOOK}"
     if is_i2v and not any(k in lower for k in ("head turn", "blink", "breathing", "camera slowly", "dolly")):
-        extra += " Natural continuous subtle human motion, gentle blinking, soft breathing, slight head movement, smooth slow camera push-in."
+        extra += " Natural continuous subtle human motion, gentle blinking, expressive eye micro-expressions, soft breathing, slight head movement, smooth slow camera push-in."
     return f"{prompt}{extra}".strip()
 
 
@@ -365,8 +443,19 @@ def _generate_single_shot(
     return False, f"รอผลจาก Colab GPU เกินเวลา ({max_wait_sec // 60} นาที)", job_id, False
 
 
-def _shot_manifest_hash(prompt: str, duration_sec: float, steps: int, guidance: float, seed: int, has_ref: bool, ratio: str, ref_sig: str = "") -> str:
-    raw = json.dumps([prompt, round(duration_sec, 2), steps, round(guidance, 2), seed, has_ref, ratio, ref_sig], ensure_ascii=False)
+def _shot_manifest_hash(
+    prompt: str,
+    duration_sec: float,
+    steps: int,
+    guidance: float,
+    seed: int,
+    has_ref: bool,
+    ratio: str,
+    ref_sig: str = "",
+    quality: str = "",
+    video_model: str = "",
+) -> str:
+    raw = json.dumps([prompt, round(duration_sec, 2), steps, round(guidance, 2), seed, has_ref, ratio, ref_sig, quality, video_model], ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -516,7 +605,18 @@ def try_generate_colab_video(
             shot_seed = (base_seed + idx * 17) & 0x7FFFFFFF
             shot_raw = work_dir / f"shot_{idx + 1:02d}_raw.mp4"
             shot_up = work_dir / f"shot_{idx + 1:02d}.mp4"
-            sig = _shot_manifest_hash(shot_prompt, dur, steps, guidance, shot_seed, is_i2v, aspect_ratio, ref_sig=ref_sig)
+            sig = _shot_manifest_hash(
+                shot_prompt,
+                dur,
+                steps,
+                guidance,
+                shot_seed,
+                is_i2v,
+                aspect_ratio,
+                ref_sig=ref_sig,
+                quality=quality,
+                video_model=video_model,
+            )
             key = f"shot_{idx + 1:02d}"
 
             if shot_up.is_file() and shot_up.stat().st_size > 10_000 and manifest.get(key) == sig:

@@ -1856,12 +1856,13 @@ def rerender_episode_fresh(
         # Cancel any stuck job, clear scene signature cache, archive old clips & reset approved scenes
         cancel_episode_jobs(db, episode.id)
         ep_dir = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
-        sig_file = ep_dir / ".scene_sigs.json"
-        if sig_file.is_file():
-            try:
-                sig_file.unlink()
-            except OSError:
-                pass
+        for sig_name in (".scene_sig.json", ".scene_sigs.json"):
+            sig_file = ep_dir / sig_name
+            if sig_file.is_file():
+                try:
+                    sig_file.unlink()
+                except OSError:
+                    pass
         for sc in episode.scenes:
             if getattr(sc, "approval_status", "approved") == "approved":
                 if sc.clip_path and Path(sc.clip_path).is_file():
@@ -1873,7 +1874,7 @@ def rerender_episode_fresh(
                 sc.render_note = "รอเรนเดอร์ใหม่ทั้งหมด (Fresh Render)"
         db.flush()
 
-        q = quality if quality in {"a100_cinema", "ss_cinema", "production", "fast"} else "a100_cinema"
+        q = quality if quality in {"tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "ss_cinema", "production", "fast"} else "tela_h3_ref2va"
         chosen_bk = (server_target or "").strip().lower() or load_compute_prefs(user.id).get("video_target", "split")
         task_mode = format_render_task_id(q, chosen_bk)
         message = _queue_episode(db, user, episode, None, task_mode=task_mode)
