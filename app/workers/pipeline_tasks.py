@@ -33,7 +33,13 @@ from app.services.llm_scriptwriter import (
     write_episode_with_openrouter,
 )
 from app.services.remote_video import try_download_remote
-from app.services.sfx_engine import detect_scene_sfx, mix_sfx_into_clip
+from app.services.sfx_engine import (
+    detect_scene_sfx,
+    load_episode_sound_design,
+    mix_scene_soundscape,
+    mix_sfx_into_clip,
+    resolve_scene_soundscape,
+)
 from app.services.social_publisher import build_caption, key_name_for, publish
 from app.services.tts_engine import synthesize, voice_display_label, voice_sample_path_for, voice_sample_ref_text
 from app.services.video_providers import VIDEO_PROVIDERS
@@ -770,6 +776,7 @@ def _render_scenes(job_id: int) -> None:
         colab_offload_on = bool(c_prefs.get("colab_offload", True))
         run_sub = load_episode_subtitle_style(series.id, episode.id)
         audio_cfg = load_episode_audio_settings(series.id, episode.id)
+        sound_design_map = load_episode_sound_design(series.id, episode.id)
         try:
             from app.services.location_bible import list_locations as _list_locs
             from app.services.workflow_graph import compile_deterministic_prompt as _compile_prompt, load_workflow_graph as _load_wf
@@ -807,6 +814,7 @@ def _render_scenes(job_id: int) -> None:
                 run_quality=run_quality,
                 run_sub=run_sub,
                 audio_cfg=audio_cfg,
+                sound_design_map=sound_design_map,
                 wf_nodes=_wf_nodes,
                 wf_locs_map=_wf_locs_map,
                 locked_video_model=locked_video_model,
@@ -973,53 +981,77 @@ def _render_scenes(job_id: int) -> None:
             # Archive previous clip before overwriting so user can roll back
             if voiced.is_file():
                 archive_clip_version(series.id, episode.id, scene.id, voiced)
-            mix_voice(raw, audio if voiced_ok else None, voiced)
-            if (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) and voiced_ok and not local_only and secrets.get("ai_gateway"):
-                try:
-                    import base64 as _b64
+            pic_src = raw
+            need_lipsync = (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) and voiced_ok and not local_only and secrets.get("ai_gateway")
+            need_4k_upscale = (locked_upscale != "off" and str(locked_upscale_res).lower() == "4k") and not local_only and secrets.get("ai_gateway")
+            if need_lipsync or need_4k_upscale:
+                mix_voice(raw, audio if voiced_ok else None, voiced)
+                if need_lipsync:
+                    try:
+                        import base64 as _b64
 
-                    _lr = httpx.post(
-                        f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/lip-sync",
-                        headers={"Authorization": f"Bearer {secrets['ai_gateway'].strip()}"},
-                        json={
-                            "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
-                            "audio_base64": _b64.b64encode(audio.read_bytes()).decode("ascii"),
-                            "engine": locked_lipsync if locked_lipsync != "off" else "latentsync",
-                        },
-                        timeout=300,
-                    )
-                    if _lr.status_code == 200:
-                        _ld = _lr.json() or {}
-                        if _ld.get("applied") and _ld.get("video_base64"):
-                            voiced.write_bytes(_b64.b64decode(_ld["video_base64"]))
-                            note = f"{note} · {locked_lipsync}"
-                except Exception:
-                    pass
-            if locked_upscale != "off" and not local_only and secrets.get("ai_gateway"):
-                try:
-                    import base64 as _b64
+                        _lr = httpx.post(
+                            f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/lip-sync",
+                            headers={"Authorization": f"Bearer {secrets['ai_gateway'].strip()}"},
+                            json={
+                                "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
+                                "audio_base64": _b64.b64encode(audio.read_bytes()).decode("ascii"),
+                                "engine": locked_lipsync if locked_lipsync != "off" else "latentsync",
+                            },
+                            timeout=300,
+                        )
+                        if _lr.status_code == 200:
+                            _ld = _lr.json() or {}
+                            if _ld.get("applied") and _ld.get("video_base64"):
+                                voiced.write_bytes(_b64.b64decode(_ld["video_base64"]))
+                                pic_src = voiced
+                                note = f"{note} · {locked_lipsync}"
+                    except Exception:
+                        pass
+                if need_4k_upscale:
+                    try:
+                        import base64 as _b64
 
-                    _ur = httpx.post(
-                        f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/upscale",
-                        headers={"Authorization": f"Bearer {secrets['ai_gateway'].strip()}"},
-                        json={
-                            "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
-                            "engine": locked_upscale,
-                            "target_res": locked_upscale_res,
-                        },
-                        timeout=600,
-                    )
-                    if _ur.status_code == 200:
-                        _ud = _ur.json() or {}
-                        if _ud.get("applied") and _ud.get("video_base64"):
-                            voiced.write_bytes(_b64.b64decode(_ud["video_base64"]))
-                            note = f"{note} · {locked_upscale} {locked_upscale_res}"
-                except Exception:
-                    pass
-            if audio_cfg.get("sfx_enabled", True) and not local_only:
-                sfx_name = detect_scene_sfx(scene.dialogue_text or "", scene_prompt)
-                if sfx_name:
-                    mix_sfx_into_clip(voiced, sfx_name, volume=0.20)
+                        _ur = httpx.post(
+                            f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/upscale",
+                            headers={"Authorization": f"Bearer {secrets['ai_gateway'].strip()}"},
+                            json={
+                                "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
+                                "engine": locked_upscale,
+                                "target_res": locked_upscale_res,
+                            },
+                            timeout=600,
+                        )
+                        if _ur.status_code == 200:
+                            _ud = _ur.json() or {}
+                            if _ud.get("applied") and _ud.get("video_base64"):
+                                voiced.write_bytes(_b64.b64decode(_ud["video_base64"]))
+                                pic_src = voiced
+                                note = f"{note} · {locked_upscale} {locked_upscale_res}"
+                    except Exception:
+                        pass
+            if not local_only:
+                scape = resolve_scene_soundscape(
+                    dialogue=scene.dialogue_text or "",
+                    visual_prompt=scene_prompt,
+                    location_context=loc_prompt,
+                    shot_plan_text=" ".join(shot_beats),
+                    episode_audio_cfg=audio_cfg,
+                    scene_override=sound_design_map.get(scene.id),
+                )
+                ok_sc, sc_tag = mix_scene_soundscape(
+                    video_source=pic_src,
+                    voice_path=audio if voiced_ok else None,
+                    destination=voiced,
+                    ambience_key=scape["ambience"],
+                    sfx_cues=scape["sfx_cues"],
+                    ambience_volume=scape["amb_vol"],
+                    sfx_volume=scape["sfx_vol"],
+                )
+                if ok_sc and sc_tag and "ใช้เสียงเดิม" not in sc_tag and "ผสมเสียงพากย์" not in sc_tag:
+                    note = f"{note} · {sc_tag}"
+            else:
+                mix_voice(raw, audio if voiced_ok else None, voiced)
             scene.clip_path = str(voiced)
             scene.audio_path = str(audio) if voiced_ok else None
             voice_label = voice_display_label(spoken, voice_id)
@@ -1086,6 +1118,7 @@ def _render_scenes_split_cluster(
     wf_nodes: dict,
     wf_locs_map: dict,
     locked_video_model: str,
+    sound_design_map: dict | None = None,
     locked_tts_model: str = "eleven_multilingual_v2",
     locked_voice_target: str = "elevenlabs_v2",
     locked_keyframe: str = "flux1-dev-pulid",
@@ -1253,11 +1286,25 @@ def _render_scenes_split_cluster(
                         render_animatic(raw, max(1, int(round(target_dur))), scene.scene_order, episode_title, speaker_name, scene.dialogue_text or "")
                     if voiced.is_file():
                         archive_clip_version(series_id, episode_id, scene.id, voiced)
-                    mix_voice(raw, audio if voiced_ok else None, voiced)
-                    if audio_cfg.get("sfx_enabled", True):
-                        sfx_name = detect_scene_sfx(scene.dialogue_text or "", scene_prompt)
-                        if sfx_name:
-                            mix_sfx_into_clip(voiced, sfx_name, volume=0.20)
+                    scape = resolve_scene_soundscape(
+                        dialogue=scene.dialogue_text or "",
+                        visual_prompt=scene_prompt,
+                        location_context=loc_prompt,
+                        shot_plan_text=" ".join(shot_beats),
+                        episode_audio_cfg=audio_cfg,
+                        scene_override=(sound_design_map or {}).get(scene.id),
+                    )
+                    ok_sc, sc_tag = mix_scene_soundscape(
+                        video_source=raw,
+                        voice_path=audio if voiced_ok else None,
+                        destination=voiced,
+                        ambience_key=scape["ambience"],
+                        sfx_cues=scape["sfx_cues"],
+                        ambience_volume=scape["amb_vol"],
+                        sfx_volume=scape["sfx_vol"],
+                    )
+                    if ok_sc and sc_tag and "ใช้เสียงเดิม" not in sc_tag and "ผสมเสียงพากย์" not in sc_tag:
+                        note = f"{note} · {sc_tag}"
                     scene.clip_path = str(voiced)
                     scene.audio_path = str(audio) if voiced_ok else None
                     scene.scene_cost_usd = Decimal("0")

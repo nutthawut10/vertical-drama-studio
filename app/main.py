@@ -1987,7 +1987,19 @@ def workspace(request: Request, episode_id: int):
             for s in scenes
             if (s.approval_status or "draft") == "approved" and s.status != "completed"
         )
-        render_eta_min = round(pending_shots * 2.2, 1) if pending_shots else 0.0
+        vast_info_ctx = fetch_vast_status(_user_gateway_key(db, user))
+        if pending_shots:
+            if vast_info_ctx.get("vast_online") and vast_info_ctx.get("colab_online"):
+                per_shot_min = 0.32
+            elif vast_info_ctx.get("vast_online"):
+                per_shot_min = 0.42
+            elif vast_info_ctx.get("colab_online"):
+                per_shot_min = 0.95
+            else:
+                per_shot_min = 0.55
+            render_eta_min = round(pending_shots * per_shot_min, 1)
+        else:
+            render_eta_min = 0.0
         video_v = max(
             (
                 int(Path(p).stat().st_mtime)
@@ -2005,10 +2017,35 @@ def workspace(request: Request, episode_id: int):
         )
         from app.services.character_sheet import CHARACTER_REF_SLOTS, list_character_refs
         from app.services.location_bible import list_locations
+        from app.services.sfx_engine import (
+            AMBIENCE_CATALOG,
+            SFX_CATALOG,
+            load_episode_sound_design,
+            resolve_scene_soundscape,
+        )
         from app.services.workflow_graph import TRANSITION_TYPES, load_workflow_graph
 
         locations = list_locations(episode.series_id)
+        locs_by_id = {str(l.get("id")): l for l in locations}
         workflow_graph = load_workflow_graph(episode.series_id, episode.id, scenes, characters, locations)
+        wf_by_sc = {int(n["scene_id"]): n for n in workflow_graph.get("nodes", []) if "scene_id" in n}
+        audio_settings_ctx = load_episode_audio_settings(episode.series_id, episode.id)
+        scene_sound_overrides = load_episode_sound_design(episode.series_id, episode.id)
+        scene_soundscapes = {}
+        for sc in scenes:
+            nd = wf_by_sc.get(sc.id, {})
+            loc_obj = locs_by_id.get(str(nd.get("location_id") or "")) or {}
+            loc_ctx = f"{loc_obj.get('name') or ''} {loc_obj.get('prompt') or ''}".strip()
+            sp_data = sc.shot_plan_data or {}
+            sp_txt = " ".join(str(sh.get("action") or "") for sh in (sp_data.get("shots") or []) if isinstance(sh, dict))
+            scene_soundscapes[sc.id] = resolve_scene_soundscape(
+                dialogue=sc.dialogue_text or "",
+                visual_prompt=sc.visual_prompt or "",
+                location_context=loc_ctx,
+                shot_plan_text=sp_txt,
+                episode_audio_cfg=audio_settings_ctx,
+                scene_override=scene_sound_overrides.get(sc.id),
+            )
         char_thumbs = {}
         char_ref_counts = {}
         for c in characters:
@@ -2043,15 +2080,19 @@ def workspace(request: Request, episode_id: int):
             storyboard_images=storyboard_images,
             has_custom_bgm=has_custom_bgm,
             export_pack=export_pack,
-            audio_settings=load_episode_audio_settings(episode.series_id, episode.id),
+            audio_settings=audio_settings_ctx,
             bgm_moods=BGM_MOODS,
+            ambience_catalog=AMBIENCE_CATALOG,
+            sfx_catalog=SFX_CATALOG,
+            scene_soundscapes=scene_soundscapes,
+            scene_sound_overrides=scene_sound_overrides,
             hook_score=load_hook_score(episode.series_id, episode.id),
             render_eta_min=render_eta_min,
             pending_shots=pending_shots,
             video_v=video_v,
             gateway=_gateway_status(db, user),
             compute_prefs=load_compute_prefs(user.id),
-            vast_info=fetch_vast_status(_user_gateway_key(db, user)),
+            vast_info=vast_info_ctx,
             caption_preview=caption_preview,
             pinned_preview=pinned_preview,
             sub_style=load_episode_subtitle_style(episode.series_id, episode.id),

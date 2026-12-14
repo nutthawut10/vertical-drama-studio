@@ -122,7 +122,7 @@ def edit_scene_clip(
                 "-i", str(clip_path),
                 "-vf", vf_str,
                 "-af", af_str,
-                "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
                 "-movflags", "+faststart",
                 str(tmp),
@@ -134,7 +134,7 @@ def edit_scene_clip(
                 "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
                 "-vf", vf_str,
                 "-map", "0:v:0", "-map", "1:a:0",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
                 "-shortest", "-movflags", "+faststart",
                 str(tmp),
@@ -204,7 +204,7 @@ def remix_voice_into_clip(
         if gap > 0.05:
             cmd += [
                 "-vf", f"tpad=stop_mode=clone:stop_duration={gap + 0.15:.3f},format=yuv420p",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
             ]
         else:
             cmd += ["-c:v", "copy"]

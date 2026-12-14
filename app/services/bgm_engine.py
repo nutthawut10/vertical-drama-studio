@@ -10,6 +10,14 @@ from app.config import settings
 BGM_MOODS: dict[str, dict[str, str]] = {
     "none": {"label": "ไม่ใส่ดนตรีประกอบ", "expr": ""},
     "custom": {"label": "เพลงที่อัปโหลดเอง (Custom MP3)", "expr": ""},
+    "action_hunter": {
+        "label": "แอ็กชันฮันเตอร์ / ปลุกพลัง (Action Hunter)",
+        "expr": "0.38*sin(2*PI*55*t)*(0.55+0.45*sin(2*PI*1.25*t))+0.26*sin(2*PI*82.4*t)+0.22*sin(2*PI*110*t)*(0.5+0.5*sin(2*PI*2.5*t))+0.14*sin(2*PI*164.8*t)",
+    },
+    "epic_climax": {
+        "label": "ไคลแม็กซ์ / เผด็จศึก (Epic Climax)",
+        "expr": "0.42*sin(2*PI*49*t)*(0.6+0.4*sin(2*PI*1.5*t))+0.28*sin(2*PI*73.4*t)+0.22*sin(2*PI*98*t)+0.16*sin(2*PI*146.8*t)*(0.5+0.5*sin(2*PI*0.75*t))",
+    },
     "tense": {
         "label": "ตึงเครียด / ระทึก (Tense)",
         "expr": "0.35*sin(2*PI*55*t)*(0.6+0.4*sin(2*PI*0.35*t))+0.25*sin(2*PI*82.4*t)+0.18*sin(2*PI*110*t)*(0.5+0.5*sin(2*PI*0.7*t))+0.12*sin(2*PI*116.5*t)",
@@ -38,6 +46,10 @@ DEFAULT_AUDIO_SETTINGS = {
     "auto_duck": True,
     "chain_frames": True,
     "sfx_enabled": True,
+    "sfx_volume": 0.22,
+    "ambience_enabled": True,
+    "ambience_volume": 0.14,
+    "default_ambience": "auto",
     "lip_sync": False,
 }
 
@@ -62,6 +74,10 @@ def load_episode_audio_settings(series_id: int, episode_id: int) -> dict:
                 data["auto_duck"] = bool(loaded.get("auto_duck", True))
                 data["chain_frames"] = bool(loaded.get("chain_frames", True))
                 data["sfx_enabled"] = bool(loaded.get("sfx_enabled", True))
+                data["sfx_volume"] = round(max(0.0, min(0.6, float(loaded.get("sfx_volume", 0.22)))), 2)
+                data["ambience_enabled"] = bool(loaded.get("ambience_enabled", True))
+                data["ambience_volume"] = round(max(0.0, min(0.5, float(loaded.get("ambience_volume", 0.14)))), 2)
+                data["default_ambience"] = str(loaded.get("default_ambience") or "auto").lower()
                 data["lip_sync"] = bool(loaded.get("lip_sync", False))
         except Exception:
             pass
@@ -77,6 +93,10 @@ def save_episode_audio_settings(
     auto_duck: bool = True,
     chain_frames: bool = True,
     sfx_enabled: bool = True,
+    sfx_volume: float = 0.22,
+    ambience_enabled: bool = True,
+    ambience_volume: float = 0.14,
+    default_ambience: str = "auto",
     lip_sync: bool = False,
 ) -> dict:
     mood = str(bgm_mood or "none").lower()
@@ -88,6 +108,10 @@ def save_episode_audio_settings(
         "auto_duck": bool(auto_duck),
         "chain_frames": bool(chain_frames),
         "sfx_enabled": bool(sfx_enabled),
+        "sfx_volume": round(max(0.0, min(0.6, float(sfx_volume))), 2),
+        "ambience_enabled": bool(ambience_enabled),
+        "ambience_volume": round(max(0.0, min(0.5, float(ambience_volume))), 2),
+        "default_ambience": str(default_ambience or "auto").lower(),
         "lip_sync": bool(lip_sync),
     }
     p = _audio_file(series_id, episode_id)
@@ -168,13 +192,13 @@ def mix_bgm_ducking(
                 f"volume={vol:.3f},afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.3f}:d=2.0[bgm];"
                 f"[0:a]asplit=2[vo_main][vo_sc];"
                 f"[bgm][vo_sc]sidechaincompress=threshold=0.04:ratio=6:attack=60:release=420[bgm_duck];"
-                f"[vo_main][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.95[aout]"
+                f"[vo_main][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]"
             )
         elif has_audio(video_path):
             fc = (
                 f"[1:a]aloop=loop=-1:size=2e9,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
                 f"volume={vol:.3f},afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.3f}:d=2.0[bgm];"
-                f"[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.95[aout]"
+                f"[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]"
             )
         else:
             fc = (

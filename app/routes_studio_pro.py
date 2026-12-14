@@ -10,7 +10,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, File, Form, Request, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from app.config import settings
 from app.models import ApiKey, Episode, EpisodeScene, RenderJob, SeriesCharacter, SeriesProject
@@ -48,6 +48,10 @@ def update_audio_settings(
     auto_duck: str = Form(""),
     chain_frames: str = Form(""),
     sfx_enabled: str = Form(""),
+    sfx_volume: float = Form(0.22),
+    ambience_enabled: str = Form(""),
+    ambience_volume: float = Form(0.14),
+    default_ambience: str = Form("auto"),
     lip_sync: str = Form(""),
     csrf: str = Form(""),
 ):
@@ -70,10 +74,275 @@ def update_audio_settings(
             auto_duck=bool(auto_duck),
             chain_frames=bool(chain_frames),
             sfx_enabled=bool(sfx_enabled),
+            sfx_volume=sfx_volume,
+            ambience_enabled=bool(ambience_enabled),
+            ambience_volume=ambience_volume,
+            default_ambience=default_ambience,
             lip_sync=bool(lip_sync),
         )
         mood_label = BGM_MOODS.get(saved["bgm_mood"], {}).get("label", saved["bgm_mood"])
-        flash(request, f"บันทึกการตั้งค่าเสียง/ความต่อเนื่องแล้ว ({mood_label})", "ok")
+        flash(request, f"บันทึกการตั้งค่าเสียงบรรยากาศ/SFX/BGM แล้ว ({mood_label})", "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}#audio-panel", status_code=303)
+    finally:
+        db.close()
+
+
+@router.get("/studio/audio-preview/{kind}/{key}")
+def preview_sound_asset(request: Request, kind: str, key: str):
+    """Stream cached/procedural MP3 preview for any SFX, Ambience bed, or BGM mood."""
+    from app.main import current_user, db_session
+    from app.services.bgm_engine import ensure_bgm_track
+    from app.services.sfx_engine import ensure_ambience_track, ensure_sfx_track
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+    finally:
+        db.close()
+
+    k_type = str(kind or "").strip().lower()
+    k_name = str(key or "").strip().lower()
+    track: Path | None = None
+    if k_type == "sfx":
+        track = ensure_sfx_track(k_name)
+    elif k_type == "ambience":
+        track = ensure_ambience_track(k_name)
+    elif k_type == "bgm":
+        track = ensure_bgm_track(k_name, duration_sec=16.0)
+    if track is None or not track.is_file():
+        return JSONResponse({"ok": False, "error": "track_not_found"}, status_code=404)
+    return FileResponse(str(track), media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=3600"})
+
+
+def _extract_clean_video_source(folder: Path, scene: EpisodeScene) -> Path | None:
+    """Return `scene_XX_raw.mp4` if available, else strip audio from `scene.clip_path` into `scene_XX_raw.mp4` so remixes never stack."""
+    from app.services.ffmpeg_composer import _run, ffmpeg_path
+
+    raw_p = folder / f"scene_{scene.scene_order:02d}_raw.mp4"
+    if raw_p.is_file() and raw_p.stat().st_size > 2000:
+        return raw_p
+    clip_p = Path(scene.clip_path) if scene.clip_path else (folder / f"scene_{scene.scene_order:02d}.mp4")
+    if not clip_p.is_file() or clip_p.stat().st_size < 2000:
+        return None
+    try:
+        _run([ffmpeg_path(), "-y", "-i", str(clip_p), "-an", "-c:v", "copy", "-movflags", "+faststart", str(raw_p)])
+        if raw_p.is_file() and raw_p.stat().st_size > 1000:
+            return raw_p
+    except Exception:
+        pass
+    return clip_p
+
+
+def _scene_location_context(series_id: int, episode_id: int, scenes: list[EpisodeScene], characters: list[SeriesCharacter]) -> dict[int, str]:
+    from app.services.location_bible import list_locations
+    from app.services.workflow_graph import load_workflow_graph
+
+    locs = list_locations(series_id)
+    locs_by_id = {str(l.get("id")): l for l in locs}
+    wf = load_workflow_graph(series_id, episode_id, scenes, characters, locs)
+    out: dict[int, str] = {}
+    for n in wf.get("nodes", []):
+        sid = int(n.get("scene_id") or 0)
+        lobj = locs_by_id.get(str(n.get("location_id") or "")) or {}
+        out[sid] = f"{lobj.get('name') or ''} {lobj.get('prompt') or ''}".strip()
+    return out
+
+
+@router.post("/studio/episodes/{episode_id}/scenes/{scene_id}/sound-design")
+def update_scene_sound_design_route(
+    request: Request,
+    episode_id: int,
+    scene_id: int,
+    ambience: str = Form("auto"),
+    sfx1: str = Form("auto"),
+    sfx2: str = Form("none"),
+    amb_vol: float = Form(0.14),
+    sfx_vol: float = Form(0.22),
+    csrf: str = Form(""),
+):
+    """Save per-scene Ambience + SFX cues and instantly remix into rendered scene clip (< 1s, no GPU needed)."""
+    from app.main import _own_episode, _rel, check_csrf, current_user, db_session, flash, go_login
+    from app.services.clip_versions import archive_clip_version
+    from app.services.sfx_engine import mix_scene_soundscape, resolve_scene_soundscape, save_scene_sound_design
+
+    wants_json = "application/json" in (request.headers.get("accept") or "").lower()
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401) if wants_json else go_login()
+        episode = _own_episode(db, user, episode_id)
+        scene = db.get(EpisodeScene, scene_id) if episode else None
+        if episode is None or scene is None or scene.episode_id != episode.id:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404) if wants_json else RedirectResponse("/studio", status_code=303)
+
+        ov = save_scene_sound_design(
+            episode.series_id,
+            episode.id,
+            scene.id,
+            ambience=ambience,
+            sfx1=sfx1,
+            sfx2=sfx2,
+            sfx_vol=sfx_vol,
+            amb_vol=amb_vol,
+        )
+        audio_cfg = load_episode_audio_settings(episode.series_id, episode.id)
+        loc_map = _scene_location_context(episode.series_id, episode.id, list(episode.scenes), list(episode.series.characters))
+        sp_data = scene.shot_plan_data or {}
+        sp_txt = " ".join(str(sh.get("action") or "") for sh in (sp_data.get("shots") or []) if isinstance(sh, dict))
+        scape = resolve_scene_soundscape(
+            dialogue=scene.dialogue_text or "",
+            visual_prompt=scene.visual_prompt or "",
+            location_context=loc_map.get(scene.id, ""),
+            shot_plan_text=sp_txt,
+            episode_audio_cfg=audio_cfg,
+            scene_override=ov,
+        )
+
+        folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
+        pic_src = _extract_clean_video_source(folder, scene)
+        vo_p = Path(scene.audio_path) if (scene.audio_path and Path(scene.audio_path).is_file()) else (folder / f"scene_{scene.scene_order:02d}.mp3")
+        dest_clip = Path(scene.clip_path) if scene.clip_path else (folder / f"scene_{scene.scene_order:02d}.mp4")
+        remixed = False
+        clip_url = ""
+        mix_tag = ""
+        if pic_src is not None and pic_src.is_file():
+            if dest_clip.is_file():
+                archive_clip_version(episode.series_id, episode.id, scene.id, dest_clip)
+            ok_mix, mix_tag = mix_scene_soundscape(
+                video_source=pic_src,
+                voice_path=vo_p if vo_p.is_file() else None,
+                destination=dest_clip,
+                ambience_key=scape["ambience"],
+                sfx_cues=scape["sfx_cues"],
+                ambience_volume=scape["amb_vol"],
+                sfx_volume=scape["sfx_vol"],
+            )
+            if ok_mix:
+                remixed = True
+                scene.clip_path = str(dest_clip)
+                base_note = (scene.render_note or "").split(" · amb:")[0].split(" · sfx:")[0].strip()
+                scene.render_note = f"{base_note} · {mix_tag}".strip(" ·")[:255]
+                db.commit()
+                rel_c = _rel(str(dest_clip))
+                clip_url = f"/media/{rel_c}?v={int(time.time())}" if rel_c else ""
+
+        if wants_json:
+            return JSONResponse({
+                "ok": True,
+                "remixed": remixed,
+                "clip_url": clip_url,
+                "soundscape": scape,
+                "note": mix_tag or "บันทึกการออกแบบเสียงแล้ว",
+            })
+        msg = (
+            f"ฉาก {scene.scene_order}: ผสมเสียงบรรยากาศ/SFX ลงคลิปเรียบร้อยแล้ว ({mix_tag or 'พร้อมใช้'})"
+            if remixed
+            else f"ฉาก {scene.scene_order}: บันทึกเสียงบรรยากาศ/SFX แล้ว (จะผสมอัตโนมัติเมื่อเรนเดอร์คลิป)"
+        )
+        flash(request, msg, "ok")
+        return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/episodes/{episode_id}/apply-soundscape")
+def apply_episode_soundscape_route(request: Request, episode_id: int, csrf: str = Form("")):
+    """Apply Ambience + SFX across ALL rendered scenes in an episode and reassemble master MP4 in seconds."""
+    from app.main import _own_episode, check_csrf, current_user, db_session, flash, go_login
+    from app.services.bgm_engine import mix_bgm_ducking
+    from app.services.clip_versions import archive_clip_version
+    from app.services.ffmpeg_composer import burn_master, export_ratios
+    from app.services.sfx_engine import load_episode_sound_design, mix_scene_soundscape, resolve_scene_soundscape
+    from app.services.subtitle_style import load_episode_subtitle_style
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+
+        folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
+        audio_cfg = load_episode_audio_settings(episode.series_id, episode.id)
+        overrides = load_episode_sound_design(episode.series_id, episode.id)
+        ordered = sorted(episode.scenes, key=lambda s: s.scene_order)
+        loc_map = _scene_location_context(episode.series_id, episode.id, ordered, list(episode.series.characters))
+
+        updated = 0
+        for sc in ordered:
+            pic_src = _extract_clean_video_source(folder, sc)
+            if pic_src is None or not pic_src.is_file():
+                continue
+            vo_p = Path(sc.audio_path) if (sc.audio_path and Path(sc.audio_path).is_file()) else (folder / f"scene_{sc.scene_order:02d}.mp3")
+            dest_clip = Path(sc.clip_path) if sc.clip_path else (folder / f"scene_{sc.scene_order:02d}.mp4")
+            sp_data = sc.shot_plan_data or {}
+            sp_txt = " ".join(str(sh.get("action") or "") for sh in (sp_data.get("shots") or []) if isinstance(sh, dict))
+            scape = resolve_scene_soundscape(
+                dialogue=sc.dialogue_text or "",
+                visual_prompt=sc.visual_prompt or "",
+                location_context=loc_map.get(sc.id, ""),
+                shot_plan_text=sp_txt,
+                episode_audio_cfg=audio_cfg,
+                scene_override=overrides.get(sc.id),
+            )
+            if dest_clip.is_file():
+                archive_clip_version(episode.series_id, episode.id, sc.id, dest_clip)
+            ok_mix, mix_tag = mix_scene_soundscape(
+                video_source=pic_src,
+                voice_path=vo_p if vo_p.is_file() else None,
+                destination=dest_clip,
+                ambience_key=scape["ambience"],
+                sfx_cues=scape["sfx_cues"],
+                ambience_volume=scape["amb_vol"],
+                sfx_volume=scape["sfx_vol"],
+            )
+            if ok_mix:
+                sc.clip_path = str(dest_clip)
+                base_note = (sc.render_note or "").split(" · amb:")[0].split(" · sfx:")[0].strip()
+                sc.render_note = f"{base_note} · {mix_tag}".strip(" ·")[:255]
+                updated += 1
+
+        ready_scenes = [s for s in ordered if s.clip_path and Path(s.clip_path).is_file()]
+        rebuilt_master = False
+        if updated and episode.final_video_9_16 and len(ready_scenes) == len(ordered):
+            master = folder / "final_9x16.mp4"
+            out_4_5 = folder / "final_4x5.mp4"
+            out_16_9 = folder / "final_16x9.mp4"
+            sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
+            burn_subs = bool(sub_style.get("enabled", True))
+            burn_master(
+                [Path(s.clip_path) for s in ready_scenes],
+                [s.dialogue_text or "" for s in ready_scenes] if burn_subs else [],
+                [max(1, int(round(probe_duration(Path(s.clip_path)) or (s.duration_sec or 4)))) for s in ready_scenes],
+                master,
+                (720, 1280),
+                subtitle_style=sub_style,
+            )
+            if audio_cfg.get("bgm_mood", "none") != "none":
+                mix_bgm_ducking(
+                    master, master,
+                    str(audio_cfg["bgm_mood"]),
+                    float(audio_cfg.get("bgm_volume", 0.16)),
+                    bool(audio_cfg.get("auto_duck", True)),
+                    custom_bgm_path=folder / "custom_bgm.mp3",
+                )
+            export_ratios(master, out_4_5, out_16_9)
+            rebuilt_master = True
+
+        db.commit()
+        if updated == 0:
+            flash(request, "ยังไม่มีคลิปฉากที่เรนเดอร์ไว้ (การตั้งค่าเสียงจะมีผลอัตโนมัติทันทีที่เรนเดอร์)", "warn")
+        elif rebuilt_master:
+            flash(request, f"ผสมเสียงบรรยากาศ & เอฟเฟกต์ครบ {updated} ฉาก และอัปเดตวิดีโอหลักทั้งตอนเรียบร้อยแล้ว", "ok")
+        else:
+            flash(request, f"ผสมเสียงบรรยากาศ & เอฟเฟกต์ลงคลิปฉากที่เรนเดอร์แล้ว {updated} ฉากเรียบร้อย", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}#audio-panel", status_code=303)
     finally:
         db.close()
@@ -1802,8 +2071,34 @@ def regen_voice_and_remix_route(
         clip_url = ""
         clip_p = Path(scene.clip_path) if scene.clip_path else None
         if clip_p is not None and clip_p.is_file():
+            from app.services.sfx_engine import load_episode_sound_design, mix_scene_soundscape, resolve_scene_soundscape
+
             archive_clip_version(episode.series_id, episode.id, scene.id, clip_p)
-            ok_mix, mix_msg = remix_voice_into_clip(clip_p, audio)
+            pic_src = _extract_clean_video_source(folder, scene) or clip_p
+            audio_cfg_rmx = load_episode_audio_settings(episode.series_id, episode.id)
+            ov_rmx = load_episode_sound_design(episode.series_id, episode.id).get(scene.id)
+            loc_map_rmx = _scene_location_context(episode.series_id, episode.id, list(episode.scenes), list(episode.series.characters))
+            sp_data_rmx = scene.shot_plan_data or {}
+            sp_txt_rmx = " ".join(str(sh.get("action") or "") for sh in (sp_data_rmx.get("shots") or []) if isinstance(sh, dict))
+            scape_rmx = resolve_scene_soundscape(
+                dialogue=scene.dialogue_text or "",
+                visual_prompt=scene.visual_prompt or "",
+                location_context=loc_map_rmx.get(scene.id, ""),
+                shot_plan_text=sp_txt_rmx,
+                episode_audio_cfg=audio_cfg_rmx,
+                scene_override=ov_rmx,
+            )
+            ok_mix, mix_msg = mix_scene_soundscape(
+                video_source=pic_src,
+                voice_path=audio,
+                destination=clip_p,
+                ambience_key=scape_rmx["ambience"],
+                sfx_cues=scape_rmx["sfx_cues"],
+                ambience_volume=scape_rmx["amb_vol"],
+                sfx_volume=scape_rmx["sfx_vol"],
+            )
+            if not ok_mix:
+                ok_mix, mix_msg = remix_voice_into_clip(clip_p, audio)
             if ok_mix:
                 remixed = True
                 remix_note = mix_msg

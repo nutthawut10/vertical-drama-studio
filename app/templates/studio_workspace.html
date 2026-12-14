@@ -421,44 +421,85 @@
     </details>
 
     <details class="compact-panel" id="audio-panel">
-      <summary>{{ L('Music (BGM Auto-Duck) & Continuity', 'ดนตรีประกอบ (BGM Auto-Duck) & ความต่อเนื่องภาพ') }}</summary>
+      <summary>{{ L('Soundscape (Ambience · SFX · BGM Auto-Duck) & Continuity', 'ระบบเสียงบรรยากาศ · เอฟเฟกต์ (SFX) · ดนตรี BGM & ความต่อเนื่อง') }}</summary>
       <div class="panel-body">
-        {% set acfg = audio_settings|default({'bgm_mood':'none','bgm_volume':0.16,'auto_duck':True,'chain_frames':True,'sfx_enabled':True,'lip_sync':False}) %}
+        {% set acfg = audio_settings|default({'bgm_mood':'none','bgm_volume':0.16,'auto_duck':True,'chain_frames':True,'sfx_enabled':True,'sfx_volume':0.22,'ambience_enabled':True,'ambience_volume':0.14,'default_ambience':'auto','lip_sync':False}) %}
         <form method="post" action="/studio/episodes/{{ episode.id }}/audio-settings">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <div class="grid-2">
             <div class="field">
-              <label for="bgm-mood">อารมณ์ดนตรีประกอบ</label>
-              <select id="bgm-mood" name="bgm_mood">
-                {% for mk, mv in (bgm_moods|default({})).items() %}
-                  <option value="{{ mk }}" {% if acfg.bgm_mood == mk %}selected{% endif %}>{{ mv.label }}</option>
-                {% endfor %}
-              </select>
+              <label for="bgm-mood">{{ L('Background Music (BGM)', 'อารมณ์ดนตรีประกอบ (BGM)') }}</label>
+              <div class="row" style="gap:6px;flex-wrap:nowrap">
+                <select id="bgm-mood" name="bgm_mood" style="flex:1;min-width:0">
+                  {% for mk, mv in (bgm_moods|default({})).items() %}
+                    <option value="{{ mk }}" {% if acfg.bgm_mood == mk %}selected{% endif %}>{{ mv.label }}</option>
+                  {% endfor %}
+                </select>
+                <button type="button" class="btn-ios-quiet btn-small js-audition-btn" data-kind="bgm" data-select="bgm-mood" style="flex-shrink:0">{{ L('Preview', 'ฟัง') }}</button>
+              </div>
             </div>
             <div class="field">
-              <label for="bgm-vol">ระดับเสียง BGM ({{ (acfg.bgm_volume * 100)|round|int }}%)</label>
+              <label for="bgm-vol">{{ L('BGM Volume', 'ระดับเสียง BGM') }} ({{ (acfg.bgm_volume * 100)|round|int }}%)</label>
               <input id="bgm-vol" name="bgm_volume" type="number" step="0.02" min="0" max="0.5" value="{{ acfg.bgm_volume }}">
             </div>
+            <div class="field">
+              <label for="ep-ambience">{{ L('Spatial Ambience Bed', 'เสียงบรรยากาศฉากหลัก (Ambience)') }}</label>
+              <div class="row" style="gap:6px;flex-wrap:nowrap">
+                <select id="ep-ambience" name="default_ambience" style="flex:1;min-width:0">
+                  {% for ak, av in (ambience_catalog|default({})).items() %}
+                    <option value="{{ ak }}" {% if acfg.get('default_ambience', 'auto') == ak %}selected{% endif %}>{{ L(av.label_en, av.label_th) }}</option>
+                  {% endfor %}
+                </select>
+                <button type="button" class="btn-ios-quiet btn-small js-audition-btn" data-kind="ambience" data-select="ep-ambience" style="flex-shrink:0">{{ L('Preview', 'ฟัง') }}</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="amb-vol">{{ L('Ambience Volume', 'ระดับเสียงบรรยากาศ') }} ({{ (acfg.get('ambience_volume', 0.14) * 100)|round|int }}%)</label>
+              <input id="amb-vol" name="ambience_volume" type="number" step="0.02" min="0" max="0.5" value="{{ acfg.get('ambience_volume', 0.14) }}">
+            </div>
+            <div class="field">
+              <label for="ep-sfx-audition">{{ L('Audition SFX Library (18 Cues)', 'คลังเสียงเอฟเฟกต์ (ทดลองฟัง 18 แบบ)') }}</label>
+              <div class="row" style="gap:6px;flex-wrap:nowrap">
+                <select id="ep-sfx-audition" style="flex:1;min-width:0">
+                  {% for sk, sv in (sfx_catalog|default({})).items() if sk not in ('auto', 'none') %}
+                    <option value="{{ sk }}">{{ L(sv.label_en, sv.label_th) }}</option>
+                  {% endfor %}
+                </select>
+                <button type="button" class="btn-ios-quiet btn-small js-audition-btn" data-kind="sfx" data-select="ep-sfx-audition" style="flex-shrink:0">{{ L('Preview', 'ฟัง') }}</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="sfx-vol">{{ L('SFX Volume', 'ระดับเสียงเอฟเฟกต์ SFX') }} ({{ (acfg.get('sfx_volume', 0.22) * 100)|round|int }}%)</label>
+              <input id="sfx-vol" name="sfx_volume" type="number" step="0.02" min="0" max="0.6" value="{{ acfg.get('sfx_volume', 0.22) }}">
+            </div>
           </div>
+          <audio id="studio-audition-player" controls preload="none" style="display:none;width:100%;height:32px;margin:4px 0 8px"></audio>
           <div class="row" style="gap:14px;margin:4px 0 10px;flex-wrap:wrap">
             <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
-              <input type="checkbox" name="auto_duck" value="1" {% if acfg.auto_duck %}checked{% endif %} style="width:auto">
-              <span>Auto-Ducking (หรี่เพลงอัตโนมัติเวลาพูด)</span>
-            </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
-              <input type="checkbox" name="chain_frames" value="1" {% if acfg.chain_frames %}checked{% endif %} style="width:auto">
-              <span>Last-Frame Chaining (ต่อเฟรมสุดท้ายไปช็อตถัดไป)</span>
+              <input type="checkbox" name="ambience_enabled" value="1" {% if acfg.get('ambience_enabled', True) %}checked{% endif %} style="width:auto">
+              <span>{{ L('Auto Spatial Ambience (by Location)', 'ใส่เสียงบรรยากาศตามสถานที่อัตโนมัติ') }}</span>
             </label>
             <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
               <input type="checkbox" name="sfx_enabled" value="1" {% if acfg.get('sfx_enabled', True) %}checked{% endif %} style="width:auto">
-              <span>SFX บรรยากาศอัตโนมัติ</span>
+              <span>{{ L('Auto Action & Drama SFX', 'ใส่เสียงเอฟเฟกต์ตามบท/แอ็กชันอัตโนมัติ') }}</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
+              <input type="checkbox" name="auto_duck" value="1" {% if acfg.auto_duck %}checked{% endif %} style="width:auto">
+              <span>{{ L('Voice Sidechain Auto-Ducking', 'Auto-Ducking (หรี่เพลง/บรรยากาศเวลาพูด)') }}</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
+              <input type="checkbox" name="chain_frames" value="1" {% if acfg.chain_frames %}checked{% endif %} style="width:auto">
+              <span>{{ L('Last-Frame Chaining', 'Last-Frame Chaining (ต่อเฟรมช็อตถัดไป)') }}</span>
             </label>
             <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
               <input type="checkbox" name="lip_sync" value="1" {% if acfg.get('lip_sync', False) %}checked{% endif %} style="width:auto">
               <span>{{ L('Lip-Sync Close-up (LatentSync / Vast.ai)', 'Lip-Sync ปากตรงเสียง (LatentSync / Vast.ai)') }}</span>
             </label>
           </div>
-          <button class="btn-ios-primary btn-small" type="submit">บันทึกเสียง &amp; ความต่อเนื่อง</button>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <button class="btn-ios-primary btn-small" type="submit">{{ L('Save Sound Settings', 'บันทึกการตั้งค่าเสียง') }}</button>
+            <button class="btn-ios-quiet btn-small" type="submit" formaction="/studio/episodes/{{ episode.id }}/apply-soundscape">{{ L('Mix Ambience & SFX Across Rendered Scenes Now', 'ผสมเสียงบรรยากาศ & SFX ลงฉากที่เรนเดอร์แล้วทันที') }}</button>
+          </div>
         </form>
         <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--ios-line)">
           <div class="row" style="justify-content:space-between;gap:6px;margin-bottom:6px">
@@ -594,10 +635,18 @@
 
       {% set aud_rel = (scene_audios|default({})).get(scene.id) %}
       {% set sb_url = (storyboard_images|default({})).get(scene.id) %}
+      {% set sc_scape = (scene_soundscapes|default({})).get(scene.id, {}) %}
+      {% set sc_ov = (scene_sound_overrides|default({})).get(scene.id, {}) %}
       <div class="sc-tools-strip">
         <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
           <button type="button" class="btn-ios-quiet btn-small btn-voice-preview" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/preview-voice" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">{{ L('Preview Voice', 'ฟังเสียงพากย์') }}</button>
           <button type="button" class="btn-ios-quiet btn-small btn-gen-storyboard-img" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-image" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">{{ L('Generate Storyboard', 'เจนภาพ Storyboard') }}</button>
+          {% if sc_scape.get('ambience') and sc_scape.get('ambience') != 'none' %}
+            <span class="wx-chip" id="sc-amb-chip-{{ scene.id }}">{{ L('Ambience', 'บรรยากาศ') }}: {{ L(sc_scape.get('ambience_label_en', ''), sc_scape.get('ambience_label_th', '')) }}</span>
+          {% endif %}
+          {% if sc_scape.get('sfx_cues') %}
+            <span class="wx-chip" id="sc-sfx-chip-{{ scene.id }}">SFX: {{ (sc_scape.get('sfx_labels_en', []) if lang == 'en' else sc_scape.get('sfx_labels_th', []))|join(' + ') }}</span>
+          {% endif %}
           <span id="voice-meta-{{ scene.id }}" class="tiny"></span>
           <span id="sb-meta-{{ scene.id }}" class="tiny"></span>
         </div>
@@ -647,9 +696,66 @@
         ('en-US-GuyNeural', 'English Male · Guy', 'en')
       ] %}
       <details class="compact-panel sc-clip-editor" style="margin:0 0 10px;box-shadow:none">
-        <summary style="padding:8px 12px;font-size:12.5px">{{ L('Edit Clip & Re-Gen Voice', 'ตัดต่อคลิป & พากย์เสียงใหม่ (Edit Clip / Re-Gen Voice)') }}</summary>
+        <summary style="padding:8px 12px;font-size:12.5px">{{ L('Edit Clip · Voice · Ambience & SFX', 'ตัดต่อคลิป · เสียงพากย์ · เสียงบรรยากาศ & เอฟเฟกต์') }}</summary>
         <div class="panel-body">
-          <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/regen-voice-remix" class="sc-ce-block js-regen-voice-form" data-scene="{{ scene.id }}" data-no-loading>
+          <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/sound-design" class="sc-ce-block js-sound-design-form" data-scene="{{ scene.id }}" data-no-loading>
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <div class="row" style="justify-content:space-between;gap:6px;flex-wrap:wrap">
+              <strong style="font-size:12.5px">{{ L('Scene Ambience & Sound Effects (2 Layers)', 'เสียงบรรยากาศฉาก & เสียงเอฟเฟกต์ (สูงสุด 2 ชั้น)') }}</strong>
+              <span id="sound-design-meta-{{ scene.id }}" class="tiny"></span>
+            </div>
+            <div class="grid-2" style="gap:8px">
+              <div class="field" style="margin:0;min-width:0">
+                <label for="amb-{{ scene.id }}" class="tiny">{{ L('Spatial Ambience', 'เสียงบรรยากาศ (Ambience)') }}</label>
+                <div class="row" style="gap:4px;flex-wrap:nowrap">
+                  <select id="amb-{{ scene.id }}" name="ambience" style="flex:1;min-width:0;font-size:12px;padding:5px 8px">
+                    {% for ak, av in (ambience_catalog|default({})).items() %}
+                      <option value="{{ ak }}" {% if sc_ov.get('ambience', 'auto') == ak %}selected{% endif %}>{{ L(av.label_en, av.label_th) }}</option>
+                    {% endfor %}
+                  </select>
+                  <button type="button" class="btn-ios-quiet btn-small js-audition-btn" data-kind="ambience" data-select="amb-{{ scene.id }}" data-fallback="{{ sc_scape.get('ambience', '') }}" style="flex-shrink:0">{{ L('Play', 'ฟัง') }}</button>
+                </div>
+              </div>
+              <div class="field" style="margin:0;min-width:0">
+                <label for="sfx1-{{ scene.id }}" class="tiny">{{ L('Primary SFX Cue', 'เสียงเอฟเฟกต์หลัก (SFX 1)') }}</label>
+                <div class="row" style="gap:4px;flex-wrap:nowrap">
+                  <select id="sfx1-{{ scene.id }}" name="sfx1" style="flex:1;min-width:0;font-size:12px;padding:5px 8px">
+                    {% for sk, sv in (sfx_catalog|default({})).items() %}
+                      <option value="{{ sk }}" {% if sc_ov.get('sfx1', 'auto') == sk %}selected{% endif %}>{{ L(sv.label_en, sv.label_th) }}</option>
+                    {% endfor %}
+                  </select>
+                  <button type="button" class="btn-ios-quiet btn-small js-audition-btn" data-kind="sfx" data-select="sfx1-{{ scene.id }}" data-fallback="{{ (sc_scape.get('sfx_cues') or [''])[0] }}" style="flex-shrink:0">{{ L('Play', 'ฟัง') }}</button>
+                </div>
+              </div>
+              <div class="field" style="margin:0;min-width:0">
+                <label for="sfx2-{{ scene.id }}" class="tiny">{{ L('Secondary SFX Layer (optional)', 'เสียงเอฟเฟกต์เสริม (SFX 2)') }}</label>
+                <div class="row" style="gap:4px;flex-wrap:nowrap">
+                  <select id="sfx2-{{ scene.id }}" name="sfx2" style="flex:1;min-width:0;font-size:12px;padding:5px 8px">
+                    {% for sk, sv in (sfx_catalog|default({})).items() if sk != 'auto' %}
+                      <option value="{{ sk }}" {% if sc_ov.get('sfx2', 'none') == sk %}selected{% endif %}>{{ L(sv.label_en, sv.label_th) }}</option>
+                    {% endfor %}
+                  </select>
+                  <button type="button" class="btn-ios-quiet btn-small js-audition-btn" data-kind="sfx" data-select="sfx2-{{ scene.id }}" style="flex-shrink:0">{{ L('Play', 'ฟัง') }}</button>
+                </div>
+              </div>
+              <div class="grid-2" style="gap:6px">
+                <div class="field" style="margin:0;min-width:0">
+                  <label for="ambv-{{ scene.id }}" class="tiny">{{ L('Ambience Vol', 'ดังบรรยากาศ') }}</label>
+                  <input id="ambv-{{ scene.id }}" name="amb_vol" type="number" step="0.02" min="0" max="0.5" value="{{ sc_ov.get('amb_vol', acfg.get('ambience_volume', 0.14)) }}" style="font-size:12px;padding:5px 8px">
+                </div>
+                <div class="field" style="margin:0;min-width:0">
+                  <label for="sfxv-{{ scene.id }}" class="tiny">{{ L('SFX Vol', 'ดังเอฟเฟกต์') }}</label>
+                  <input id="sfxv-{{ scene.id }}" name="sfx_vol" type="number" step="0.02" min="0" max="0.6" value="{{ sc_ov.get('sfx_vol', acfg.get('sfx_volume', 0.22)) }}" style="font-size:12px;padding:5px 8px">
+                </div>
+              </div>
+            </div>
+            <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px">
+              <span class="tiny">{{ L('Mixes stereo ambience + timed SFX into this scene in <1s without re-rendering GPU video.', 'ผสมเสียงบรรยากาศ + เอฟเฟกต์ลงคลิปฉากนี้ทันทีใน <1 วินาที โดยไม่ต้องเรนเดอร์ภาพใหม่') }}</span>
+              <button class="btn-ios-primary btn-small" type="submit">{{ L('Save & Mix Soundscape', 'บันทึก & ผสมเสียงลงคลิป') }}</button>
+            </div>
+          </form>
+
+          <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/regen-voice-remix" class="sc-ce-block sc-ce-divider js-regen-voice-form" data-scene="{{ scene.id }}" data-no-loading>
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <div class="row" style="justify-content:space-between;gap:6px;flex-wrap:wrap">
               <strong style="font-size:12.5px">{{ L('Re-Gen Voice & Re-Mix', 'พากย์เสียงใหม่ & ใส่คลิปทันที') }}</strong>
@@ -820,4 +926,67 @@
     </details>
   </section>
 </div>
+<script>
+(function () {
+  var auditionAudio = document.getElementById("studio-audition-player");
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest(".js-audition-btn");
+    if (!btn) return;
+    ev.preventDefault();
+    var kind = btn.getAttribute("data-kind") || "sfx";
+    var sel = document.getElementById(btn.getAttribute("data-select") || "");
+    var key = (sel && sel.value) ? sel.value : "";
+    if (!key || key === "auto" || key === "none" || key === "custom") {
+      key = btn.getAttribute("data-fallback") || "";
+    }
+    if (!key || key === "none" || key === "auto") {
+      return;
+    }
+    if (!auditionAudio) {
+      auditionAudio = new Audio();
+    } else {
+      auditionAudio.style.display = "block";
+    }
+    auditionAudio.src = "/studio/audio-preview/" + encodeURIComponent(kind) + "/" + encodeURIComponent(key);
+    auditionAudio.play().catch(function () {});
+  });
+
+  document.querySelectorAll(".js-sound-design-form").forEach(function (form) {
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var scId = form.getAttribute("data-scene");
+      var meta = document.getElementById("sound-design-meta-" + scId);
+      var submitBtn = form.querySelector("button[type='submit']");
+      if (meta) meta.textContent = "กำลังผสมเสียง...";
+      if (submitBtn) submitBtn.disabled = true;
+      fetch(form.action, {
+        method: "POST",
+        headers: { "Accept": "application/json" },
+        body: new FormData(form),
+        credentials: "same-origin"
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (submitBtn) submitBtn.disabled = false;
+          if (!d || !d.ok) {
+            if (meta) meta.textContent = (d && d.error) ? d.error : "ไม่สำเร็จ";
+            return;
+          }
+          if (meta) meta.textContent = d.remixed ? ("ผสมเสียงแล้ว · " + (d.note || "")) : "บันทึกค่าแล้ว";
+          if (d.clip_url) {
+            var vid = document.getElementById("scene-video-" + scId);
+            if (vid) {
+              vid.src = d.clip_url;
+              vid.load();
+            }
+          }
+        })
+        .catch(function () {
+          if (submitBtn) submitBtn.disabled = false;
+          if (meta) meta.textContent = "เชื่อมต่อไม่สำเร็จ";
+        });
+    });
+  });
+})();
+</script>
 {% endblock %}
