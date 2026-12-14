@@ -224,36 +224,48 @@ def _mark_cancelled(job_id: int) -> None:
 
 
 def cancel_episode_jobs(db: Session, episode_id: int) -> int:
-    """Cancel every active/queued render job of an episode. Returns number of jobs cancelled."""
+    """Cancel every active/queued render job of an episode INSTANTLY (DB + worker threads + remote GPU)."""
     jobs = (
         db.query(RenderJob)
         .filter(RenderJob.episode_id == episode_id, RenderJob.completed_at.is_(None))
         .all()
     )
     episode = db.get(Episode, episode_id)
-    live = set(cancel_registry.active_jobs())
     count = 0
-    running_ids: list[int] = []
+    cancelled_ids: list[int] = []
     for job in jobs:
         if job.current_step in {"cancelled"}:
             continue
         count += 1
-        if job.current_step == "queued" or job.id not in live:
-            # not started yet (or orphaned with no live worker): finish it right away
-            job.current_step = "cancelled"
-            job.completed_at = datetime.utcnow()
-            job.error_log = _CANCEL_NOTE
-        else:
-            job.current_step = "cancelling"
-            running_ids.append(job.id)
+        cancelled_ids.append(job.id)
+        # Immediately finalize DB state so UI unlocks in <1s without waiting for remote HTTP/FFmpeg cleanup
+        job.current_step = "cancelled"
+        job.completed_at = datetime.utcnow()
+        job.error_log = _CANCEL_NOTE
     if episode is not None:
-        _reset_generating_scenes(db, episode_id) if not running_ids else None
+        _reset_generating_scenes(db, episode_id)
         db.flush()
-        if not running_ids:
-            _restore_episode_status(db, episode)
+        _restore_episode_status(db, episode)
     db.commit()
-    for job_id in running_ids:
+    for job_id in cancelled_ids:
         cancel_registry.request_cancel(job_id)
+        with _lane_lock:
+            _active_lanes.pop(job_id, None)
+    # Best-effort immediate remote GPU free/cancel signal on AI Gateway (non-blocking)
+    if episode is not None and episode.series is not None and cancelled_ids:
+        gw_key = _user_secret(db, episode.series.user_id, "ai_gateway")
+        if gw_key:
+            def _notify_gpu_stop(key: str) -> None:
+                import httpx as _hx
+                try:
+                    _hx.post(
+                        f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/node/free-gpu",
+                        headers={"Authorization": f"Bearer {key}"},
+                        timeout=6,
+                    )
+                except Exception:
+                    pass
+            threading.Thread(target=_notify_gpu_stop, args=(gw_key,), daemon=True).start()
     return count
 
 
