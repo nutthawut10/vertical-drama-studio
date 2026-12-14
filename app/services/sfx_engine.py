@@ -451,7 +451,7 @@ _SFX_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("system_chime", re.compile(r"(ระบบราชันย์|หน้าต่างระบบ|โฮโลแกรม|เควสต์|เลเวลอัป|แจ้งเตือนระบบ|\bsystem window\b|\bhologram\b|\bholographic\b|\bquest\b|\blevel up\b)", re.I)),
     ("flashback_whoosh", re.compile(r"(ย้อนเวลา|ย้อนอดีต|5 ปีก่อน|ห้าปีก่อน|เกิดใหม่|ความทรงจำในอนาคต|\btime rewind\b|\bflashback\b|\breborn\b|\b5 years ago\b)", re.I)),
     ("sword_slash", re.compile(r"(คมดาบ|กริช|ชักดาบ|ฟาดดาบ|ฟัน|อาวุธเงา|\bsword\b|\bdagger\b|\bblade\b|\bslash\b|\bsheath\b)", re.I)),
-    ("mana_surge", re.compile(r"(มานา|ออร่า|ดวงตาเรืองแสง|พลังเงา|ปลุกพลัง|กองทัพเงา|อัญเชิญ|\bmana\b|\baura\b|\bglowing.*eyes\b|\bviolet-blue\b|\bshadow monarch\b|\bsummon\b)", re.I)),
+    ("mana_surge", re.compile(r"(มานา|ออร่าพลัง|ออร่าสีม่วง|ดวงตาเรืองแสง|พลังเงา|ปลุกพลัง|กองทัพเงา|อัญเชิญ|\bmana\b|\b(?:supernatural|magic|magical|shadow|dark)\s+aura\b|\bglowing\s+eyes\b|\bviolet-blue\b|\bshadow monarch\b|\bsummon\b)", re.I)),
     ("slap_hit", re.compile(r"(ตบหน้า|ตบฉาด|ต่อยหน้า|\bslap\b|\bpunch\b)", re.I)),
     ("glass_shatter", re.compile(r"(แก้วแตก|กระจกแตก|คริสตัลแตก|บาเรียแตก|\bshatter\b|\bglass break\b|\bcracked glass\b)", re.I)),
     ("heavy_impact", re.compile(r"(ระเบิด|ทุบพื้น|กระแทกพื้น|ชนสนั่น|ถล่ม|\bexplosion\b|\bshockwave\b|\bsmash\b|\bground slam\b|\bheavy impact\b)", re.I)),
