@@ -1,4 +1,4 @@
-{% set c_prefs = compute_prefs|default({'backend': 'auto'}) %}
+{% set c_prefs = compute_prefs|default({'backend': 'auto', 'llm_model': 'gemini-3-flash-preview', 'video_model': 'wan2.1-i2v-14b-720p', 'tts_model': 'gemini-2.5-pro-preview-tts'}) %}
 {% set c_mode = c_prefs.get('backend', 'auto') %}
 {% set v_info = vast_info|default({}) %}
 {% set fx = v_info.get('usd_thb_rate', 34.5) or 34.5 %}
@@ -6,9 +6,11 @@
 <section class="ios-card mt-16" aria-label="Compute Engine" style="padding:16px 18px">
   <div class="row" style="justify-content:space-between;gap:10px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--ios-line)">
     <div>
-      <strong style="font-size:15px">{{ L('Video Compute Engine', 'เลือกเครื่องประมวลผลวิดีโอ (GPU)') }}</strong>
+      <strong style="font-size:15px">{{ L('Video Compute Cluster', 'คลัสเตอร์ประมวลผลวิดีโอ (GPU)') }}</strong>
       <p class="tiny" style="margin:2px 0 0">
-        {% if c_mode == 'auto' %}
+        {% if c_mode == 'split' %}
+          {{ L('Split Cluster: splits scenes & queue across Colab Pro+ and Vast.ai simultaneously with identical locked models.', 'โหมดแบ่งงาน 2 เครื่อง: กระจายฉากและคิวงานไปรันบน Colab Pro+ และ Vast.ai พร้อมกันด้วยโมเดลเดียวกันเป๊ะ') }}
+        {% elif c_mode == 'auto' %}
           {{ L('Auto mode: uses Vast.ai Cloud GPU when online, falls back to Colab Pro+.', 'โหมดอัตโนมัติ: ใช้ Vast.ai Cloud ก่อนหากออนไลน์ แล้วสลับไป Colab Pro+ อัตโนมัติ') }}
         {% elif c_mode == 'vast' %}
           {{ L('Vast.ai mode: routes all video renders to Vast.ai Cloud GPU.', 'โหมด Vast.ai: ส่งงานเรนเดอร์วิดีโอทั้งหมดไปที่ Vast.ai GPU Cloud') }}
@@ -21,6 +23,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="back" value="{{ back_url }}">
       <button type="submit" name="backend" value="auto" class="btn-small {% if c_mode == 'auto' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">{{ L('Auto', 'อัตโนมัติ') }}</button>
+      <button type="submit" name="backend" value="split" class="btn-small {% if c_mode == 'split' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">{{ L('Split 2x', 'แบ่ง 2 เครื่อง') }}</button>
       <button type="submit" name="backend" value="colab" class="btn-small {% if c_mode == 'colab' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">Colab Pro+</button>
       <button type="submit" name="backend" value="vast" class="btn-small {% if c_mode == 'vast' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}">Vast.ai Cloud</button>
     </form>
@@ -30,7 +33,7 @@
     <div style="border:1px solid var(--ios-line);border-radius:12px;padding:12px 14px;background:var(--ios-input-bg)">
       <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
         <div class="row" style="gap:6px;flex-wrap:wrap">
-          <strong style="font-size:13.5px">Colab Pro+</strong>
+          <strong style="font-size:13.5px">Server 1 · Colab Pro+</strong>
           <code style="font-size:11px">{{ gateway.node_name }}</code>
         </div>
         {% if not gateway.configured %}
@@ -47,7 +50,7 @@
         {% if gateway.online %}
           {{ gateway.gpu_info or 'GPU Ready' }}{% if gateway.vram_total_mb %} · VRAM {{ gateway.vram_used_mb }}/{{ gateway.vram_total_mb }} MB{% endif %}
         {% else %}
-          {{ L('Free / Pro+ notebook worker via AI Gateway.', 'เครื่อง Colab Pro+ เชื่อมต่อผ่าน AI Gateway') }}
+          {{ L('Colab Pro+ notebook worker via AI Gateway.', 'เครื่อง Colab Pro+ เชื่อมต่อผ่าน AI Gateway') }}
         {% endif %}
         {% if gateway.queued_jobs %} · {{ gateway.queued_jobs }} {{ L('queued', 'งานในคิว') }}{% endif %}
       </div>
@@ -76,7 +79,7 @@
     <div style="border:1px solid var(--ios-line);border-radius:12px;padding:12px 14px;background:var(--ios-input-bg)">
       <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
         <div class="row" style="gap:6px;flex-wrap:wrap">
-          <strong style="font-size:13.5px">Vast.ai GPU Cloud</strong>
+          <strong style="font-size:13.5px">Server 2 · Vast.ai Cloud</strong>
           {% if v_info.get('target_gpu') %}<code style="font-size:11px">{{ v_info.target_gpu }}</code>{% endif %}
         </div>
         {% if v_info.get('vast_online') %}
@@ -145,4 +148,50 @@
       </div>
     </div>
   </div>
+
+  {% if llm_model_choices is defined and video_model_choices is defined %}
+  <details class="mt-12" style="border-top:1px solid var(--ios-line);padding-top:10px">
+    <summary class="row" style="justify-content:space-between;cursor:pointer;list-style:none;gap:8px;flex-wrap:wrap">
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <strong style="font-size:13px">{{ L('Unified Model Lock (Identical across both servers)', 'ล็อกโมเดลกลาง (ให้ทั้ง 2 เซิร์ฟเวอร์ใช้โมเดลเดียวกัน)') }}</strong>
+        <span class="badge green">{{ L('Synced', 'ซิงก์ตรงกัน') }}</span>
+      </div>
+      <span class="tiny">Video: <code>{{ c_prefs.get('video_model') }}</code> · LLM: <code>{{ c_prefs.get('llm_model') }}</code></span>
+    </summary>
+    <form method="post" action="/settings/compute" class="mt-12" style="display:grid;gap:10px">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="back" value="{{ back_url }}">
+      <div class="grid-3" style="gap:10px">
+        <div class="field" style="margin:0">
+          <label for="ml-video" class="tiny">{{ L('Video Model (Colab + Vast.ai)', 'โมเดลวิดีโอ (ใช้เหมือนกัน 2 เครื่อง)') }}</label>
+          <select id="ml-video" name="video_model">
+            {% for val, lbl in video_model_choices %}
+              <option value="{{ val }}" {% if c_prefs.get('video_model') == val %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field" style="margin:0">
+          <label for="ml-llm" class="tiny">{{ L('LLM Script Model', 'โมเดล LLM เขียนบท') }}</label>
+          <select id="ml-llm" name="llm_model">
+            {% for val, lbl in llm_model_choices %}
+              <option value="{{ val }}" {% if c_prefs.get('llm_model') == val %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field" style="margin:0">
+          <label for="ml-tts" class="tiny">{{ L('Voice TTS Model', 'โมเดลเสียงพากย์') }}</label>
+          <select id="ml-tts" name="tts_model">
+            {% for val, lbl in (tts_model_choices|default([])) %}
+              <option value="{{ val }}" {% if c_prefs.get('tts_model') == val %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span class="tiny">{{ L('Ensures visual style, face consistency, and dialogue tone match seamlessly when splitting jobs across Colab and Vast.ai.', 'ล็อกให้ทั้ง Colab Pro+ และ Vast.ai ใช้โมเดลเดียวกัน ภาพและโทนเรื่องจะเนียนต่อเนื่องกันทุกฉาก') }}</span>
+        <button type="submit" class="btn-ios-primary btn-small">{{ L('Save Model Lock', 'บันทึกการล็อกโมเดล') }}</button>
+      </div>
+    </form>
+  </details>
+  {% endif %}
 </section>

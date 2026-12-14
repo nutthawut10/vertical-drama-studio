@@ -13,7 +13,7 @@ from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.config import settings
-from app.models import ApiKey, EpisodeScene, SeriesCharacter
+from app.models import ApiKey, Episode, EpisodeScene, RenderJob, SeriesCharacter, SeriesProject
 from app.security import check_rate_limit, decrypt_secret, enforce_rate_limit
 from app.services.bgm_engine import BGM_MOODS, load_episode_audio_settings, save_episode_audio_settings
 from app.services.clip_versions import restore_clip_version
@@ -1245,11 +1245,14 @@ def export_series_bible_markdown(request: Request, series_id: int):
 @router.post("/settings/compute")
 def save_compute_backend_route(
     request: Request,
-    backend: str = Form("auto"),
+    backend: str = Form(""),
+    llm_model: str = Form(""),
+    video_model: str = Form(""),
+    tts_model: str = Form(""),
     back: str = Form("/dashboard"),
     csrf: str = Form(""),
 ):
-    """บันทึกการเลือกเครื่องประมวลผลวิดีโอ (Auto / Colab Pro+ / Vast.ai GPU Cloud)."""
+    """บันทึกการเลือกเครื่องประมวลผลวิดีโอ (Auto / Split Cluster / Colab Pro+ / Vast.ai) และล็อกโมเดล LLM/Video/TTS ให้เหมือนกันทั้ง 2 เครื่อง."""
     from app.i18n import safe_redirect_target
     from app.main import check_csrf, current_user, db_session, flash, go_login
     from app.services.compute_router import save_compute_prefs
@@ -1260,7 +1263,13 @@ def save_compute_backend_route(
         user = current_user(request, db)
         if user is None:
             return go_login()
-        saved = save_compute_prefs(user.id, backend=backend)
+        saved = save_compute_prefs(
+            user.id,
+            backend=backend.strip() or None,
+            llm_model=llm_model.strip() or None,
+            video_model=video_model.strip() or None,
+            tts_model=tts_model.strip() or None,
+        )
         try:
             from app.routes_render import _LIVE_CACHE_LOCK, _LIVE_STATUS_CACHE
             with _LIVE_CACHE_LOCK:
@@ -1269,11 +1278,109 @@ def save_compute_backend_route(
             pass
         labels = {
             "auto": "Auto (Vast.ai หากออนไลน์ → Colab Pro+)",
+            "split": "Split Cluster (แบ่งงาน 2 เครื่องพร้อมกัน: Colab + Vast.ai)",
             "colab": "Colab Pro+ (colab-video-ads)",
             "vast": "Vast.ai GPU Cloud (A100/H100)",
         }
-        flash(request, f"ตั้งค่าโหมด GPU หลักเป็น {labels.get(saved['backend'], saved['backend'])} แล้ว", "ok")
+        if llm_model.strip() or video_model.strip() or tts_model.strip():
+            flash(
+                request,
+                f"ล็อกโมเดลทั้ง 2 เซิร์ฟเวอร์แล้ว: Video={saved['video_model']} · LLM={saved['llm_model']} · TTS={saved['tts_model']}",
+                "ok",
+            )
+        else:
+            flash(request, f"ตั้งค่าโหมด GPU หลักเป็น {labels.get(saved['backend'], saved['backend'])} แล้ว", "ok")
         return RedirectResponse(safe_redirect_target(back), status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/queue/jobs/{job_id}/server")
+def assign_queue_job_server(
+    request: Request,
+    job_id: int,
+    backend: str = Form("auto"),
+    csrf: str = Form(""),
+):
+    """กำหนดหรือย้ายเซิร์ฟเวอร์เป้าหมาย (Auto / Split / Colab / Vast.ai) ให้กับงานที่รออยู่ในคิว."""
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+    from app.services.compute_router import VALID_BACKENDS, format_render_task_id, parse_render_task_id
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        job = db.get(RenderJob, job_id)
+        if job is None or job.episode is None or job.episode.series is None:
+            flash(request, "ไม่พบงานในคิวนี้", "warn")
+            return RedirectResponse("/queue", status_code=303)
+        if job.episode.series.user_id != user.id and user.role != "admin":
+            flash(request, "ไม่มีสิทธิ์แก้ไขงานนี้", "danger")
+            return RedirectResponse("/queue", status_code=303)
+        if job.completed_at is not None or job.current_step != "queued":
+            flash(request, "ย้ายเซิร์ฟเวอร์ได้เฉพาะงานที่กำลังรอคิวอยู่", "warn")
+            return RedirectResponse("/queue", status_code=303)
+        bk = backend.strip().lower()
+        if bk not in VALID_BACKENDS:
+            bk = "auto"
+        is_local, qual, _old_bk = parse_render_task_id(job.celery_task_id)
+        if is_local:
+            flash(request, "งานพรีวิวในเครื่องไม่ได้รันบน GPU Server", "info")
+            return RedirectResponse("/queue", status_code=303)
+        job.celery_task_id = format_render_task_id(qual, bk)
+        db.commit()
+        flash(request, f"กำหนดเซิร์ฟเวอร์ของงาน #{job.id} เป็น {bk.upper()} แล้ว", "ok")
+        return RedirectResponse("/queue", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/queue/auto-balance")
+def auto_balance_queue_servers(
+    request: Request,
+    csrf: str = Form(""),
+):
+    """แบ่งงานที่รอคิวอยู่ทั้งหมดสลับกันระหว่าง Colab Pro+ และ Vast.ai เพื่อให้รัน 2 ตอนพร้อมกันทันที."""
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+    from app.services.compute_router import format_render_task_id, parse_render_task_id
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        queued = (
+            db.query(RenderJob)
+            .join(Episode, RenderJob.episode_id == Episode.id)
+            .join(SeriesProject, Episode.series_id == SeriesProject.id)
+            .filter(
+                SeriesProject.user_id == user.id,
+                RenderJob.completed_at.is_(None),
+                RenderJob.current_step == "queued",
+            )
+            .order_by(RenderJob.id.asc())
+            .all()
+        )
+        n_colab, n_vast = 0, 0
+        for idx, job in enumerate(queued):
+            is_local, qual, _old = parse_render_task_id(job.celery_task_id)
+            if is_local:
+                continue
+            target = "vast" if (idx % 2 == 0) else "colab"
+            job.celery_task_id = format_render_task_id(qual, target)
+            if target == "vast":
+                n_vast += 1
+            else:
+                n_colab += 1
+        db.commit()
+        if n_colab + n_vast == 0:
+            flash(request, "ยังไม่มีงาน GPU ที่รอคิวให้แบ่งเซิร์ฟเวอร์", "info")
+        else:
+            flash(request, f"แบ่งคิวอัตโนมัติแล้ว: Vast.ai {n_vast} ตอน · Colab Pro+ {n_colab} ตอน (รันคู่ขนานพร้อมกันทันที)", "ok")
+        return RedirectResponse("/queue", status_code=303)
     finally:
         db.close()
 

@@ -230,7 +230,21 @@ def colab_live_status(request: Request):
                 info["vast_online"] = vast_online
                 info["vast_gpu"] = vast_gpu
                 info["vast_node"] = vast_node
-                if c_backend == "vast":
+                if c_backend == "split":
+                    both_on = bool(vast_online and info["online"])
+                    if both_on:
+                        info["online"] = True
+                        info["status"] = "ONLINE"
+                        info["gpu_tier"] = "Cluster 2x"
+                        info["active_backend"] = "split"
+                    elif vast_online:
+                        info["online"] = True
+                        info["status"] = "ONLINE"
+                        info["node_name"] = vast_node or "vast-gpu"
+                        info["gpu_info"] = vast_gpu
+                        info["gpu_tier"] = f"Vast {vast_gpu}" if vast_gpu else "Vast"
+                        info["active_backend"] = "vast"
+                elif c_backend == "vast":
                     info["online"] = vast_online
                     info["status"] = "ONLINE" if vast_online else "OFFLINE"
                     info["node_name"] = vast_node or "vast-gpu"

@@ -329,11 +329,21 @@ def continuity_warnings(plans: list[tuple[int, dict]], script_text: dict[int, st
 ChatFn = Callable[[list[dict]], str]
 
 
-def gateway_chat_fn(api_key: str, origin: str = "https://ai.nutthawut.dev", timeout: int = 60) -> ChatFn:
+def gateway_chat_fn(
+    api_key: str,
+    origin: str = "https://ai.nutthawut.dev",
+    timeout: int = 60,
+    model: str = "",
+) -> ChatFn:
     import httpx
 
+    candidates: list[str] = []
+    for m in (model.strip(), "gemini-3-flash-preview", "gemini-2.5-flash", "auto"):
+        if m and m not in candidates:
+            candidates.append(m)
+
     def chat(messages: list[dict]) -> str:
-        for model_name in ("gemini-2.5-flash", "auto"):
+        for model_name in candidates:
             try:
                 resp = httpx.post(
                     f"{origin.rstrip('/')}/v1/chat/completions",

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import queue as _queue
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -38,6 +40,8 @@ from app.services.video_providers import VIDEO_PROVIDERS
 
 _stop = threading.Event()
 _thread: threading.Thread | None = None
+_lane_lock = threading.Lock()
+_active_lanes: dict[int, str] = {}  # job_id -> "colab" | "vast" | "split" | "auto" | "local"
 
 _CANCEL_STEPS = {"cancelling", "cancelled"}
 _CANCEL_NOTE = "ยกเลิกโดยผู้ใช้"
@@ -298,36 +302,90 @@ def recover_interrupted_jobs() -> None:
         db.close()
 
 
+def _resolve_job_lane(db: Session, job: RenderJob) -> str:
+    from app.services.compute_router import load_compute_prefs, parse_render_task_id
+
+    is_local, _q, bk = parse_render_task_id(job.celery_task_id)
+    if is_local:
+        return "local"
+    if bk:
+        return bk
+    uid = job.episode.series.user_id if (job.episode and job.episode.series) else None
+    return str(load_compute_prefs(uid).get("backend") or "auto")
+
+
+def _can_start_lane(lane: str, running_lanes: set[str]) -> bool:
+    if lane == "local":
+        return "local" not in running_lanes
+    gpu_running = running_lanes - {"local"}
+    if not gpu_running:
+        return True
+    # Allow running 1 Colab episode + 1 Vast.ai episode simultaneously!
+    if lane == "colab" and gpu_running == {"vast"}:
+        return True
+    if lane == "vast" and gpu_running == {"colab"}:
+        return True
+    return False
+
+
+def _run_job_in_lane(job_id: int, lane: str) -> None:
+    try:
+        execute_job(job_id)
+    finally:
+        with _lane_lock:
+            _active_lanes.pop(job_id, None)
+
+
 def _loop() -> None:
     while not _stop.wait(2):
         try:
             _publish_due()
             _auto_resume_offline_episodes()
-            job_id = _claim_next()
-            if job_id:
-                execute_job(job_id)
+            for _ in range(3):
+                claimed = _claim_next_for_lanes()
+                if not claimed:
+                    break
+                job_id, lane = claimed
+                t = threading.Thread(
+                    target=_run_job_in_lane,
+                    args=(job_id, lane),
+                    name=f"drama-job-{job_id}-{lane}",
+                    daemon=True,
+                )
+                t.start()
         except Exception:
             traceback.print_exc()
 
 
-def _claim_next() -> int | None:
+def _claim_next_for_lanes() -> tuple[int, str] | None:
+    with _lane_lock:
+        running_lanes = set(_active_lanes.values())
+    if "split" in running_lanes and "local" in running_lanes:
+        return None
     db = SessionLocal()
     try:
-        job = (
+        candidates = (
             db.query(RenderJob)
             .filter(RenderJob.completed_at.is_(None), RenderJob.current_step == "queued")
             .order_by(RenderJob.id.asc())
-            .with_for_update(skip_locked=True)
-            .first()
+            .limit(12)
+            .all()
         )
-        if job is None:
-            return None
-        job.current_step = "running"
-        job.started_at = job.started_at or datetime.utcnow()
-        episode = job.episode
-        episode.status = "rendering"
-        db.commit()
-        return job.id
+        for job in candidates:
+            lane = _resolve_job_lane(db, job)
+            with _lane_lock:
+                if not _can_start_lane(lane, set(_active_lanes.values())):
+                    continue
+                if job.id in _active_lanes:
+                    continue
+                _active_lanes[job.id] = lane
+            job.current_step = "running"
+            job.started_at = job.started_at or datetime.utcnow()
+            episode = job.episode
+            episode.status = "rendering"
+            db.commit()
+            return job.id, lane
+        return None
     finally:
         db.close()
 
@@ -566,8 +624,12 @@ def _render_scenes(job_id: int) -> None:
         actual = Decimal("0")
         sigs = _load_sigs(folder)
         run_mode = job.celery_task_id or ""
-        run_local = run_mode == "local-preview"
-        run_quality = run_mode.split(":", 1)[1] if run_mode.startswith("colab-gpu:") else "ss_cinema"
+        from app.services.compute_router import fetch_vast_status, load_compute_prefs, parse_render_task_id
+
+        run_local, run_quality, job_backend_override = parse_render_task_id(run_mode)
+        c_prefs = load_compute_prefs(series.user_id)
+        effective_backend = job_backend_override or str(c_prefs.get("backend") or "auto")
+        locked_video_model = str(c_prefs.get("video_model") or "wan2.1-i2v-14b-720p")
         run_sub = load_episode_subtitle_style(series.id, episode.id)
         audio_cfg = load_episode_audio_settings(series.id, episode.id)
         try:
@@ -581,6 +643,38 @@ def _render_scenes(job_id: int) -> None:
         except Exception:
             _wf_locs_map = {}
             _wf_nodes = {}
+
+        # Determine if Split-Cluster Parallel mode (Colab + Vast.ai simultaneously) is available
+        split_parallel = False
+        if effective_backend == "split" and not run_local and not job.target_scene_id and len(scenes) >= 2 and secrets.get("ai_gateway"):
+            v_st = fetch_vast_status(secrets["ai_gateway"], force_refresh=True)
+            if v_st.get("colab_online") and v_st.get("vast_online"):
+                split_parallel = True
+
+        if split_parallel:
+            _render_scenes_split_cluster(
+                job_id=job_id,
+                series_id=series.id,
+                episode_id=episode.id,
+                episode_title=episode.title,
+                scene_ids=[s.id for s in scenes],
+                folder=folder,
+                sigs=sigs,
+                secrets=secrets,
+                voices=voices,
+                voices_names=voices_names,
+                appearances=appearances,
+                ref_images=ref_images,
+                chars_by_id=chars_by_id,
+                run_quality=run_quality,
+                run_sub=run_sub,
+                audio_cfg=audio_cfg,
+                wf_nodes=_wf_nodes,
+                wf_locs_map=_wf_locs_map,
+                locked_video_model=locked_video_model,
+            )
+            return
+
         _prev_end_state = ""
         for index, scene in enumerate(scenes, start=1):
             _check_cancel(job_id, force=True)
@@ -616,13 +710,10 @@ def _render_scenes(job_id: int) -> None:
             raw = folder / f"scene_{scene.scene_order:02d}_raw.mp4"
             voiced = folder / f"scene_{scene.scene_order:02d}.mp4"
             audio = folder / f"scene_{scene.scene_order:02d}.mp3"
-            mode = job.celery_task_id or ""
-            local_only = mode == "local-preview"
-            quality = "ss_cinema"
-            if mode.startswith("colab-gpu:"):
-                quality = mode.split(":", 1)[1] or "ss_cinema"
+            local_only = run_local
+            quality = run_quality
             spec = VIDEO_PROVIDERS.get(scene.video_provider)
-            use_colab = (not local_only) and (mode.startswith("colab-gpu") or (spec is not None and spec.key_provider == "ai_gateway"))
+            use_colab = (not local_only) and (run_mode.startswith("colab-gpu") or (spec is not None and spec.key_provider == "ai_gateway"))
 
             # Audio-First: สังเคราะห์เสียงพากย์ด้วย LLM Voice Director ก่อน แล้ววัดความยาวจริงเพื่อไม่ให้เสียงถูกตัดกลางประโยค
             sub_style = load_episode_subtitle_style(series.id, episode.id)
@@ -687,9 +778,6 @@ def _render_scenes(job_id: int) -> None:
             if local_only:
                 ok, note = False, "พรีวิวในเครื่อง ไม่ได้เรียก API"
             elif use_colab:
-                from app.services.compute_router import load_compute_prefs
-
-                c_backend = load_compute_prefs(series.user_id).get("backend", "auto")
                 ok, note = try_generate_colab_video(
                     api_key=secrets.get("ai_gateway", ""),
                     cancel_check=lambda _j=job_id: _cancel_requested(_j),
@@ -703,7 +791,8 @@ def _render_scenes(job_id: int) -> None:
                     seed_key=f"s{series.id}-e{episode.id}-c{scene.id}",
                     on_progress=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
                     chain_frames=use_chain,
-                    target_backend=c_backend,
+                    target_backend=effective_backend,
+                    video_model=locked_video_model,
                 )
                 if ok and ref_slot_used:
                     note = f"{note} · ref:{ref_slot_used}"
@@ -793,6 +882,209 @@ def _update_scene_note(db: Session, scene: EpisodeScene, note: str) -> None:
             db.rollback()
         except Exception:
             pass
+
+
+def _update_scene_note_by_id(scene_id: int, note: str) -> None:
+    db = SessionLocal()
+    try:
+        sc = db.get(EpisodeScene, scene_id)
+        if sc is not None:
+            sc.render_note = str(note or "")[:255]
+            db.commit()
+    except Exception:
+        pass
+    finally:
+        db.close()
+
+
+def _render_scenes_split_cluster(
+    *,
+    job_id: int,
+    series_id: int,
+    episode_id: int,
+    episode_title: str,
+    scene_ids: list[int],
+    folder: Path,
+    sigs: dict[str, str],
+    secrets: dict[str, str],
+    voices: dict[int, str],
+    voices_names: dict[int, str],
+    appearances: dict[int, str],
+    ref_images: dict[int, Path],
+    chars_by_id: dict[int, SeriesCharacter],
+    run_quality: str,
+    run_sub: dict,
+    audio_cfg: dict,
+    wf_nodes: dict,
+    wf_locs_map: dict,
+    locked_video_model: str,
+) -> None:
+    """Split scenes dynamically across Colab Pro+ and Vast.ai simultaneously using the exact same locked video model."""
+    total = len(scene_ids)
+    q: _queue.Queue[int] = _queue.Queue()
+    for sid in scene_ids:
+        q.put(sid)
+
+    state_lock = threading.Lock()
+    done_count = [0]
+    first_err: list[BaseException] = []
+
+    def _resolve_cid(sc: EpisodeScene) -> int | None:
+        if sc.speaker_character_id and sc.speaker_character_id in chars_by_id:
+            return sc.speaker_character_id
+        dlg = (sc.dialogue_text or "").strip()
+        prefix = dlg.split(":", 1)[0].strip() if ":" in dlg else ""
+        if prefix:
+            for c in chars_by_id.values():
+                if c.name and c.name.strip() == prefix:
+                    return c.id
+        return None
+
+    def _worker(pinned_backend: str) -> None:
+        srv_tag = "Vast.ai" if pinned_backend == "vast" else "Colab"
+        while True:
+            if first_err or _cancel_requested(job_id, force=True):
+                return
+            try:
+                sid = q.get_nowait()
+            except _queue.Empty:
+                return
+            db = SessionLocal()
+            try:
+                scene = db.get(EpisodeScene, sid)
+                if scene is None:
+                    continue
+                resolved_cid = _resolve_cid(scene)
+                sig = _scene_signature(
+                    scene, "colab", run_quality,
+                    appearances.get(resolved_cid, ""),
+                    ref_images.get(resolved_cid),
+                    str(run_sub.get("language") or "th"),
+                )
+                with state_lock:
+                    cached_sig = sigs.get(str(scene.id))
+                if scene.status == "completed" and scene.clip_path and Path(scene.clip_path).exists() and cached_sig == sig:
+                    scene.render_note = (f"[{srv_tag}] ใช้คลิปเดิม · " + (scene.render_note or ""))[:255]
+                    db.commit()
+                else:
+                    scene.status = "generating"
+                    scene.render_note = f"[{srv_tag}] กำลังเริ่ม ({locked_video_model})"
+                    db.commit()
+                    raw = folder / f"scene_{scene.scene_order:02d}_raw.mp4"
+                    voiced = folder / f"scene_{scene.scene_order:02d}.mp4"
+                    audio = folder / f"scene_{scene.scene_order:02d}.mp3"
+
+                    voice_id = voices.get(resolved_cid) or "th-TH-PremwadeeNeural"
+                    if run_sub.get("language") == "en" and voice_id.lower().startswith("th-"):
+                        is_male_th = "Niwat" in voice_id or "-male-" in voice_id.lower()
+                        voice_id = "en-US-GuyNeural" if is_male_th else "en-US-JennyNeural"
+                    sample_p = voice_sample_path_for(series_id, resolved_cid) if resolved_cid else None
+                    sample_txt = voice_sample_ref_text(series_id, resolved_cid) if resolved_cid else ""
+                    spoken = synthesize(
+                        scene.dialogue_text or "",
+                        voice_id,
+                        audio,
+                        secrets.get("elevenlabs", ""),
+                        ai_gateway_key=secrets.get("ai_gateway", ""),
+                        ai_gateway_url=settings.ai_gateway_url,
+                        google_key=secrets.get("gemini", ""),
+                        voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
+                        voice_ref_text=sample_txt,
+                    )
+                    voiced_ok = spoken.startswith(("edge-tts", "google", "gateway-")) or spoken == "elevenlabs"
+                    _check_cancel(job_id, force=True)
+                    audio_dur = probe_duration(audio) if voiced_ok else 0.0
+                    target_dur = min(30.0, max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0))
+
+                    scene_prompt = (scene.visual_prompt or "").strip() or (
+                        "Vertical 9:16 cinematic live-action Thai drama scene, " + (scene.dialogue_text or "").strip()[:200]
+                    ).strip(" ,")
+                    loc_prompt = _match_location(series_id, scene_prompt)
+                    combined_appearance = appearances.get(resolved_cid, "")
+                    if loc_prompt:
+                        combined_appearance = f"{combined_appearance}. Location set lock: {loc_prompt}" if combined_appearance else f"Location set lock: {loc_prompt}"
+                    wf_node = wf_nodes.get(scene.id, {})
+                    best_ref, ref_slot_used = select_best_character_ref(
+                        series_id,
+                        resolved_cid,
+                        visual_prompt=scene_prompt,
+                        camera=scene.camera_movement or "",
+                        emotion=spoken.split(":")[-1] if ":" in spoken else "",
+                        fallback_path=ref_images.get(resolved_cid),
+                        preferred_slot="" if wf_node.get("ref_slot") in (None, "", "auto") else str(wf_node.get("ref_slot")),
+                    )
+                    ok, note = try_generate_colab_video(
+                        api_key=secrets.get("ai_gateway", ""),
+                        cancel_check=lambda _j=job_id: _cancel_requested(_j),
+                        prompt=scene_prompt,
+                        duration_sec=target_dur,
+                        destination=raw,
+                        appearance_notes=combined_appearance,
+                        reference_image_path=best_ref,
+                        aspect_ratio="9:16",
+                        quality=run_quality,
+                        seed_key=f"s{series_id}-e{episode_id}-c{scene.id}",
+                        on_progress=lambda msg, _sid=sid, _tag=srv_tag: _update_scene_note_by_id(_sid, f"[{_tag}] {msg}"),
+                        chain_frames=False,
+                        target_backend=pinned_backend,
+                        video_model=locked_video_model,
+                    )
+                    if ok and ref_slot_used:
+                        note = f"[{srv_tag} · {locked_video_model}] {note} · ref:{ref_slot_used}"
+                    elif ok:
+                        note = f"[{srv_tag} · {locked_video_model}] {note}"
+                    _check_cancel(job_id, force=True)
+                    if not ok:
+                        speaker_name = voices_names.get(scene.speaker_character_id, "") if scene.speaker_character_id else ""
+                        render_animatic(raw, max(1, int(round(target_dur))), scene.scene_order, episode_title, speaker_name, scene.dialogue_text or "")
+                    if voiced.is_file():
+                        archive_clip_version(series_id, episode_id, scene.id, voiced)
+                    mix_voice(raw, audio if voiced_ok else None, voiced)
+                    if audio_cfg.get("sfx_enabled", True):
+                        sfx_name = detect_scene_sfx(scene.dialogue_text or "", scene_prompt)
+                        if sfx_name:
+                            mix_sfx_into_clip(voiced, sfx_name, volume=0.20)
+                    scene.clip_path = str(voiced)
+                    scene.audio_path = str(audio) if voiced_ok else None
+                    scene.scene_cost_usd = Decimal("0")
+                    voice_label = voice_display_label(spoken, voice_id)
+                    scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
+                    scene.status = "completed"
+                    db.commit()
+                    with state_lock:
+                        sigs[str(scene.id)] = sig
+                        _save_sigs(folder, sigs)
+
+                with state_lock:
+                    done_count[0] += 1
+                    prog = 30 + int(50 * done_count[0] / total)
+                    step_name = "tts_audio" if done_count[0] == total else "video_scenes"
+                jdb = SessionLocal()
+                try:
+                    jrow = jdb.get(RenderJob, job_id)
+                    if jrow is not None:
+                        if jrow.current_step in _CANCEL_STEPS:
+                            raise JobCancelled(_CANCEL_NOTE)
+                        jrow.current_step = step_name
+                        jrow.progress_percent = prog
+                        jdb.commit()
+                finally:
+                    jdb.close()
+            except BaseException as exc:
+                with state_lock:
+                    if not first_err:
+                        first_err.append(exc)
+                return
+            finally:
+                db.close()
+
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix=f"cluster-ep{episode_id}") as ex:
+        f_vast = ex.submit(_worker, "vast")
+        f_colab = ex.submit(_worker, "colab")
+        f_vast.result()
+        f_colab.result()
+    if first_err:
+        raise first_err[0]
 
 
 def _local_preview_note(note: str) -> bool:

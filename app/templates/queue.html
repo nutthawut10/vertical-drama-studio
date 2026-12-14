@@ -1,26 +1,76 @@
 {% extends "base.html" %}
 {% block title %}{{ t('nav.queue') }} — Drama Studio{% endblock %}
 {% block content %}
-<h1 style="margin-top:0">{{ t('nav.queue') }}</h1>
-<p class="muted">{{ L('Background render jobs. This page refreshes automatically while jobs are active.', 'งานเรนเดอร์ทำงานอยู่เบื้องหลัง หน้านี้รีเฟรชอัตโนมัติเมื่อมีงานกำลังรัน') }}</p>
+{% set c_prefs = compute_prefs|default({'backend': 'auto', 'video_model': 'wan2.1-i2v-14b-720p', 'llm_model': 'gemini-3-flash-preview'}) %}
+{% set v_info = vast_info|default({}) %}
+{% set gw = gateway|default({}) %}
+<div class="studio-header">
+  <div>
+    <h1 style="margin:0">{{ t('nav.queue') }}</h1>
+    <p class="muted" style="margin:4px 0 0">{{ L('Multi-server render queue. Assign episodes to separate servers or auto-balance to run Colab Pro+ and Vast.ai in parallel.', 'คิวเรนเดอร์แบบแยกเซิร์ฟเวอร์ กำหนดเครื่องให้แต่ละตอนหรือกดแบ่งคิวอัตโนมัติเพื่อรัน Colab Pro+ และ Vast.ai พร้อมกัน') }}</p>
+  </div>
+  <div class="row" style="gap:6px;flex-wrap:wrap">
+    <form method="post" action="/queue/auto-balance" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn-ios-primary btn-small" type="submit">{{ L('Auto-Balance 2 Servers', 'แบ่งคิว 2 เครื่องอัตโนมัติ') }}</button>
+    </form>
+    <a class="btn-ios-quiet btn-small" href="/settings/vault">{{ L('Compute Settings', 'ตั้งค่าคลัสเตอร์') }}</a>
+  </div>
+</div>
+
+<section class="ios-card mt-16" aria-label="Cluster server lanes" style="padding:14px 16px">
+  <div class="row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
+    <div class="row" style="gap:10px;flex-wrap:wrap">
+      <div class="row" style="gap:6px">
+        <strong style="font-size:13px">Server 1 · Colab Pro+</strong>
+        <span class="badge {% if gw.online %}green{% else %}gray{% endif %}">{% if gw.online %}Online{% else %}Offline{% endif %}</span>
+      </div>
+      <div class="row" style="gap:6px">
+        <strong style="font-size:13px">Server 2 · Vast.ai</strong>
+        <span class="badge {% if v_info.vast_online %}green{% else %}gray{% endif %}">{% if v_info.vast_online %}Online · {{ v_info.vast_gpu or 'GPU' }}{% else %}Offline{% endif %}</span>
+      </div>
+    </div>
+    <div class="tiny">
+      {{ L('Model Lock', 'โมเดลที่ล็อกไว้') }}: <code>{{ c_prefs.video_model }}</code> · <code>{{ c_prefs.llm_model }}</code>
+    </div>
+  </div>
+</section>
+
 <article class="ios-card mt-16">
   <div class="table-wrap">
   <table>
-    <thead><tr><th>{{ L('Job', 'งาน') }}</th><th>{{ L('Episode', 'ตอน') }}</th><th>{{ L('Stage', 'ขั้นตอน') }}</th><th>{{ L('Progress', 'ความคืบหน้า') }}</th><th>{{ L('Retries / Details', 'ลองใหม่ / รายละเอียด') }}</th><th>{{ L('Action', 'จัดการ') }}</th></tr></thead>
+    <thead><tr><th>{{ L('Job', 'งาน') }}</th><th>{{ L('Episode', 'ตอน') }}</th><th>{{ L('Server', 'เซิร์ฟเวอร์') }}</th><th>{{ L('Stage', 'ขั้นตอน') }}</th><th>{{ L('Progress', 'ความคืบหน้า') }}</th><th>{{ L('Retries / Details', 'รายละเอียด') }}</th><th>{{ L('Action', 'จัดการ') }}</th></tr></thead>
     <tbody>
       {% for job in jobs %}
+      {% set jm = (job_meta.get(job.id) if job_meta is defined else None) or {'is_local': (job.celery_task_id == 'local-preview'), 'quality': 'a100_cinema', 'backend': 'auto'} %}
       {% set step_en = {'queued':'Queued','running':'Running','script':'Scripting','character_ref':'Character Ref','video_scenes':'Video Gen','tts_audio':'Voiceover','ffmpeg_merge':'Assembly','ready':'Ready','failed':'Failed','cancelled':'Cancelled'}.get(job.current_step, job.current_step) %}
       {% set step_th = {'queued':'รอคิว','running':'กำลังทำ','script':'เขียนบท','character_ref':'ภาพตัวละคร','video_scenes':'เจนวิดีโอ','tts_audio':'พากย์เสียง','ffmpeg_merge':'ตัดต่อ','ready':'พร้อมโพสต์','failed':'ไม่สำเร็จ','cancelled':'ยกเลิกแล้ว'}.get(job.current_step, job.current_step) %}
       <tr>
         <td>#{{ job.id }}</td>
         <td><a href="/studio/episodes/{{ job.episode_id }}">{{ L('Ep.', 'ตอน') }} {{ job.episode.episode_number }} · {{ job.episode.title }}</a></td>
         <td>
+          {% if jm.is_local %}
+            <span class="badge gray">{{ L('Local', 'ในเครื่อง') }}</span>
+          {% elif job.completed_at is none and job.current_step == 'queued' %}
+            <form method="post" action="/queue/jobs/{{ job.id }}/server" class="row" style="margin:0;gap:4px;flex-wrap:nowrap">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <select name="backend" aria-label="Assign server" style="width:auto;padding:3px 6px;font-size:11.5px">
+                <option value="auto" {% if jm.backend == 'auto' %}selected{% endif %}>Auto</option>
+                <option value="split" {% if jm.backend == 'split' %}selected{% endif %}>Split 2x</option>
+                <option value="colab" {% if jm.backend == 'colab' %}selected{% endif %}>Colab Pro+</option>
+                <option value="vast" {% if jm.backend == 'vast' %}selected{% endif %}>Vast.ai</option>
+              </select>
+              <button class="btn-ios-quiet btn-small" type="submit" style="padding:3px 7px;font-size:11px">{{ L('Set', 'ตั้ง') }}</button>
+            </form>
+          {% else %}
+            {% set srv_lbl = {'auto':'Auto','split':'Split 2x','colab':'Colab Pro+','vast':'Vast.ai'}.get(jm.backend, jm.backend) %}
+            <span class="badge {% if jm.backend == 'vast' %}green{% elif jm.backend == 'split' %}orange{% else %}gray{% endif %}">{{ srv_lbl }}</span>
+          {% endif %}
+        </td>
+        <td>
           <span class="badge {% if job.current_step == 'ready' %}green{% elif job.current_step == 'failed' %}red{% elif job.current_step == 'cancelled' %}gray{% elif job.completed_at is none %}orange{% else %}gray{% endif %}">{{ L(step_en, step_th) }}</span>
-          {% if job.celery_task_id == 'local-preview' %}
-            <div class="tiny">{{ L('Local preview', 'พรีวิวในเครื่อง') }}</div>
-          {% elif job.celery_task_id and job.celery_task_id.startswith('colab-gpu') %}
-            {% set qmode = job.celery_task_id.split(':', 1)[1] if ':' in job.celery_task_id else 'ss_cinema' %}
-            <div class="tiny">Colab GPU · {{ {'a100_cinema':'A100 14B','ss_cinema':'SS Cinema','production':'Production','fast':'Fast'}.get(qmode, qmode) }}</div>
+          {% if not jm.is_local %}
+            <div class="tiny">{{ {'a100_cinema':'A100 14B','ss_cinema':'SS Cinema','production':'Production','fast':'Fast'}.get(jm.quality, jm.quality) }}</div>
           {% endif %}
         </td>
         <td>
@@ -38,7 +88,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="6" class="muted" style="text-align:center;padding:24px">{{ L('No jobs in queue. Open an episode and start a render.', 'ยังไม่มีงานในคิว · เปิดตอนแล้วกดเรนเดอร์เพื่อเริ่ม') }}</td></tr>
+      <tr><td colspan="7" class="muted" style="text-align:center;padding:24px">{{ L('No jobs in queue. Open an episode and start a render.', 'ยังไม่มีงานในคิว · เปิดตอนแล้วกดเรนเดอร์เพื่อเริ่ม') }}</td></tr>
       {% endfor %}
     </tbody>
   </table>

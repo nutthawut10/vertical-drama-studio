@@ -294,6 +294,7 @@ def draft_series_meta_with_ai_gateway(
     idea: str,
     genre: str,
     origin: str = "https://ai.nutthawut.dev",
+    llm_model: str = "",
 ) -> tuple[str, list[DraftCharacter]] | None:
     """ใช้ LLM บน ai.nutthawut.dev ร่างเรื่องย่อและตัวละครหลักที่สมจริงพร้อมพรอมป์ล็อกหน้า."""
     if not api_key.strip():
@@ -306,7 +307,11 @@ def draft_series_meta_with_ai_gateway(
         "(appearance_prompt เป็นภาษาอังกฤษแบบคนจริง live-action ละเอียดเรื่องอายุ ใบหน้า ทรงผม ชุด เพื่อใช้ล็อกหน้าทุกตอน)\n"
         f"ชื่อเรื่อง: {title}\nแนว: {GENRE_LABELS.get(genre, genre)}\nไอเดีย: {idea}"
     )
-    for model_name in ("gemini-2.5-flash", "auto"):
+    models_try: list[str] = []
+    for m in (llm_model.strip(), "gemini-3-flash-preview", "gemini-2.5-flash", "auto"):
+        if m and m not in models_try:
+            models_try.append(m)
+    for model_name in models_try:
         try:
             resp = httpx.post(
                 f"{origin.rstrip('/')}/v1/chat/completions",
@@ -359,6 +364,7 @@ def write_episode_with_ai_gateway(
     visual_style: str,
     previous_hook: str = "",
     origin: str = "https://ai.nutthawut.dev",
+    llm_model: str = "",
 ) -> DraftEpisode | None:
     """เขียนบท 1 ตอนผ่าน LLM ของ ai.nutthawut.dev พร้อมตรวจ schema/anti-hallucination + retry."""
     if not api_key.strip():
@@ -390,7 +396,7 @@ def write_episode_with_ai_gateway(
             return None, errs
         return (data, clean), []
 
-    chat = gateway_chat_fn(api_key, origin=origin, timeout=90)
+    chat = gateway_chat_fn(api_key, origin=origin, timeout=90, model=llm_model)
     checked, _errors = call_with_retries(chat, messages, _check)
     if checked is None:
         return None

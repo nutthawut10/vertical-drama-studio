@@ -91,7 +91,15 @@ from app.services.subtitle_style import (
     load_episode_subtitle_style,
     save_episode_subtitle_style,
 )
-from app.services.compute_router import fetch_vast_status, load_compute_prefs
+from app.services.compute_router import (
+    LLM_MODEL_CHOICES,
+    TTS_MODEL_CHOICES,
+    VIDEO_MODEL_CHOICES,
+    fetch_vast_status,
+    format_render_task_id,
+    load_compute_prefs,
+    parse_render_task_id,
+)
 from app.services.location_bible import list_locations
 from app.services.ops_notify import disk_usage_summary, load_notify_settings
 from app.services.teaser_export import load_export_pack
@@ -924,6 +932,9 @@ def dashboard(request: Request):
             gateway=_gateway_status(db, user),
             compute_prefs=load_compute_prefs(user.id),
             vast_info=fetch_vast_status(_user_gateway_key(db, user)),
+            llm_model_choices=LLM_MODEL_CHOICES,
+            video_model_choices=VIDEO_MODEL_CHOICES,
+            tts_model_choices=TTS_MODEL_CHOICES,
             platforms=PLATFORM_LABELS,
             disk_info=disk_usage_summary(),
         )
@@ -978,6 +989,9 @@ def vault_page(request: Request):
             gateway=_gateway_status(db, user),
             compute_prefs=load_compute_prefs(user.id),
             vast_info=fetch_vast_status(_user_gateway_key(db, user)),
+            llm_model_choices=LLM_MODEL_CHOICES,
+            video_model_choices=VIDEO_MODEL_CHOICES,
+            tts_model_choices=TTS_MODEL_CHOICES,
             notify_cfg=load_notify_settings(user.id),
         )
     finally:
@@ -1155,6 +1169,7 @@ def _rewrite_series_background(series_id: int) -> None:
                     visual_style=series.visual_style,
                     previous_hook=prev_hook,
                     origin=settings.ai_gateway_url,
+                    llm_model=load_compute_prefs(series.user_id).get("llm_model", ""),
                 )
                 if draft is not None:
                     _save_episode_draft(db, ep, draft, list(series.characters))
@@ -2513,6 +2528,7 @@ def render_episode_colab(
     request: Request,
     episode_id: int,
     quality: str = Form("ss_cinema"),
+    server_target: str = Form(""),
     csrf: str = Form(""),
 ):
     db = db_session()
@@ -2541,13 +2557,16 @@ def render_episode_colab(
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
             return RedirectResponse("/settings/vault", status_code=303)
         q = quality if quality in {"a100_cinema", "ss_cinema", "production", "fast"} else "ss_cinema"
-        message = _queue_episode(db, user, episode, None, task_mode=f"colab-gpu:{q}")
+        chosen_bk = server_target.strip().lower() or load_compute_prefs(user.id).get("backend", "auto")
+        task_mode = format_render_task_id(q, chosen_bk)
+        message = _queue_episode(db, user, episode, None, task_mode=task_mode)
         if message:
             flash(request, message, "warn")
         else:
             db.commit()
             label = {"a100_cinema": "A100 Cinema 14B (720P→1080P · 45 steps)", "ss_cinema": "SS Cinema (40 steps)", "production": "Production (28 steps)", "fast": "Fast (20 steps)"}[q]
-            flash(request, f"เข้าคิวเรนเดอร์ {label} ผ่าน ai.nutthawut.dev (Colab L4) แล้ว", "ok")
+            srv_lbl = {"auto": "Auto", "split": "Split 2x (Colab + Vast.ai)", "colab": "Colab Pro+", "vast": "Vast.ai Cloud"}.get(chosen_bk, chosen_bk)
+            flash(request, f"เข้าคิวเรนเดอร์ {label} บน {srv_lbl} แล้ว", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
     finally:
         db.close()
@@ -2762,7 +2781,20 @@ def queue_page(request: Request):
             .limit(30)
             .all()
         )
-        return render_page(request, "queue.html", db, jobs=jobs)
+        job_meta = {}
+        for j in jobs:
+            is_loc, qual, bk = parse_render_task_id(j.celery_task_id)
+            job_meta[j.id] = {"is_local": is_loc, "quality": qual, "backend": bk or "auto"}
+        return render_page(
+            request,
+            "queue.html",
+            db,
+            jobs=jobs,
+            job_meta=job_meta,
+            gateway=_gateway_status(db, user),
+            compute_prefs=load_compute_prefs(user.id),
+            vast_info=fetch_vast_status(_user_gateway_key(db, user)),
+        )
     finally:
         db.close()
 

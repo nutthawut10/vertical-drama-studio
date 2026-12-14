@@ -230,6 +230,7 @@ def _generate_single_shot(
     reference_image_b64: str = "",
     quality: str = "ss_cinema",
     target_backend: str = "auto",
+    video_model: str = "",
     cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[bool, str, str, bool]:
     """คืน (ok, message, job_id, retryable)."""
@@ -237,8 +238,13 @@ def _generate_single_shot(
         raise JobCancelled("ยกเลิกโดยผู้ใช้")
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     num_frames = snap_wan_frames(duration_sec)
+    locked_model = (video_model or "").strip() or (
+        "wan2.1-i2v-14b-720p" if (reference_image_b64 and quality == "a100_cinema")
+        else ("ltx-video-i2v" if reference_image_b64 else "wan2.1-t2v-1.3b")
+    )
     payload: dict[str, object] = {
-        "model": "wan2.1-i2v-14b-720p" if (reference_image_b64 and quality == "a100_cinema") else ("ltx-video-i2v" if reference_image_b64 else "wan2.1-t2v-1.3b"),
+        "model": locked_model,
+        "video_model": locked_model,
         "quality": quality,
         "prompt": prompt,
         "aspect_ratio": aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1"} else "9:16",
@@ -249,7 +255,7 @@ def _generate_single_shot(
         "decode_noise_scale": 0.025,
         "negative_prompt": NEGATIVE_PROMPT_DEFAULT,
         "enhance_prompt": False,
-        "target_backend": target_backend if target_backend in ("auto", "colab", "vast") else "auto",
+        "target_backend": target_backend if target_backend in ("auto", "split", "colab", "vast") else "auto",
     }
     if seed is not None:
         payload["seed"] = int(seed)
@@ -369,6 +375,7 @@ def try_generate_colab_video(
     cancel_check: Callable[[], bool] | None = None,
     chain_frames: bool = True,
     target_backend: str = "auto",
+    video_model: str = "",
 ) -> tuple[bool, str]:
     """สร้างวิดีโอระดับ Production ผ่าน ai.nutthawut.dev: I2V, Multi-shot ต่อเนื่อง, Seed lock, Shot resume และ Color grade ครั้งเดียว."""
     api_key = api_key.strip()
@@ -420,6 +427,7 @@ def try_generate_colab_video(
                 reference_image_b64=ref_b64,
                 quality=quality,
                 target_backend=target_backend,
+                video_model=video_model,
                 cancel_check=cancel_check,
             )
             if ok or not retryable:
@@ -496,6 +504,7 @@ def try_generate_colab_video(
                     quality=quality,
                     cancel_check=cancel_check,
                     target_backend=target_backend,
+                    video_model=video_model,
                 )
                 if ok or not retryable:
                     break

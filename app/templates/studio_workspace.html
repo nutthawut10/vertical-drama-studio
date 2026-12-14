@@ -48,11 +48,14 @@
   <div style="min-width:0">
     <h1 style="margin:0;word-break:break-word">{{ episode.title }}</h1>
     {% set c_mode = (compute_prefs.backend if (compute_prefs is defined and compute_prefs) else 'auto') %}
+    {% set c_vid_model = (compute_prefs.video_model if (compute_prefs is defined and compute_prefs) else 'wan2.1-i2v-14b-720p') %}
     {% set v_on = (vast_info.vast_online if (vast_info is defined and vast_info) else False) %}
     {% set v_gpu = (vast_info.vast_gpu if (vast_info is defined and vast_info) else '') %}
     <div class="row mt-8" style="gap:6px;flex-wrap:wrap">
       {% if not gateway.configured %}
         <span class="badge orange">{{ L('GPU: Key missing', 'GPU: ยังไม่ใส่คีย์') }}</span>
+      {% elif c_mode == 'split' %}
+        {% if v_on and gateway.online %}<span class="badge green">Cluster 2x: Colab + Vast.ai</span>{% elif v_on %}<span class="badge green">Split → Vast.ai</span>{% elif gateway.online %}<span class="badge green">Split → Colab</span>{% else %}<span class="badge gray">Cluster: Offline</span>{% endif %}
       {% elif c_mode == 'vast' %}
         {% if v_on %}<span class="badge green">Vast.ai: {{ v_gpu or 'Online' }}</span>{% else %}<span class="badge gray">Vast.ai: Offline</span>{% endif %}
       {% elif c_mode == 'colab' %}
@@ -64,9 +67,11 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="back" value="/studio/episodes/{{ episode.id }}">
         <button type="submit" name="backend" value="auto" class="btn-small {% if c_mode == 'auto' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Auto</button>
+        <button type="submit" name="backend" value="split" class="btn-small {% if c_mode == 'split' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Split 2x</button>
         <button type="submit" name="backend" value="colab" class="btn-small {% if c_mode == 'colab' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Colab</button>
         <button type="submit" name="backend" value="vast" class="btn-small {% if c_mode == 'vast' %}btn-ios-primary{% else %}btn-ios-quiet{% endif %}" style="padding:2px 8px;font-size:11px">Vast.ai</button>
       </form>
+      <span class="badge gray" title="Locked video model across both servers">{{ c_vid_model }}</span>
       <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}" id="status-badge">{{ status_labels.get(episode.status, episode.status) }}</span>
       <span class="badge gray">{{ scenes|length }} ฉาก</span>
       {% if episode.cliffhanger_hook %}<span class="tiny" style="overflow:hidden;text-overflow:ellipsis;max-width:min(44ch,100%);white-space:nowrap" title="{{ episode.cliffhanger_hook }}">ปม: {{ episode.cliffhanger_hook }}</span>{% endif %}
@@ -89,7 +94,7 @@
         <option value="production">Production (28 steps)</option>
         <option value="fast">Fast (20 steps)</option>
       </select>
-      <button class="btn-ios-primary btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{% if c_mode == 'vast' %}{{ L('Render Vast.ai GPU', 'เรนเดอร์ Vast.ai GPU') }}{% elif c_mode == 'colab' %}{{ L('Render Colab GPU', 'เรนเดอร์ Colab GPU') }}{% else %}{{ L('Render GPU', 'เรนเดอร์ GPU') }}{% endif %}</button>
+      <button class="btn-ios-primary btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{% if c_mode == 'split' %}{{ L('Render Split 2x GPU', 'เรนเดอร์แบ่ง 2 เครื่อง') }}{% elif c_mode == 'vast' %}{{ L('Render Vast.ai GPU', 'เรนเดอร์ Vast.ai GPU') }}{% elif c_mode == 'colab' %}{{ L('Render Colab GPU', 'เรนเดอร์ Colab GPU') }}{% else %}{{ L('Render GPU', 'เรนเดอร์ GPU') }}{% endif %}</button>
     </form>
     {% if is_busy %}
     <form method="post" action="/studio/episodes/{{ episode.id }}/cancel-render" style="margin:0" data-confirm="หยุดการเรนเดอร์ทั้งหมดของตอนนี้?" data-confirm-tone="danger">
