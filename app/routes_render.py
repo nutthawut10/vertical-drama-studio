@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
 import threading
 import time
 
 import httpx
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 
 from app.config import settings
 from app.models import ApiKey, RenderJob
@@ -415,5 +416,238 @@ async def colab_free_gpu(request: Request):
                 {"ok": False, "vram_used_mb": 0, "vram_total_mb": 0, "error": f"เชื่อมต่อ AI Gateway ไม่สำเร็จ ({exc.__class__.__name__})"},
                 status_code=503,
             )
+    finally:
+        db.close()
+
+
+def _episode_scene_subtitle_inputs(episode) -> tuple[Path, list[dict]]:
+    folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
+    ordered = sorted(episode.scenes, key=lambda s: s.scene_order)
+    items: list[dict] = []
+    for sc in ordered:
+        clip_p = Path(sc.clip_path) if sc.clip_path else (folder / f"scene_{sc.scene_order:02d}.mp4")
+        if not clip_p.is_file():
+            clip_p = None
+        audio_p = Path(sc.audio_path) if sc.audio_path else (folder / f"scene_{sc.scene_order:02d}.mp3")
+        if not audio_p.is_file():
+            alt_wav = folder / f"scene_{sc.scene_order:02d}.wav"
+            audio_p = alt_wav if alt_wav.is_file() else None
+        items.append(
+            {
+                "scene_id": sc.id,
+                "scene_order": sc.scene_order,
+                "dialogue": sc.dialogue_text or "",
+                "duration": float(sc.duration_sec or 4),
+                "clip_path": clip_p,
+                "audio_path": audio_p,
+            }
+        )
+    return folder, items
+
+
+def _wants_json_resp(request: Request) -> bool:
+    accept = (request.headers.get("accept") or "").lower()
+    xrw = (request.headers.get("x-requested-with") or "").lower()
+    return "application/json" in accept or xrw in {"xmlhttprequest", "fetch"}
+
+
+@router.post("/studio/episodes/{episode_id}/auto-subtitle")
+def generate_episode_auto_subtitle(
+    request: Request,
+    episode_id: int,
+    csrf: str = Form(""),
+    reburn: str = Form("1"),
+    back: str = Form(""),
+):
+    from app.main import _own_episode, check_csrf, current_user, db_session, flash, go_login
+    from app.services.ffmpeg_composer import (
+        auto_generate_episode_subtitles,
+        burn_master,
+        export_ratios,
+        probe_duration,
+        reburn_subtitles_on_video,
+    )
+    from app.services.subtitle_style import load_episode_subtitle_style
+
+    wants_json = _wants_json_resp(request)
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "login"}, status_code=401) if wants_json else go_login()
+        if not check_rate_limit(f"autosub:{user.id}", 20, 60):
+            msg = "ส่งคำขอถี่เกินไป กรุณารอสักครู่"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=429)
+            flash(request, msg, "warn")
+            return RedirectResponse(_safe_back(back, f"/studio/episodes/{episode_id}"), status_code=303)
+
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            if wants_json:
+                return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+            return RedirectResponse("/studio", status_code=303)
+
+        folder, scene_inputs = _episode_scene_subtitle_inputs(episode)
+        if not scene_inputs:
+            msg = "ยังไม่มีฉากสำหรับสร้าง Auto Subtitle"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=400)
+            flash(request, msg, "warn")
+            return RedirectResponse(_safe_back(back, f"/studio/episodes/{episode.id}"), status_code=303)
+
+        sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
+        sub_style["font_family"] = sub_style.get("font_family") or "Prompt"
+        result = auto_generate_episode_subtitles(
+            episode.series_id,
+            episode.id,
+            scene_inputs,
+            size=(1080, 1920),
+            subtitle_style=sub_style,
+        )
+
+        reburned = False
+        should_reburn = str(reburn or "1").strip().lower() not in {"0", "false", "no", "off"}
+        master_9_16 = folder / "final_9x16.mp4"
+        out_4_5 = folder / "final_4x5.mp4"
+        out_16_9 = folder / "final_16x9.mp4"
+        if should_reburn and master_9_16.is_file() and result["cue_count"] > 0:
+            ready_inputs = [it for it in scene_inputs if it["clip_path"] is not None]
+            wm_path = settings.storage_path / f"series_{episode.series_id}" / "channel_logo.png"
+            try:
+                if ready_inputs:
+                    burn_style = {**sub_style, "enabled": True}
+                    burn_master(
+                        [it["clip_path"] for it in ready_inputs],
+                        [it["dialogue"] for it in ready_inputs],
+                        [
+                            max(1, int(round(probe_duration(it["clip_path"]) or it["duration"])))
+                            for it in ready_inputs
+                        ],
+                        master_9_16,
+                        (720, 1280),
+                        subtitle_style=burn_style,
+                        watermark_path=wm_path if wm_path.is_file() else None,
+                    )
+                else:
+                    reburn_subtitles_on_video(master_9_16, result["ass_path"], master_9_16)
+                if out_4_5.is_file() or out_16_9.is_file():
+                    export_ratios(master_9_16, out_4_5, out_16_9)
+                reburned = True
+            except Exception as exc:
+                if wants_json:
+                    return JSONResponse(
+                        {
+                            "ok": True,
+                            "cue_count": result["cue_count"],
+                            "font_family": result["font_family"],
+                            "audio_synced_scenes": result["audio_synced_scenes"],
+                            "reburned": False,
+                            "warning": f"สร้างไฟล์ซับสำเร็จ แต่ฝังลงวิดีโอไม่สำเร็จ: {exc}",
+                            "srt_url": f"/studio/episodes/{episode.id}/auto-subtitles.srt",
+                            "ass_url": f"/studio/episodes/{episode.id}/subtitles.ass",
+                        }
+                    )
+                flash(
+                    request,
+                    f"สร้าง Auto Subtitle (Prompt) แล้ว {result['cue_count']} ช่วง แต่ฝังลงวิดีโอไม่สำเร็จ",
+                    "warn",
+                )
+                return RedirectResponse(_safe_back(back, f"/studio/episodes/{episode.id}"), status_code=303)
+
+        if wants_json:
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "cue_count": result["cue_count"],
+                    "font_family": result["font_family"],
+                    "audio_synced_scenes": result["audio_synced_scenes"],
+                    "reburned": reburned,
+                    "srt_url": f"/studio/episodes/{episode.id}/auto-subtitles.srt",
+                    "ass_url": f"/studio/episodes/{episode.id}/subtitles.ass",
+                }
+            )
+        suffix = " และฝังลงวิดีโอ Master ใหม่แล้ว" if reburned else ""
+        flash(
+            request,
+            f"สร้าง Auto Subtitle (Font: {result['font_family']}) สำเร็จ {result['cue_count']} ช่วง{suffix}",
+            "ok",
+        )
+        return RedirectResponse(_safe_back(back, f"/studio/episodes/{episode.id}"), status_code=303)
+    finally:
+        db.close()
+
+
+@router.get("/studio/episodes/{episode_id}/auto-subtitles.srt")
+def download_auto_srt(request: Request, episode_id: int):
+    from app.main import _own_episode, current_user, db_session, go_login
+    from app.services.ffmpeg_composer import auto_generate_episode_subtitles
+    from app.services.subtitle_style import auto_subtitle_paths, load_episode_subtitle_style
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        srt_path, _ass_path, _meta_path = auto_subtitle_paths(episode.series_id, episode.id)
+        if not srt_path.is_file() or srt_path.stat().st_size == 0:
+            _folder, scene_inputs = _episode_scene_subtitle_inputs(episode)
+            sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
+            auto_generate_episode_subtitles(
+                episode.series_id,
+                episode.id,
+                scene_inputs,
+                size=(1080, 1920),
+                subtitle_style=sub_style,
+            )
+        body = srt_path.read_text(encoding="utf-8") if srt_path.is_file() else "1\n00:00:00,000 --> 00:00:04,000\n...\n"
+        return PlainTextResponse(
+            body,
+            headers={
+                "Content-Disposition": f'attachment; filename="episode-{episode.episode_number}-auto.srt"',
+                "Content-Type": "text/plain; charset=utf-8",
+            },
+        )
+    finally:
+        db.close()
+
+
+@router.get("/studio/episodes/{episode_id}/subtitles.ass")
+def download_auto_ass(request: Request, episode_id: int):
+    from app.main import _own_episode, current_user, db_session, go_login
+    from app.services.ffmpeg_composer import auto_generate_episode_subtitles
+    from app.services.subtitle_style import auto_subtitle_paths, load_episode_subtitle_style
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return RedirectResponse("/studio", status_code=303)
+        _srt_path, ass_path, _meta_path = auto_subtitle_paths(episode.series_id, episode.id)
+        if not ass_path.is_file() or ass_path.stat().st_size == 0:
+            _folder, scene_inputs = _episode_scene_subtitle_inputs(episode)
+            sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
+            auto_generate_episode_subtitles(
+                episode.series_id,
+                episode.id,
+                scene_inputs,
+                size=(1080, 1920),
+                subtitle_style=sub_style,
+            )
+        body = ass_path.read_text(encoding="utf-8") if ass_path.is_file() else ""
+        return PlainTextResponse(
+            body,
+            headers={
+                "Content-Disposition": f'attachment; filename="episode-{episode.episode_number}-prompt.ass"',
+                "Content-Type": "text/plain; charset=utf-8",
+            },
+        )
     finally:
         db.close()

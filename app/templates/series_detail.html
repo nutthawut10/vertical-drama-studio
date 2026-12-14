@@ -55,6 +55,92 @@
 
 <div class="grid-2 mt-16 align-start">
   <section style="display:grid;gap:12px">
+    {% set cover_v = request.query_params.get('cover_v', '') %}
+    <article class="ios-card" id="series-cover-card" aria-label="Series Cover Poster">
+      <style>
+        .cover-preview-grid { display:grid; grid-template-columns:minmax(108px, 148px) minmax(0, 1fr); gap:12px; align-items:end; margin-bottom:12px; }
+        .cover-frame { position:relative; border-radius:10px; overflow:hidden; background:#0b0c12; border:1px solid var(--ios-line); box-shadow:0 6px 18px rgba(0,0,0,0.14); }
+        .cover-frame-9x16 { aspect-ratio:9 / 16; }
+        .cover-frame-16x9 { aspect-ratio:16 / 9; }
+        .cover-frame img { width:100%; height:100%; object-fit:cover; display:block; }
+        .cover-ratio-tag { position:absolute; top:6px; left:6px; padding:2px 7px; border-radius:999px; font-size:10.5px; font-weight:600; background:rgba(10,11,16,0.78); color:#f4e4bc; border:1px solid rgba(224,176,88,0.45); letter-spacing:0.02em; }
+        .cover-empty-box { padding:16px 14px; border-radius:10px; background:var(--ios-input-bg); border:1px dashed var(--ios-line-strong); margin-bottom:12px; }
+        @media (max-width: 520px) {
+          .cover-preview-grid { grid-template-columns:1fr; }
+          .cover-frame-9x16 { max-width:190px; }
+        }
+      </style>
+      <div class="row" style="justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+        <h2 style="margin:0">{{ L('Series Cover / Poster', 'ปกซีรีส์อัตโนมัติ (Poster)') }}</h2>
+        <span class="badge gray" id="cover-status-badge">{{ series.characters|length }} {{ L('cast included', 'นักแสดงครบทุกคน') }}</span>
+      </div>
+      <p class="tiny" style="margin:0 0 10px">
+        {{ L('Auto-composed 9:16 vertical cinema poster and 16:9 widescreen cover featuring all cast portraits and bold Prompt typography.', 'จัดองค์ประกอบโปสเตอร์หนัง 9:16 และปกแนวนอน 16:9 อัตโนมัติ รวมหน้านักแสดงจริงครบทุกคนพร้อมชื่อเรื่องเด่นชัดด้วยฟอนต์ Prompt') }}
+      </p>
+
+      <div id="cover-preview-grid" class="cover-preview-grid">
+        <a class="cover-frame cover-frame-9x16" href="/studio/series/{{ series.id }}/cover/9x16{% if cover_v %}?v={{ cover_v }}{% endif %}" target="_blank" rel="noopener" title="{{ L('Open 9:16 Poster', 'เปิดดูปก 9:16 ขนาดเต็ม') }}">
+          <span class="cover-ratio-tag">9:16</span>
+          <img id="cover-img-9x16" src="/studio/series/{{ series.id }}/cover/9x16?auto=1{% if cover_v %}&v={{ cover_v }}{% endif %}" alt="{{ series.title }} 9:16 Poster" loading="lazy">
+        </a>
+        <a class="cover-frame cover-frame-16x9" href="/studio/series/{{ series.id }}/cover/16x9{% if cover_v %}?v={{ cover_v }}{% endif %}" target="_blank" rel="noopener" title="{{ L('Open 16:9 Cover', 'เปิดดูปก 16:9 ขนาดเต็ม') }}">
+          <span class="cover-ratio-tag">16:9</span>
+          <img id="cover-img-16x9" src="/studio/series/{{ series.id }}/cover/16x9?auto=1{% if cover_v %}&v={{ cover_v }}{% endif %}" alt="{{ series.title }} 16:9 Cover" loading="lazy">
+        </a>
+      </div>
+
+      <div id="cover-empty-box" class="cover-empty-box" style="display:none">
+        <p class="tiny" style="margin:0">{{ L('No cover generated yet. Click Auto Generate Cover below to compose 9:16 and 16:9 posters with your full cast.', 'ยังไม่ได้สร้างปกซีรีส์ กดปุ่มด้านล่างเพื่อสร้างปก 9:16 และ 16:9 อัตโนมัติพร้อมนักแสดงครบทุกคน') }}</p>
+      </div>
+
+      <form method="post" action="/studio/series/{{ series.id }}/generate-cover" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+          <button class="btn-ios-primary btn-small" type="submit">{{ L('Auto Generate Cover', 'สร้างปกซีรีส์อัตโนมัติ (ครบทุกตัวละคร)') }}</button>
+          <a id="cover-dl-9x16" class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/cover/9x16?download=1" download style="display:none">{{ L('Download 9:16', 'ดาวน์โหลด 9:16') }}</a>
+          <a id="cover-dl-16x9" class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/cover/16x9?download=1" download style="display:none">{{ L('Download 16:9', 'ดาวน์โหลด 16:9') }}</a>
+        </div>
+        <label class="tiny" style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer">
+          <input type="checkbox" name="use_ai_bg" value="1" style="width:auto;margin:0">
+          <span>{{ L('Generate AI cinema backdrop via AI Gateway (optional)', 'สร้างพื้นหลังภาพยนตร์ด้วย AI Gateway (ไม่บังคับ — มีฉากหลัง Cinema อัตโนมัติอยู่แล้ว)') }}</span>
+        </label>
+      </form>
+
+      <script>
+        (function () {
+          var img9 = document.getElementById('cover-img-9x16');
+          var img16 = document.getElementById('cover-img-16x9');
+          var grid = document.getElementById('cover-preview-grid');
+          var emptyBox = document.getElementById('cover-empty-box');
+          var dl9 = document.getElementById('cover-dl-9x16');
+          var dl16 = document.getElementById('cover-dl-16x9');
+          var failed = 0;
+          function onReady(dl) {
+            if (dl) dl.style.display = 'inline-flex';
+            if (grid) grid.style.display = 'grid';
+            if (emptyBox) emptyBox.style.display = 'none';
+          }
+          function onFail() {
+            failed += 1;
+            if (failed >= 2) {
+              if (grid) grid.style.display = 'none';
+              if (emptyBox) emptyBox.style.display = 'block';
+            }
+          }
+          if (img9) {
+            img9.addEventListener('load', function () { onReady(dl9); });
+            img9.addEventListener('error', onFail);
+            if (img9.complete && img9.naturalWidth > 0) onReady(dl9);
+          }
+          if (img16) {
+            img16.addEventListener('load', function () { onReady(dl16); });
+            img16.addEventListener('error', onFail);
+            if (img16.complete && img16.naturalWidth > 0) onReady(dl16);
+          }
+        })();
+      </script>
+    </article>
+
     <article class="ios-card">
       <div class="row" style="justify-content:space-between;margin-bottom:6px">
         <h2 style="margin:0">{{ L('Cast', 'ตัวละคร') }} ({{ series.characters|length }})</h2>

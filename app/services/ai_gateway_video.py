@@ -46,17 +46,18 @@ QUALITY_SETTINGS: dict[str, dict[str, float | int | bool]] = {
 NEGATIVE_PROMPT_DEFAULT = (
     "cartoon, anime, 3d render, cgi, illustration, painting, plastic skin, wax figure, "
     "doll face, uncanny valley, deformed face, distorted anatomy, extra fingers, extra limbs, "
-    "mutated hands, crossed eyes, blurry, low resolution, compression artifacts, flicker, "
-    "frozen still frame, static photograph, watermark, text overlay, subtitles, caption, "
-    "logo, oversaturated, neon glitch"
+    "mutated hands, disembodied hand, extra arm, floating prop, crossed eyes, blurry, low resolution, "
+    "compression artifacts, flicker, frozen still frame, static photograph, sideways, rotated, "
+    "upside down, tilted horizon, morphing mouth, blurred jaw, watermark, text overlay, subtitles, "
+    "caption, logo, oversaturated, neon glitch"
 )
 
 _SHOT_ANGLES = (
-    "steady cinema framing matching the keyframe, subtle slow push-in, natural breathing, blinking, and speaking expression",
-    "consistent framing with gentle head turn and authentic eye micro-expression shift, natural lip movement",
-    "intimate emotional reaction beat, steady camera with subtle organic breathing motion, clear facial focus",
-    "calm smooth micro-tracking motion, composed posture and expressive gaze, stable background and lighting",
-    "poised dramatic finish, gentle slow push-in, natural human emotion and blinking",
+    "upright level-horizon vertical 9:16 cinema framing matching the keyframe, subtle slow push-in, natural breathing, blinking, and speaking expression",
+    "upright level-horizon consistent framing with gentle head turn, authentic eye micro-expression shift, relaxed natural posture, and clear lip movement",
+    "upright level-horizon intimate emotional reaction beat, steady camera with subtle organic breathing motion, clear facial focus, no extra props",
+    "upright level-horizon calm smooth micro-tracking motion, composed natural posture and expressive gaze, stable background and lighting",
+    "upright level-horizon poised dramatic finish, gentle slow push-in, natural human emotion and blinking, identical environment",
 )
 
 
@@ -133,9 +134,10 @@ def build_cinematic_video_prompt(
         parts.append(f"Character appearance lock: {appearance_notes.strip()}")
     if shot_hint:
         parts.append(f"Camera & shot direction: {shot_hint}")
+    parts.append("Upright vertical 9:16 portrait orientation with level horizon; never rotate sideways or upside down, never invent extra hands or unrelated objects")
     deterministic_full = " | ".join(p for p in parts if p)
     dark_scene = is_dark_cinematic_scene(visual_prompt, location_context, dialogue_context, shot_hint)
-    return _cinema_suffix(deterministic_full, is_i2v=is_i2v, dark_scene=dark_scene)[:720]
+    return _cinema_suffix(deterministic_full, is_i2v=is_i2v, dark_scene=dark_scene)[:760]
 
 
 def enhance_prompt_via_gateway(
@@ -172,10 +174,11 @@ def enhance_prompt_via_gateway(
         )
     motion_rule = (
         "CRITICAL FOR IMAGE-TO-VIDEO: The input image ALREADY defines the exact face, clothing, camera framing, and background. "
-        "DO NOT change camera angle drastically, DO NOT zoom out from a close-up, and DO NOT invent props not already in the scene. "
-        "Describe ONLY smooth, realistic, subtle human motion (natural speaking jaw/lips, blinking, breathing, subtle head turn, gentle ambient motion like rain or hair) and a steady or slow-pushing camera. "
+        "Keep UPRIGHT vertical 9:16 portrait orientation with level horizon at all times — NEVER rotate sideways or upside down, "
+        "DO NOT change camera angle drastically, DO NOT zoom out from a close-up, and DO NOT invent extra people, disembodied hands, or props not already in the scene. "
+        "Match the actor's facial expression and natural relaxed body language directly to the Thai dialogue emotion (speaking jaw/lips, blinking, breathing, subtle head turn, gentle ambient motion like rain or hair) with a steady or slow-pushing camera. "
         if is_i2v
-        else "Keep the exact setting and character appearance with ONE clear, coherent physical action and smooth steady camera motion. "
+        else "Keep UPRIGHT vertical 9:16 portrait orientation with level horizon, exact setting and character appearance, ONE clear coherent physical action matching the dialogue emotion, and smooth steady camera motion without inventing extra people or random props. "
     )
     cinematography_rule = (
         "3) Rich cinematic night/stormy live-action Thai drama lighting with clean motivated rim light, authentic Thai skin tones, 85mm f/1.4 shallow bokeh. "
@@ -185,8 +188,8 @@ def enhance_prompt_via_gateway(
     system_prompt = (
         "You are an elite cinema director writing ONE concise, crystal-clear English video prompt (55-80 words MAX) "
         "for a live-action Thai TV drama. STRICT RULES: "
-        "1) Keep the exact location, character identity, and emotion from the input — never invent extra people or random objects. "
-        "2) Focus on ONE coherent continuous action with stable framing so the video model never morphs or smears. "
+        "1) Keep the exact location, character identity, upright 9:16 framing, and facial emotion matching the Thai dialogue — never invent extra people, disembodied arms, or random objects. "
+        "2) Focus on ONE coherent continuous action with stable upright framing so the video model never rotates, morphs, or smears. "
         f"{cinematography_rule}"
         f"{motion_rule}"
         "No subtitles, no text on screen, no markdown. Output ONE concise paragraph ending with a period."
@@ -600,9 +603,9 @@ def try_generate_colab_video(
             angle = _SHOT_ANGLES[idx % len(_SHOT_ANGLES)]
             beat = str(shot_plan[idx]).strip() if (shot_plan and idx < len(shot_plan) and str(shot_plan[idx]).strip()) else ""
             if beat:
-                shot_prompt = f"{base_en_prompt} Action: {beat}. Motion: {angle}."[:820]
+                shot_prompt = f"{base_en_prompt} Action: {beat}. Motion: {angle}. Upright vertical framing, identical setting and props."[:860]
             else:
-                shot_prompt = f"{base_en_prompt} Motion: {angle}."[:820]
+                shot_prompt = f"{base_en_prompt} Motion: {angle}. Upright vertical framing, identical setting and props."[:860]
             shot_seed = (base_seed + idx * 17) & 0x7FFFFFFF
             shot_raw = work_dir / f"shot_{idx + 1:02d}_raw.mp4"
             shot_up = work_dir / f"shot_{idx + 1:02d}.mp4"

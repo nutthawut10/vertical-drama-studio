@@ -41,7 +41,14 @@ from app.services.sfx_engine import (
     resolve_scene_soundscape,
 )
 from app.services.social_publisher import build_caption, key_name_for, publish
-from app.services.tts_engine import synthesize, voice_display_label, voice_sample_path_for, voice_sample_ref_text
+from app.services.tts_engine import (
+    _infer_gender,
+    resolve_character_voice_id,
+    synthesize,
+    voice_display_label,
+    voice_sample_path_for,
+    voice_sample_ref_text,
+)
 from app.services.video_providers import VIDEO_PROVIDERS
 
 _stop = threading.Event()
@@ -205,11 +212,13 @@ def try_lip_sync_via_gateway(
     target_backend: str = "auto",
     origin: str | None = None,
 ) -> tuple[bool, str, str]:
-    """Run neural Lip-Sync via AI Gateway with transport size guard, backend routing, and automatic fallback.
+    """Run neural Lip-Sync via AI Gateway with duration-preserving audio padding, resolution-safe
+    transport guard, backend routing (Colab + Vast.ai), and atomic output validation.
 
     Returns `(applied, engine_label, error_reason)`.
     """
     import base64 as _b64
+    import shutil as _sh
     import httpx as _hx
     from app.services.ffmpeg_composer import _run as _ff_run, ffmpeg_path as _ff_bin
 
@@ -220,23 +229,58 @@ def try_lip_sync_via_gateway(
     gw_origin = (origin or settings.ai_gateway_url).rstrip("/")
     lip_eng = (engine or "latentsync").strip() or "latentsync"
     pref_bk = (target_backend or "auto").strip().lower()
-    if pref_bk not in ("auto", "colab", "vast"):
+    if pref_bk not in ("auto", "split", "colab", "vast"):
         pref_bk = "auto"
 
-    # Transport size guard: if video > 10MB (e.g. high-bitrate 1080p), transcode a clean 720p CRF22
-    # transport copy so base64 never exceeds WebSocket / HTTP limits while preserving exact FPS & PTS.
+    # Measure video & audio durations so lip-sync NEVER truncates a 10-12s video down to a 2-6s audio clip!
+    vid_dur = probe_duration(video_path)
+    aud_dur = probe_duration(audio_path)
+
     send_video = video_path
+    send_audio = audio_path
     tmp_slim: Path | None = None
+    tmp_pad_audio: Path | None = None
+    tmp_out: Path | None = None
     try:
+        # 1. Pad audio with trailing silence to match video duration so Wav2Lip/LatentSync keeps 100% of frames.
+        if vid_dur > 0.5 and aud_dur > 0.1 and (vid_dur - aud_dur) > 0.15:
+            tmp_pad_audio = destination.with_suffix(".lipsync_aud.mp3")
+            try:
+                _ff_run([
+                    _ff_bin(), "-y", "-i", str(audio_path),
+                    "-af", f"apad=whole_dur={vid_dur:.3f}",
+                    "-t", f"{vid_dur:.3f}",
+                    "-ar", "44100", "-ac", "2",
+                    "-c:a", "libmp3lame", "-b:a", "192k",
+                    str(tmp_pad_audio),
+                ])
+                if tmp_pad_audio.is_file() and tmp_pad_audio.stat().st_size > 1000:
+                    send_audio = tmp_pad_audio
+            except Exception:
+                tmp_pad_audio.unlink(missing_ok=True)
+                tmp_pad_audio = None
+
+        # 2. Resolution-preserving transport size guard:
+        # First re-encode at ORIGINAL resolution (CRF 24) if > 10MB so 1080p stays 1080p!
+        # Only downscale to 720p if the CRF 24 copy is still > 14MB.
         if video_path.stat().st_size > 10 * 1024 * 1024:
             tmp_slim = destination.with_suffix(".lipsync_in.mp4")
             try:
                 _ff_run([
                     _ff_bin(), "-y", "-i", str(video_path),
-                    "-vf", "scale='min(720,iw)':-2:flags=lanczos",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p",
                     "-an", "-movflags", "+faststart", str(tmp_slim),
                 ])
+                if tmp_slim.is_file() and tmp_slim.stat().st_size > 14 * 1024 * 1024:
+                    tmp_slim_720 = destination.with_suffix(".lipsync_in720.mp4")
+                    _ff_run([
+                        _ff_bin(), "-y", "-i", str(video_path),
+                        "-vf", "scale='min(720,iw)':-2:flags=lanczos",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+                        "-an", "-movflags", "+faststart", str(tmp_slim_720),
+                    ])
+                    if tmp_slim_720.is_file() and tmp_slim_720.stat().st_size > 1000:
+                        _sh.move(str(tmp_slim_720), str(tmp_slim))
                 if tmp_slim.is_file() and tmp_slim.stat().st_size > 1000:
                     send_video = tmp_slim
             except Exception:
@@ -244,8 +288,13 @@ def try_lip_sync_via_gateway(
                 tmp_slim = None
 
         vid_b64 = _b64.b64encode(send_video.read_bytes()).decode("ascii")
-        aud_b64 = _b64.b64encode(audio_path.read_bytes()).decode("ascii")
-        backends_to_try = [pref_bk] if pref_bk == "auto" else [pref_bk, "auto"]
+        aud_b64 = _b64.b64encode(send_audio.read_bytes()).decode("ascii")
+        if pref_bk == "split":
+            backends_to_try = ["vast", "colab", "auto"]
+        elif pref_bk == "auto":
+            backends_to_try = ["auto"]
+        else:
+            backends_to_try = [pref_bk, "auto"]
         last_err = ""
         for bk in backends_to_try:
             try:
@@ -268,14 +317,26 @@ def try_lip_sync_via_gateway(
                 continue
             data = resp.json() if resp.content else {}
             if data.get("applied") and data.get("video_base64"):
-                destination.write_bytes(_b64.b64decode(data["video_base64"]))
+                tmp_out = destination.with_suffix(".lipsync_out.mp4")
+                tmp_out.write_bytes(_b64.b64decode(data["video_base64"]))
+                out_dur = probe_duration(tmp_out)
+                # Guard against corrupted or severely truncated lip-sync responses
+                min_ok_dur = max(0.5, vid_dur * 0.72) if vid_dur > 1.0 else 0.3
+                if out_dur < min_ok_dur:
+                    last_err = f"truncated({out_dur:.1f}s<{vid_dur:.1f}s)"
+                    tmp_out.unlink(missing_ok=True)
+                    tmp_out = None
+                    continue
+                _sh.move(str(tmp_out), str(destination))
+                tmp_out = None
                 real_engine = str(data.get("engine") or lip_eng).strip()
                 return True, real_engine, ""
             last_err = str(data.get("note") or data.get("detail") or "not_applied")[:80]
         return False, "", last_err or "unavailable"
     finally:
-        if tmp_slim is not None:
-            tmp_slim.unlink(missing_ok=True)
+        for _tmp in (tmp_slim, tmp_pad_audio, tmp_out):
+            if _tmp is not None:
+                _tmp.unlink(missing_ok=True)
 
 
 def _match_location(series_id: int, visual_prompt: str) -> str:
@@ -811,6 +872,56 @@ def _scene_signature(scene, kind: str, quality: str, appearance: str, ref_image:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
+def _resolve_scene_character_id(
+    sc: EpisodeScene,
+    chars_by_id: dict[int, SeriesCharacter],
+) -> int | None:
+    """Deterministically resolve the speaking character across both single-lane and split-cluster renders."""
+    if sc.speaker_character_id and sc.speaker_character_id in chars_by_id:
+        return sc.speaker_character_id
+    dlg = (sc.dialogue_text or "").strip()
+    prefix = dlg.split(":", 1)[0].strip() if ":" in dlg else ""
+    if prefix:
+        prefix_low = prefix.lower()
+        for c in chars_by_id.values():
+            if c.name and c.name.strip().lower() == prefix_low:
+                return c.id
+    hay = f"{dlg} {sc.visual_prompt or ''}"
+    for c in chars_by_id.values():
+        if c.name and len(c.name.strip()) >= 2 and c.name.strip() in hay:
+            return c.id
+    return None
+
+
+def _resolve_locked_voice_profile(
+    char_obj: SeriesCharacter | None,
+    voices: dict[int, str],
+    chars_by_id: dict[int, SeriesCharacter],
+    sub_lang: str,
+) -> tuple[str, str, str, str]:
+    """Return `(voice_id, character_name, character_gender, character_role)` locked to the character's identity."""
+    lang = "en" if str(sub_lang or "th").lower() == "en" else "th"
+    has_google_series = any(str(v or "").startswith("google-") for v in voices.values())
+    pref_family = "google" if has_google_series else "edge"
+    if char_obj is not None:
+        cid = char_obj.id
+        gender = _infer_gender(char_obj)
+        explicit_voice = (voices.get(cid) or char_obj.voice_id or "").strip()
+        if explicit_voice:
+            # Ensure language override still respects character gender
+            if lang == "en" and explicit_voice.lower().startswith("th-"):
+                voice_id = "en-US-GuyNeural" if gender == "male" else "en-US-JennyNeural"
+            else:
+                voice_id = explicit_voice
+        else:
+            voice_id = resolve_character_voice_id(char_obj, preferred_family=pref_family, lang=lang)
+        return voice_id, (char_obj.name or "").strip(), gender, (char_obj.role_type or "").strip()
+    fallback_voice = "google-kore" if (pref_family == "google" and lang == "th") else (
+        "en-US-JennyNeural" if lang == "en" else "th-female-lead"
+    )
+    return fallback_voice, "", "female", ""
+
+
 def _render_scenes(job_id: int) -> None:
     db = SessionLocal()
     try:
@@ -847,19 +958,7 @@ def _render_scenes(job_id: int) -> None:
         chars_by_id = {c.id: c for c in series.characters}
 
         def _resolve_char_id(sc) -> int | None:
-            if sc.speaker_character_id and sc.speaker_character_id in chars_by_id:
-                return sc.speaker_character_id
-            dlg = (sc.dialogue_text or "").strip()
-            prefix = dlg.split(":", 1)[0].strip() if ":" in dlg else ""
-            if prefix:
-                for c in series.characters:
-                    if c.name and c.name.strip() == prefix:
-                        return c.id
-            hay = f"{dlg} {sc.visual_prompt or ''}"
-            for c in series.characters:
-                if c.name and len(c.name.strip()) >= 2 and c.name.strip() in hay:
-                    return c.id
-            return None
+            return _resolve_scene_character_id(sc, chars_by_id)
         folder = settings.storage_path / f"series_{series.id}" / "episodes" / str(episode.id)
         total = len(scenes)
         actual = Decimal("0")
@@ -933,6 +1032,7 @@ def _render_scenes(job_id: int) -> None:
             return
 
         _prev_end_state = ""
+        episode_tts_provider = ""
         for index, scene in enumerate(scenes, start=1):
             _check_cancel(job_id, force=True)
             if job.target_scene_id and scene.id != job.target_scene_id and scene.clip_path and Path(scene.clip_path).exists():
@@ -973,12 +1073,12 @@ def _render_scenes(job_id: int) -> None:
             spec = VIDEO_PROVIDERS.get(scene.video_provider)
             use_colab = (not local_only) and (run_mode.startswith("colab-gpu") or (spec is not None and spec.key_provider == "ai_gateway"))
 
-            # Audio-First: สังเคราะห์เสียงพากย์ด้วย LLM Voice Director ก่อน แล้ววัดความยาวจริงเพื่อไม่ให้เสียงถูกตัดกลางประโยค
+            # Audio-First: สังเคราะห์เสียงพากย์ด้วย Per-Character Vocal Anchor + Episode Provider Lock ก่อน แล้ววัดความยาวจริง
             sub_style = load_episode_subtitle_style(series.id, episode.id)
-            voice_id = voices.get(resolved_cid) or "th-TH-PremwadeeNeural"
-            if sub_style.get("language") == "en" and voice_id.lower().startswith("th-"):
-                is_male_th = "Niwat" in voice_id or "-male-" in voice_id.lower()
-                voice_id = "en-US-GuyNeural" if is_male_th else "en-US-JennyNeural"
+            char_obj = chars_by_id.get(resolved_cid) if resolved_cid else None
+            voice_id, char_name, char_gender, char_role = _resolve_locked_voice_profile(
+                char_obj, voices, chars_by_id, str(sub_style.get("language") or "th")
+            )
             sample_p = voice_sample_path_for(series.id, resolved_cid) if resolved_cid else None
             sample_txt = voice_sample_ref_text(series.id, resolved_cid) if resolved_cid else ""
             spoken = synthesize(
@@ -993,12 +1093,18 @@ def _render_scenes(job_id: int) -> None:
                 voice_ref_text=sample_txt,
                 tts_model=locked_tts_model,
                 voice_target=locked_voice_target,
+                character_name=char_name,
+                character_gender=char_gender,
+                character_role=char_role,
+                locked_provider=episode_tts_provider,
             )
             voiced_ok = (
                 spoken.startswith(("edge-tts", "google", "gateway-", "elevenlabs"))
                 and audio.is_file()
                 and audio.stat().st_size > 0
             )
+            if voiced_ok and not episode_tts_provider and not spoken.startswith("edge-tts"):
+                episode_tts_provider = spoken
             _check_cancel(job_id, force=True)
             audio_dur = probe_duration(audio) if voiced_ok else 0.0
             target_dur = max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0)
@@ -1271,17 +1377,10 @@ def _render_scenes_split_cluster(
     state_lock = threading.Lock()
     done_count = [0]
     first_err: list[BaseException] = []
+    episode_tts_provider_box = [""]
 
     def _resolve_cid(sc: EpisodeScene) -> int | None:
-        if sc.speaker_character_id and sc.speaker_character_id in chars_by_id:
-            return sc.speaker_character_id
-        dlg = (sc.dialogue_text or "").strip()
-        prefix = dlg.split(":", 1)[0].strip() if ":" in dlg else ""
-        if prefix:
-            for c in chars_by_id.values():
-                if c.name and c.name.strip() == prefix:
-                    return c.id
-        return None
+        return _resolve_scene_character_id(sc, chars_by_id)
 
     def _worker(pinned_backend: str) -> None:
         srv_tag = "Vast.ai" if pinned_backend == "vast" else "Colab"
@@ -1327,12 +1426,14 @@ def _render_scenes_split_cluster(
                     voiced = folder / f"scene_{scene.scene_order:02d}.mp4"
                     audio = folder / f"scene_{scene.scene_order:02d}.mp3"
 
-                    voice_id = voices.get(resolved_cid) or "th-TH-PremwadeeNeural"
-                    if run_sub.get("language") == "en" and voice_id.lower().startswith("th-"):
-                        is_male_th = "Niwat" in voice_id or "-male-" in voice_id.lower()
-                        voice_id = "en-US-GuyNeural" if is_male_th else "en-US-JennyNeural"
+                    char_obj = chars_by_id.get(resolved_cid) if resolved_cid else None
+                    voice_id, char_name, char_gender, char_role = _resolve_locked_voice_profile(
+                        char_obj, voices, chars_by_id, str(run_sub.get("language") or "th")
+                    )
                     sample_p = voice_sample_path_for(series_id, resolved_cid) if resolved_cid else None
                     sample_txt = voice_sample_ref_text(series_id, resolved_cid) if resolved_cid else ""
+                    with state_lock:
+                        cur_locked_prov = episode_tts_provider_box[0]
                     spoken = synthesize(
                         scene.dialogue_text or "",
                         voice_id,
@@ -1345,12 +1446,20 @@ def _render_scenes_split_cluster(
                         voice_ref_text=sample_txt,
                         tts_model=locked_tts_model,
                         voice_target=locked_voice_target,
+                        character_name=char_name,
+                        character_gender=char_gender,
+                        character_role=char_role,
+                        locked_provider=cur_locked_prov,
                     )
                     voiced_ok = (
                         spoken.startswith(("edge-tts", "google", "gateway-", "elevenlabs"))
                         and audio.is_file()
                         and audio.stat().st_size > 0
                     )
+                    if voiced_ok and not spoken.startswith("edge-tts"):
+                        with state_lock:
+                            if not episode_tts_provider_box[0]:
+                                episode_tts_provider_box[0] = spoken
                     _check_cancel(job_id, force=True)
                     audio_dur = probe_duration(audio) if voiced_ok else 0.0
                     target_dur = min(30.0, max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0))

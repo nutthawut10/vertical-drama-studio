@@ -184,6 +184,11 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="btn-ios-quiet btn-small" type="submit">{{ L('Generate All Voices', 'สร้างเสียงทั้งตอน') }}</button>
       </form>
+      <form method="post" action="/studio/episodes/{{ episode.id }}/auto-subtitle" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="reburn" value="1">
+        <button class="btn-ios-quiet btn-small" type="submit" {% if not scenes or is_busy %}disabled{% endif %} title="{{ L('Generate audio-synced Thai/EN auto subtitles with Prompt font', 'สร้างซับไตเติลอัตโนมัติตามจังหวะเสียงพูดด้วยฟอนต์ Prompt') }}">{{ L('Auto Subtitle (Prompt)', 'ซับอัตโนมัติ (Prompt)') }}</button>
+      </form>
     </div>
   </div>
   {% endif %}
@@ -396,7 +401,8 @@
         <option value="1.5">1.5x</option>
       </select>
       <button type="button" id="preview-fs" class="aspect-btn" aria-label="Fullscreen">{{ L('Fullscreen', 'เต็มจอ') }}</button>
-      <a class="aspect-btn" href="/studio/episodes/{{ episode.id }}/subtitles.srt" download>.srt</a>
+      <a class="aspect-btn" href="/studio/episodes/{{ episode.id }}/auto-subtitles.srt" download title="{{ L('Download Auto Subtitle SRT', 'ดาวน์โหลดซับอัตโนมัติ .srt') }}">.srt</a>
+      <a class="aspect-btn" href="/studio/episodes/{{ episode.id }}/subtitles.ass" download title="{{ L('Download Prompt Font ASS Subtitle', 'ดาวน์โหลดซับฟอนต์ Prompt .ass') }}">.ass</a>
     </div>
     {% if videos["9:16"] or videos["4:5"] or videos["16:9"] %}
     <div class="row mt-8" style="justify-content:center" aria-label="Downloads">
@@ -409,8 +415,29 @@
 
   <section style="display:grid;gap:10px">
     <details class="compact-panel">
-      <summary>ภาษาพากย์ &amp; สไตล์ซับไตเติล (Prompt Font)</summary>
+      <summary>{{ L('Voice Language & Auto Subtitle (Prompt Font)', 'ภาษาพากย์ & ซับไตเติลอัตโนมัติ (Font: Prompt)') }}</summary>
       <div class="panel-body">
+        {% set auto_cues = sub_style.get('auto_cue_count', 0) %}
+        {% set sub_font_fam = sub_style.get('font_family', 'Prompt') or 'Prompt' %}
+        <div class="wx-toolbar" style="padding:8px 10px;border-radius:10px;background:var(--ios-input-bg);border:1px solid var(--ios-line);margin-bottom:12px">
+          <div class="row" style="gap:6px;flex-wrap:wrap;min-width:0">
+            <span class="badge green">Font: {{ sub_font_fam }}</span>
+            {% if auto_cues > 0 %}
+              <span class="badge" style="background:var(--ios-blue-soft);color:var(--ios-blue)">{{ auto_cues }} {{ L('cues synced', 'ช่วงซับซิงก์แล้ว') }}</span>
+            {% else %}
+              <span class="badge gray">{{ L('Auto Subtitle: Ready', 'ซับอัตโนมัติ: พร้อมสร้าง') }}</span>
+            {% endif %}
+          </div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <form method="post" action="/studio/episodes/{{ episode.id }}/auto-subtitle" style="margin:0">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="reburn" value="1">
+              <button class="btn-ios-primary btn-small" type="submit" {% if not scenes or is_busy %}disabled{% endif %}>{{ L('Auto Subtitle (Prompt)', 'สร้าง Auto Subtitle (Prompt)') }}</button>
+            </form>
+            <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ episode.id }}/auto-subtitles.srt" download>.srt</a>
+            <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ episode.id }}/subtitles.ass" download>.ass</a>
+          </div>
+        </div>
         <form method="post" action="/studio/episodes/{{ episode.id }}/subtitle-style">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <div class="grid-2">
@@ -451,7 +478,7 @@
             </div>
           </div>
           <div style="background:#0f172a;border-radius:10px;padding:12px;text-align:center;margin-bottom:10px">
-            <span style="font-size:{{ (sub_style.font_size * 0.34)|round|int }}px;color:{{ sub_style.primary_hex }};font-weight:{% if sub_style.bold %}700{% else %}500{% endif %};{% if sub_style.box %}background:rgba(0,0,0,0.65);padding:3px 10px;border-radius:6px;{% else %}text-shadow:0 2px 4px rgba(0,0,0,0.9);{% endif %}">ตัวอย่างซับไตเติล · Sample Subtitle</span>
+            <span style="font-family:'Prompt',sans-serif;font-size:{{ (sub_style.font_size * 0.34)|round|int }}px;color:{{ sub_style.primary_hex }};font-weight:{% if sub_style.bold %}700{% else %}500{% endif %};{% if sub_style.box %}background:rgba(0,0,0,0.65);padding:3px 10px;border-radius:6px;{% else %}text-shadow:0 2px 4px rgba(0,0,0,0.9);{% endif %}">ตัวอย่างซับไตเติล · Sample Subtitle (Prompt)</span>
           </div>
           <button class="btn-ios-primary btn-small" type="submit">บันทึกสไตล์ซับ &amp; ภาษา</button>
         </form>

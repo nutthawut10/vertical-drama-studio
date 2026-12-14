@@ -102,6 +102,9 @@
     {% for series in series_list %}
       <article class="ios-card">
         <a href="/studio/series/{{ series.id }}" style="color:inherit;text-decoration:none;display:block">
+          <div class="series-cover-thumb" style="position:relative;aspect-ratio:16 / 9;border-radius:10px;overflow:hidden;background:#0b0c12;border:1px solid var(--ios-line);margin-bottom:10px">
+            <img src="/studio/series/{{ series.id }}/cover/16x9?auto=1" alt="{{ series.title }} Cover" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.parentElement.style.display='none'">
+          </div>
           <div class="row" style="justify-content:space-between;gap:6px">
             <span class="badge">{{ genres.get(series.genre, series.genre) }}</span>
             <span class="tiny">{{ series.episodes|length }} {{ L('episodes', 'ตอน') }} · {{ series.default_aspect_ratio }}</span>

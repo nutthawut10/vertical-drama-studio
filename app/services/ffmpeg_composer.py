@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -7,6 +8,32 @@ from pathlib import Path
 from app.config import settings
 
 PALETTE = ("0x1C1C1E", "0x2C2C2E", "0x3A3A3C", "0x1D2A36", "0x2B241C", "0x243028")
+_SILENCE_START_RE = re.compile(r"silence_start:\s*([0-9.]+)")
+_SILENCE_END_RE = re.compile(r"silence_end:\s*([0-9.]+)")
+
+
+def subtitle_fonts_dir() -> Path:
+    """Always resolve the bundled app/static/fonts directory containing Prompt TTFs."""
+    local_dir = Path(__file__).resolve().parent.parent / "static" / "fonts"
+    if local_dir.is_dir():
+        return local_dir
+    return settings.font_path.parent
+
+
+def _primary_ttf_path() -> Path:
+    fonts_dir = subtitle_fonts_dir()
+    for candidate in ("Prompt-SemiBold.ttf", "Prompt-Regular.ttf", "Prompt-Bold.ttf"):
+        p = fonts_dir / candidate
+        if p.is_file():
+            return p
+    return settings.font_path
+
+
+def _ffmpeg_filter_path(path: Path) -> str:
+    """Escape and quote a path for FFmpeg libass filter options (safe with spaces and Windows drive letters)."""
+    s = path.resolve().as_posix()
+    s = s.replace("\\", "/").replace("'", "\\'").replace(":", "\\:")
+    return f"'{s}'"
 
 
 def ffmpeg_path() -> str:
@@ -53,7 +80,7 @@ def render_animatic(
     card = destination.with_suffix(".png")
     image = Image.new("RGB", (720, 1280), "#141820")
     draw = ImageDraw.Draw(image)
-    font_path = settings.font_path
+    font_path = _primary_ttf_path()
     title_font = ImageFont.truetype(str(font_path), 28) if font_path.exists() else ImageFont.load_default()
     name_font = ImageFont.truetype(str(font_path), 36) if font_path.exists() else ImageFont.load_default()
     body_font = ImageFont.truetype(str(font_path), 42) if font_path.exists() else ImageFont.load_default()
@@ -188,16 +215,28 @@ def _ass_for(
     bottom_margin: int,
     style: dict | None = None,
 ) -> str:
-    from app.services.subtitle_style import DEFAULT_STYLE, clean_subtitle_text, hex_to_ass
+    from app.services.subtitle_style import (
+        DEFAULT_FONT_FAMILY,
+        DEFAULT_STYLE,
+        clean_subtitle_text,
+        hex_to_ass,
+    )
 
     st = {**DEFAULT_STYLE, **(style or {})}
+    font_family = str(st.get("font_family") or DEFAULT_FONT_FAMILY).strip() or DEFAULT_FONT_FAMILY
     primary = hex_to_ass(st.get("primary_hex", "#FFFFFF"), "00")
-    outline_col = hex_to_ass(st.get("outline_hex", "#000000"), "20")
+    outline_col = hex_to_ass(st.get("outline_hex", "#000000"), "18")
     back_col = hex_to_ass("#000000", "70" if st.get("box") else "96")
     bold_flag = -1 if st.get("bold") else 0
     border_style = 3 if st.get("box") else 1
-    outline_w = int(st.get("outline") or 2)
-    shadow_w = 0 if st.get("box") else 1
+    try:
+        outline_w = max(0.0, float(st.get("outline") if st.get("outline") is not None else 2.5))
+    except (TypeError, ValueError):
+        outline_w = 2.5
+    try:
+        shadow_w = 0.0 if st.get("box") else max(0.0, float(st.get("shadow") if st.get("shadow") is not None else 1.2))
+    except (TypeError, ValueError):
+        shadow_w = 0.0 if st.get("box") else 1.2
     font_size = int(st.get("font_size") or 46)
     hide_speaker = bool(st.get("hide_speaker", True))
     max_cpl = 24 if height >= width else 38
@@ -225,12 +264,316 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Noto Sans Thai,{font_size},{primary},&H000000FF,{outline_col},{back_col},{bold_flag},0,0,0,100,100,0,0,{border_style},{outline_w},{shadow_w},2,64,64,{bottom_margin},1
+Style: Default,{font_family},{font_size},{primary},&H000000FF,{outline_col},{back_col},{bold_flag},0,0,0,100,100,0,0,{border_style},{outline_w:.1f},{shadow_w:.1f},2,64,64,{bottom_margin},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 {body}
 """
+
+
+def _srt_ts(seconds: float) -> str:
+    ms_total = max(0, int(round(seconds * 1000)))
+    ms = ms_total % 1000
+    s_total = ms_total // 1000
+    s = s_total % 60
+    m_total = s_total // 60
+    m = m_total % 60
+    h = m_total // 60
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def _srt_for(
+    lines: list[tuple[float, float, str]],
+    *,
+    max_chars_per_line: int = 24,
+    hide_speaker: bool = True,
+) -> str:
+    from app.services.subtitle_style import clean_subtitle_text
+
+    blocks: list[str] = []
+    idx = 1
+    for start, end, text in lines:
+        cleaned = clean_subtitle_text(text, hide_speaker=hide_speaker)
+        if not cleaned or not cleaned.strip(" .-–—…()[]"):
+            continue
+        wrapped = _wrap_subtitle_2lines(cleaned, max_chars_per_line=max_chars_per_line).replace("\\N", "\n")
+        blocks.append(f"{idx}\n{_srt_ts(start)} --> {_srt_ts(end)}\n{wrapped}\n")
+        idx += 1
+    return "\n".join(blocks)
+
+
+def detect_speech_segments(
+    media_path: Path | None,
+    duration_sec: float,
+    *,
+    noise_db: float = -34.0,
+    min_silence_sec: float = 0.28,
+) -> list[tuple[float, float]]:
+    """Detect active speech intervals in a scene audio/video clip using FFmpeg silencedetect."""
+    dur = max(0.0, float(duration_sec or 0.0))
+    if media_path is None or not media_path.is_file() or media_path.stat().st_size == 0 or dur <= 0.25:
+        return []
+    if not has_audio(media_path):
+        return []
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg_path(),
+                "-hide_banner",
+                "-nostats",
+                "-i",
+                str(media_path),
+                "-af",
+                f"silencedetect=noise={noise_db:.0f}dB:d={min_silence_sec:.2f}",
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=18,
+        )
+    except Exception:
+        return []
+
+    stderr = proc.stderr or ""
+    silences: list[tuple[float, float]] = []
+    cur_start: float | None = None
+    for line in stderr.splitlines():
+        ms = _SILENCE_START_RE.search(line)
+        if ms:
+            try:
+                cur_start = max(0.0, float(ms.group(1)))
+            except ValueError:
+                cur_start = None
+            continue
+        me = _SILENCE_END_RE.search(line)
+        if me:
+            try:
+                end_t = min(dur, float(me.group(1)))
+            except ValueError:
+                continue
+            start_t = 0.0 if cur_start is None else cur_start
+            if end_t > start_t:
+                silences.append((start_t, end_t))
+            cur_start = None
+    if cur_start is not None and cur_start < dur:
+        silences.append((cur_start, dur))
+
+    # Invert silence spans into speech spans
+    speech: list[tuple[float, float]] = []
+    pos = 0.0
+    for s_start, s_end in sorted(silences):
+        if s_start > pos + 0.16:
+            speech.append((pos, min(dur, s_start)))
+        pos = max(pos, s_end)
+    if dur > pos + 0.16:
+        speech.append((pos, dur))
+
+    # Merge very short gaps (< 0.15s) to avoid flickering subtitles mid-phrase
+    merged: list[tuple[float, float]] = []
+    for a, b in speech:
+        if merged and (a - merged[-1][1]) < 0.15:
+            merged[-1] = (merged[-1][0], b)
+        elif (b - a) >= 0.18:
+            merged.append((a, b))
+    return merged
+
+
+def _align_scene_cues(
+    text: str,
+    scene_offset: float,
+    scene_duration: float,
+    *,
+    audio_path: Path | None = None,
+    max_chars_per_line: int = 24,
+    hide_speaker: bool = True,
+) -> tuple[list[tuple[float, float, str]], bool]:
+    """Segment a scene's dialogue into timed 1-2 line cues aligned to speech activity."""
+    from app.services.subtitle_style import clean_subtitle_text, segment_dialogue_into_cues
+
+    cleaned = clean_subtitle_text(text or "", hide_speaker=hide_speaker)
+    if not cleaned or not cleaned.strip(" .-–—…()[]"):
+        return [], False
+
+    dur = max(0.8, float(scene_duration or 0.0))
+    chunks = segment_dialogue_into_cues(cleaned, max_chars_per_line=max_chars_per_line, max_lines=2)
+    if not chunks:
+        return [], False
+
+    speech_spans = detect_speech_segments(audio_path, dur)
+    audio_synced = bool(speech_spans)
+    if not speech_spans:
+        pad = min(0.15, dur * 0.08)
+        speech_spans = [(pad, max(pad + 0.6, dur - pad))]
+
+    # Map proportional character weights onto active speech spans so cues disappear cleanly during pauses
+    total_speech = sum(max(0.05, e - s) for s, e in speech_spans)
+    if total_speech <= 0.2:
+        speech_spans = [(0.1, max(0.7, dur - 0.1))]
+        total_speech = speech_spans[0][1] - speech_spans[0][0]
+
+    def _speech_pos_to_time(pos_sec: float) -> tuple[float, int]:
+        rem = max(0.0, min(pos_sec, total_speech))
+        for idx_sp, (s_start, s_end) in enumerate(speech_spans):
+            span = max(0.0, s_end - s_start)
+            if rem <= span + 1e-6:
+                return s_start + rem, idx_sp
+            rem -= span
+        return speech_spans[-1][1], len(speech_spans) - 1
+
+    weights = [max(1, len(c.replace(" ", ""))) for c in chunks]
+    total_weight = float(sum(weights))
+
+    cues: list[tuple[float, float, str]] = []
+    acc = 0.0
+    for idx, (chunk, w) in enumerate(zip(chunks, weights)):
+        start_pos = (acc / total_weight) * total_speech
+        acc += w
+        end_pos = (acc / total_weight) * total_speech
+        local_start, sp_start = _speech_pos_to_time(start_pos)
+        local_end, sp_end = _speech_pos_to_time(end_pos)
+        # Avoid holding a single cue across a silence gap between distinct speech spans
+        if sp_end > sp_start:
+            first_rem = max(0.0, speech_spans[sp_start][1] - local_start)
+            next_take = max(0.0, local_end - speech_spans[sp_end][0])
+            if first_rem >= next_take:
+                local_end = speech_spans[sp_start][1]
+            else:
+                local_start = speech_spans[sp_end][0]
+        # Keep cue cleanly bounded and readable
+        if local_end < local_start + 0.45:
+            local_end = min(dur, local_start + 0.45)
+        abs_start = scene_offset + local_start
+        abs_end = scene_offset + local_end
+        if cues and abs_start < cues[-1][1]:
+            abs_start = cues[-1][1]
+        if abs_end <= abs_start + 0.25:
+            abs_end = min(scene_offset + dur, abs_start + 0.45)
+        cues.append((round(abs_start, 3), round(abs_end, 3), chunk))
+    return cues, audio_synced
+
+
+def auto_generate_episode_subtitles(
+    series_id: int,
+    episode_id: int,
+    scenes: list[dict],
+    *,
+    size: tuple[int, int] = (1080, 1920),
+    subtitle_style: dict | None = None,
+) -> dict:
+    """Generate audio-synced Auto Subtitles (SRT + Prompt-styled ASS) for all scenes of an episode."""
+    from app.services.subtitle_style import (
+        DEFAULT_FONT_FAMILY,
+        DEFAULT_STYLE,
+        auto_subtitle_paths,
+        save_auto_subtitle_meta,
+    )
+
+    width, height = size
+    st = {**DEFAULT_STYLE, **(subtitle_style or {})}
+    font_family = str(st.get("font_family") or DEFAULT_FONT_FAMILY).strip() or DEFAULT_FONT_FAMILY
+    st["font_family"] = font_family
+    hide_speaker = bool(st.get("hide_speaker", True))
+    max_cpl = 24 if height >= width else 38
+
+    cues: list[tuple[float, float, str]] = []
+    cursor = 0.0
+    audio_synced_scenes = 0
+
+    for sc in scenes:
+        dialogue = str(sc.get("dialogue") or "")
+        clip_path = sc.get("clip_path")
+        audio_path = sc.get("audio_path")
+        clip_p = Path(clip_path) if clip_path else None
+        audio_p = Path(audio_path) if audio_path else None
+
+        measured = 0.0
+        if clip_p is not None and clip_p.is_file():
+            measured = probe_duration(clip_p)
+        if measured <= 0.3 and audio_p is not None and audio_p.is_file():
+            measured = probe_duration(audio_p)
+        fallback = float(sc.get("duration") or 4.0)
+        scene_dur = measured if measured > 0.3 else max(1.0, fallback)
+
+        # Prefer dedicated TTS audio for silencedetect, falling back to rendered clip audio
+        detect_src = audio_p if (audio_p is not None and audio_p.is_file()) else clip_p
+        scene_cues, synced = _align_scene_cues(
+            dialogue,
+            cursor,
+            scene_dur,
+            audio_path=detect_src,
+            max_chars_per_line=max_cpl,
+            hide_speaker=hide_speaker,
+        )
+        if synced:
+            audio_synced_scenes += 1
+        cues.extend(scene_cues)
+        cursor += scene_dur
+
+    srt_path, ass_path, _meta_path = auto_subtitle_paths(series_id, episode_id)
+    srt_path.parent.mkdir(parents=True, exist_ok=True)
+    margin = int(height * 0.24) if height >= width else int(height * 0.14)
+    srt_text = _srt_for(cues, max_chars_per_line=max_cpl, hide_speaker=hide_speaker)
+    ass_text = _ass_for(cues, width, height, margin, style=st)
+    srt_path.write_text(srt_text, encoding="utf-8")
+    ass_path.write_text(ass_text, encoding="utf-8")
+
+    meta = save_auto_subtitle_meta(
+        series_id,
+        episode_id,
+        cue_count=len(cues),
+        font_family=font_family,
+        audio_synced_scenes=audio_synced_scenes,
+        total_duration_sec=cursor,
+    )
+    return {
+        **meta,
+        "cues": cues,
+        "srt_path": srt_path,
+        "ass_path": ass_path,
+    }
+
+
+def reburn_subtitles_on_video(
+    src_video: Path,
+    ass_path: Path,
+    destination: Path,
+    *,
+    watermark_path: Path | None = None,
+) -> None:
+    """Fast (~5s) burn of a Prompt-styled ASS subtitle file onto an existing MP4."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fonts_dir = subtitle_fonts_dir()
+    ass_filter = f"ass=filename={_ffmpeg_filter_path(ass_path)}:fontsdir={_ffmpeg_filter_path(fonts_dir)}"
+    tmp = destination.with_suffix(".reburn.mp4")
+    has_wm = watermark_path is not None and watermark_path.is_file() and watermark_path.stat().st_size > 0
+    if has_wm:
+        fc = (
+            f"[0:v]{ass_filter}[vsub];"
+            f"[1:v]scale=132:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"
+            f"[vsub][wm]overlay=W-w-26:26[vout]"
+        )
+        _run(
+            [
+                ffmpeg_path(), "-y", "-i", str(src_video), "-i", str(watermark_path),
+                "-filter_complex", fc,
+                "-map", "[vout]", "-map", "0:a:0?",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:a", "copy", "-movflags", "+faststart", str(tmp),
+            ]
+        )
+    else:
+        _run(
+            [
+                ffmpeg_path(), "-y", "-i", str(src_video),
+                "-vf", ass_filter,
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:a", "copy", "-movflags", "+faststart", str(tmp),
+            ]
+        )
+    shutil.move(str(tmp), str(destination))
 
 
 def _ts(seconds: float) -> str:
@@ -289,28 +632,70 @@ def burn_master(
     merged = work / "merged.mp4"
     _run([ffmpeg_path(), "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(merged)])
     st = {**DEFAULT_STYLE, **(subtitle_style or {})}
+    st["font_family"] = str(st.get("font_family") or "Prompt").strip() or "Prompt"
     hide_speaker = bool(st.get("hide_speaker", True))
+    sub_enabled = bool(st.get("enabled", True))
+    max_cpl = 24 if height >= width else 38
     cursor = 0.0
     cues: list[tuple[float, float, str]] = []
-    for text, duration in zip(dialogues, real_durations):
-        spoken = clean_subtitle_text(text or "", hide_speaker=hide_speaker)
-        if spoken and spoken.strip(" .-–—…()[]"):
-            cues.append((cursor + 0.2, cursor + max(duration - 0.2, 0.8), spoken))
+    audio_synced_scenes = 0
+    for clip_file, text, duration in zip(scaled, dialogues, real_durations):
+        scene_cues, synced = _align_scene_cues(
+            text or "",
+            cursor,
+            duration,
+            audio_path=clip_file,
+            max_chars_per_line=max_cpl,
+            hide_speaker=hide_speaker,
+        )
+        if synced:
+            audio_synced_scenes += 1
+        cues.extend(scene_cues)
         cursor += duration
+    # Always persist Prompt-styled Auto Subtitles (SRT + ASS) alongside the master video
+    margin = int(height * 0.24) if height >= width else int(height * 0.14)
+    if cues:
+        try:
+            auto_srt = destination.parent / "episode_auto.srt"
+            auto_ass = destination.parent / "episode_auto.ass"
+            auto_srt.write_text(_srt_for(cues, max_chars_per_line=max_cpl, hide_speaker=hide_speaker), encoding="utf-8")
+            auto_ass.write_text(_ass_for(cues, width, height, margin, style=st), encoding="utf-8")
+            import json
+            from datetime import datetime, timezone
+
+            meta_path = destination.parent / ".subtitle_auto.json"
+            meta_path.write_text(
+                json.dumps(
+                    {
+                        "cue_count": len(cues),
+                        "font_family": st["font_family"],
+                        "audio_synced_scenes": audio_synced_scenes,
+                        "total_duration_sec": round(cursor, 2),
+                        "srt_exists": True,
+                        "ass_exists": True,
+                        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+    burn_cues = cues if sub_enabled else []
     has_wm = watermark_path is not None and watermark_path.is_file() and watermark_path.stat().st_size > 0
-    if not cues and not has_wm:
+    if not burn_cues and not has_wm:
         shutil.copyfile(merged, destination)
         shutil.rmtree(work, ignore_errors=True)
         return
-    fonts = settings.font_path.parent
+    fonts = subtitle_fonts_dir()
     ass_filter = ""
-    if cues:
+    if burn_cues:
         # Safe zone: keep subtitles cleanly above TikTok / Reels / FB bottom caption bar.
-        margin = int(height * 0.24) if height >= width else int(height * 0.14)
         ass = work / "subs.ass"
-        ass.write_text(_ass_for(cues, width, height, margin, style=st), encoding="utf-8")
-        ass_filter = f"ass={ass.as_posix()}:fontsdir={fonts.as_posix()}"
-    if has_wm and cues:
+        ass.write_text(_ass_for(burn_cues, width, height, margin, style=st), encoding="utf-8")
+        ass_filter = f"ass=filename={_ffmpeg_filter_path(ass)}:fontsdir={_ffmpeg_filter_path(fonts)}"
+    if has_wm and burn_cues:
         fc = (
             f"[0:v]{ass_filter}[vsub];"
             f"[1:v]scale=132:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"

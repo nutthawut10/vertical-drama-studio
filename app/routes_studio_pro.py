@@ -2327,3 +2327,168 @@ def delete_series_channel_logo(
         return RedirectResponse(f"/studio/series/{series.id}#channel-logo-card", status_code=303)
     finally:
         db.close()
+
+
+@router.post("/studio/series/{series_id}/generate-cover")
+def generate_series_cover_route(
+    request: Request,
+    series_id: int,
+    use_ai_bg: str = Form(""),
+    csrf: str = Form(""),
+):
+    """Auto-generate theatrical 9:16 + 16:9 series cover posters featuring ALL cast members."""
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+    from app.services.cover_generator import generate_series_covers
+
+    wants_json = "application/json" in (request.headers.get("accept") or "").lower()
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401) if wants_json else go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404) if wants_json else RedirectResponse("/studio", status_code=303)
+
+        gw_key = ""
+        if bool(use_ai_bg):
+            gw_row = (
+                db.query(ApiKey)
+                .filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway")
+                .one_or_none()
+            )
+            if gw_row:
+                gw_key = decrypt_secret(gw_row.encrypted_key)
+
+        try:
+            res = generate_series_covers(
+                series,
+                api_key=gw_key,
+                use_ai_bg=bool(use_ai_bg and gw_key),
+                ratios=("9x16", "16x9"),
+            )
+        except Exception as exc:
+            err_msg = f"สร้างปกซีรีส์ไม่สำเร็จ ({exc.__class__.__name__}: {str(exc)[:120]})"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": err_msg}, status_code=500)
+            flash(request, err_msg, "danger")
+            return RedirectResponse(f"/studio/series/{series.id}#series-cover-card", status_code=303)
+
+        ver = int(time.time())
+        url_9 = f"/studio/series/{series.id}/cover/9x16?v={ver}"
+        url_16 = f"/studio/series/{series.id}/cover/16x9?v={ver}"
+        if wants_json:
+            return JSONResponse({
+                "ok": True,
+                "series_id": series.id,
+                "cast_count": res["cast_count"],
+                "portrait_count": res["portrait_count"],
+                "ai_bg_used": res["ai_bg_used"],
+                "font": res["font"],
+                "version": ver,
+                "url_9x16": url_9,
+                "url_16x9": url_16,
+            })
+
+        bg_note = " · พื้นหลัง AI Cinema" if res["ai_bg_used"] else ""
+        flash(
+            request,
+            f"สร้างปกซีรีส์ 9:16 และ 16:9 เรียบร้อยแล้ว (รวมนักแสดงครบ {res['cast_count']} คน · ภาพจริง {res['portrait_count']} คน{bg_note})",
+            "ok",
+        )
+        return RedirectResponse(f"/studio/series/{series.id}?cover_v={ver}#series-cover-card", status_code=303)
+    finally:
+        db.close()
+
+
+@router.get("/studio/series/{series_id}/cover/{ratio}")
+def get_series_cover_image(
+    request: Request,
+    series_id: int,
+    ratio: str,
+    auto: str = "",
+    download: str = "",
+):
+    """Serve generated 9:16 or 16:9 series cover with cache-busting headers.
+
+    When `?auto=1` is passed and no cover exists yet, automatically generates both covers
+    if the series has characters with real portraits.
+    """
+    from app.main import _own_series, current_user, db_session
+    from app.services.cover_generator import (
+        generate_series_covers,
+        series_cover_path,
+        series_has_real_portraits,
+    )
+
+    norm = str(ratio or "").strip().lower()
+    if norm in ("9x16", "9:16", "vertical", "poster"):
+        norm = "9x16"
+    elif norm in ("16x9", "16:9", "landscape", "wide"):
+        norm = "16x9"
+    else:
+        return JSONResponse({"ok": False, "error": "invalid_ratio"}, status_code=400)
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+
+        path = series_cover_path(series.id, norm)
+        if not path.is_file() and auto == "1" and series_has_real_portraits(series):
+            try:
+                generate_series_covers(series, use_ai_bg=False, ratios=("9x16", "16x9"))
+            except Exception:
+                pass
+
+        if not path.is_file():
+            return JSONResponse({"ok": False, "error": "cover_not_generated"}, status_code=404)
+
+        st = path.stat()
+        headers = {
+            "Cache-Control": "no-cache, must-revalidate",
+            "ETag": f'"{int(st.st_mtime)}-{st.st_size}"',
+        }
+        if download == "1":
+            headers["Content-Disposition"] = f'attachment; filename="series_{series.id}_cover_{norm}.jpg"'
+        return FileResponse(str(path), media_type="image/jpeg", headers=headers)
+    finally:
+        db.close()
+
+
+@router.get("/studio/series/{series_id}/cover-status")
+def get_series_cover_status_route(request: Request, series_id: int):
+    """Return JSON cover availability & cast portrait counts for a series."""
+    from app.main import _own_series, current_user, db_session
+    from app.services.cover_generator import get_series_cover_status, resolve_character_portrait
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+        st = get_series_cover_status(series.id)
+        chars = list(series.characters)
+        p_cnt = sum(1 for c in chars if resolve_character_portrait(series.id, c) is not None)
+        ver = st["version"] or int(time.time())
+        return JSONResponse({
+            "ok": True,
+            "series_id": series.id,
+            "has_9x16": st["has_9x16"],
+            "has_16x9": st["has_16x9"],
+            "version": st["version"],
+            "cast_count": len(chars),
+            "portrait_count": p_cnt,
+            "url_9x16": f"/studio/series/{series.id}/cover/9x16?v={ver}" if st["has_9x16"] else "",
+            "url_16x9": f"/studio/series/{series.id}/cover/16x9?v={ver}" if st["has_16x9"] else "",
+        })
+    finally:
+        db.close()

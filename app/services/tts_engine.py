@@ -302,6 +302,9 @@ def _lang_for_voice(voice: str) -> str:
 
 _GEMINI_EMOTION_STYLE = {
     "neutral": "in a natural, conversational tone",
+    "cute": "brightly and sweetly, with warm playful charm",
+    "playful": "playfully and teasingly, with a light amused edge",
+    "sarcastic": "dryly and sarcastically, with a sharp smug undertone",
     "romantic": "softly and tenderly, with warmth",
     "sad": "sadly, with a trembling, heavy voice",
     "tense": "tensely, quick and controlled, with suppressed fear",
@@ -310,52 +313,233 @@ _GEMINI_EMOTION_STYLE = {
     "excited": "excitedly, bright and energetic",
 }
 
+_VOICE_VOCAL_ANCHORS: dict[str, str] = {
+    "google-leda": "adult Thai woman in her late 20s, warm clear medium-high voice, expressive natural Bangkok Thai accent",
+    "google-kore": "adult Thai woman in her late 20s, crisp poised mezzo-soprano voice, articulate Bangkok Thai accent",
+    "google-aoede": "adult Thai woman in her mid-20s, bright vibrant confident voice, natural Bangkok Thai accent",
+    "google-zephyr": "mature Thai woman in her 40s, soft warm gentle alto voice, graceful Bangkok Thai accent",
+    "google-charon": "adult Thai man in his early 30s, deep warm charismatic baritone voice, calm natural Bangkok Thai accent",
+    "google-fenrir": "adult Thai man in his early 30s, rich commanding low-mid male voice, sharp controlled Bangkok Thai accent",
+    "google-orus": "mature Thai man in his 40s-50s, resonant authoritative deep bass-baritone voice, measured Bangkok Thai accent",
+    "google-puck": "young adult Thai man in his mid-20s, clear warm energetic tenor voice, natural Bangkok Thai accent",
+    "th-female-lead": "adult Thai woman in her late 20s, warm clear medium-high voice, natural Bangkok Thai accent",
+    "th-female-rival": "adult Thai woman in her late 20s, crisp sharp cool mezzo voice, articulate Bangkok Thai accent",
+    "th-female-soft": "adult Thai woman in her mid-20s, gentle soft sweet voice, natural Bangkok Thai accent",
+    "th-male-lead": "adult Thai man in his early 30s, warm steady baritone voice, natural Bangkok Thai accent",
+    "th-male-patriarch": "mature Thai man in his 50s, deep authoritative low baritone voice, measured Bangkok Thai accent",
+    "th-male-rival": "adult Thai man in his early 30s, sharp sleek mid-low male voice, Bangkok Thai accent",
+    "th-th-premwadeeneural": "adult Thai woman in her late 20s, clear warm natural Bangkok Thai voice",
+    "th-th-niwatneural": "adult Thai man in his early 30s, clear steady baritone Bangkok Thai voice",
+    "en-us-jennyneural": "adult woman in her late 20s, warm clear natural American English voice",
+    "en-us-arianeural": "adult woman in her late 20s, expressive confident American English voice",
+    "en-us-guyneural": "adult man in his early 30s, warm steady baritone American English voice",
+    "en-us-andrewneural": "adult man in his mid-30s, calm resonant American English voice",
+}
 
-def _google_tts(api_key: str, text: str, voice: str, lang: str, emotion: str, destination: Path) -> bool:
-    """Gemini TTS (generativelanguage API) -> PCM 24kHz -> MP3. รับ style prompt ได้ จึงใส่อารมณ์ได้."""
+_GOOGLE_VOICE_MAP_BY_PERSONA: dict[str, str] = {
+    "th-female-lead": "google-kore",
+    "th-female-rival": "google-aoede",
+    "th-female-soft": "google-leda",
+    "th-male-lead": "google-charon",
+    "th-male-patriarch": "google-orus",
+    "th-male-rival": "google-fenrir",
+    "th-th-premwadeeneural": "google-kore",
+    "th-th-niwatneural": "google-charon",
+    "en-us-jennyneural": "google-kore",
+    "en-us-arianeural": "google-aoede",
+    "en-us-guyneural": "google-charon",
+    "en-us-andrewneural": "google-orus",
+}
+
+_EDGE_PERSONA_FROM_GOOGLE: dict[str, str] = {
+    "google-kore": "th-female-lead",
+    "google-aoede": "th-female-rival",
+    "google-leda": "th-female-soft",
+    "google-zephyr": "th-female-soft",
+    "google-charon": "th-male-lead",
+    "google-puck": "th-male-lead",
+    "google-orus": "th-male-patriarch",
+    "google-fenrir": "th-male-rival",
+}
+
+
+def is_male_voice_id(voice: str) -> bool:
+    low = str(voice or "").strip().lower()
+    return any(tok in low for tok in ("puck", "charon", "fenrir", "orus", "niwat", "-male-", "guy", "andrew"))
+
+
+def resolve_character_voice_id(
+    character,
+    *,
+    preferred_family: str = "google",
+    lang: str = "th",
+) -> str:
+    """Deterministically resolve a locked, gender-consistent voice_id for a character across all episodes."""
+    cur = str(getattr(character, "voice_id", "") or "").strip() if character is not None else ""
+    gender = _infer_gender(character) if character is not None else ("male" if is_male_voice_id(cur) else "female")
+    role = str(getattr(character, "role_type", "") or "").lower() if character is not None else ""
+    text = " ".join(
+        str(getattr(character, attr, "") or "")
+        for attr in ("appearance_prompt", "name", "role_type")
+    ) if character is not None else ""
+    is_older = bool(_OLDER_HINTS.search(text))
+
+    if cur:
+        # Preserve explicit valid voice_id unless language requires English mapping
+        if lang == "en" and cur.lower().startswith("th-"):
+            return "en-US-GuyNeural" if (is_male_voice_id(cur) or gender == "male") else "en-US-JennyNeural"
+        return cur
+
+    if lang == "en":
+        return "en-US-GuyNeural" if gender == "male" else "en-US-JennyNeural"
+
+    if preferred_family == "edge":
+        if gender == "male":
+            if is_older:
+                return "th-male-patriarch"
+            if "antag" in role or "rival" in role or "villain" in role:
+                return "th-male-rival"
+            return "th-male-lead"
+        if "antag" in role or "rival" in role or "villain" in role:
+            return "th-female-rival"
+        if "support" in role:
+            return "th-female-soft"
+        return "th-female-lead"
+
+    # Default: Google Gemini voice family (matches assign_distinct_voices)
+    if gender == "male":
+        if is_older:
+            return "google-orus"
+        if "antag" in role or "rival" in role or "villain" in role:
+            return "google-fenrir"
+        if "protag" in role or "lead" in role:
+            return "google-charon"
+        return "google-puck"
+    if "antag" in role or "rival" in role or "villain" in role:
+        return "google-aoede"
+    if "protag" in role or "lead" in role:
+        return "google-kore"
+    return "google-leda"
+
+
+def _google_voice_for(voice: str, character_gender: str = "") -> str:
+    v = str(voice or "").strip()
+    low = v.lower()
+    if low.startswith("google-"):
+        return low
+    if low in _GOOGLE_VOICE_MAP_BY_PERSONA:
+        return _GOOGLE_VOICE_MAP_BY_PERSONA[low]
+    if is_male_voice_id(low) or character_gender.lower() == "male":
+        return "google-charon"
+    return "google-kore"
+
+
+def build_character_vocal_anchor(
+    voice: str,
+    *,
+    character_name: str = "",
+    character_gender: str = "",
+    character_role: str = "",
+    lang: str = "th",
+) -> str:
+    """Build a deterministic per-character vocal anchor injected BEFORE emotion cues so the speaker voice never drifts."""
+    low = str(voice or "").strip().lower()
+    base = _VOICE_VOCAL_ANCHORS.get(low, "")
+    if not base:
+        is_male = (character_gender.lower() == "male") or is_male_voice_id(low)
+        if lang == "en":
+            base = (
+                "adult man in his early 30s, steady natural American English baritone voice"
+                if is_male
+                else "adult woman in her late 20s, clear warm natural American English voice"
+            )
+        else:
+            base = (
+                "adult Thai man in his early 30s, steady warm baritone voice, clear Bangkok Thai accent"
+                if is_male
+                else "adult Thai woman in her late 20s, clear warm medium-high voice, natural Bangkok Thai accent"
+            )
+    name_tag = f" ({character_name.strip()[:32]})" if (character_name or "").strip() else ""
+    return (
+        f"VOICE IDENTITY LOCK{name_tag}: {base}. "
+        "Keep the exact same speaker voice, age, pitch register, timbre, and accent across every line; vary ONLY emotional delivery"
+    )
+
+
+def _build_locked_style_hint(voice_anchor: str, emotion: str, raw_cue: str = "") -> str:
+    emo_style = _GEMINI_EMOTION_STYLE.get((emotion or "neutral").lower(), _GEMINI_EMOTION_STYLE["neutral"])
+    cue = (raw_cue or "").strip()[:60]
+    delivery = f"{emo_style} ({cue})" if cue else emo_style
+    if voice_anchor:
+        return f"{voice_anchor}. Emotional delivery: {delivery}"
+    return f"Emotional delivery: {delivery}"
+
+
+def _google_tts(
+    api_key: str,
+    text: str,
+    voice: str,
+    lang: str,
+    emotion: str,
+    destination: Path,
+    *,
+    voice_anchor: str = "",
+    raw_cue: str = "",
+) -> bool:
+    """Gemini TTS (generativelanguage API) -> PCM 24kHz -> MP3. ล็อก vocal anchor ของตัวละครก่อนใส่อารมณ์เพื่อให้เสียงเหมือนกันทุกฉาก."""
     import base64
 
     ffmpeg = shutil.which("ffmpeg")
     if not api_key.strip() or not ffmpeg:
         return False
     name = (voice.split("-", 1)[1] if "-" in voice else "kore").capitalize()
-    style = _GEMINI_EMOTION_STYLE.get(emotion, _GEMINI_EMOTION_STYLE["neutral"])
+    locked_style = _build_locked_style_hint(voice_anchor, emotion, raw_cue)
     language = "Thai" if lang == "th" else "English"
-    prompt = f"Say the following {language} line like a real actor in a live-action drama, {style}. Natural pauses, no reading-aloud tone: {text}"
+    prompt = (
+        f"{locked_style}. "
+        f"Speak the following {language} drama dialogue naturally like a real live-action actor with natural breath pauses, "
+        f"never sounding robotic or changing speaker identity: {text}"
+    )
     for model in ("gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"):
-        try:
-            r = httpx.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "responseModalities": ["AUDIO"],
-                        "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": name}}},
-                    },
-                },
-                timeout=90,
-            )
-            if r.status_code != 200:
-                continue
-            parts = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])
-            b64 = (parts[0].get("inlineData") or {}).get("data")
-            if not b64:
-                continue
-            pcm = destination.with_suffix(".g.pcm")
-            pcm.write_bytes(base64.b64decode(b64))
+        for attempt in range(2):
             try:
-                subprocess.run(
-                    [ffmpeg, "-y", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(pcm),
-                     "-c:a", "libmp3lame", "-b:a", "160k", str(destination)],
-                    check=True, capture_output=True, timeout=90,
+                r = httpx.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"},
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {
+                            "responseModalities": ["AUDIO"],
+                            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": name}}},
+                        },
+                    },
+                    timeout=90,
                 )
-            finally:
-                pcm.unlink(missing_ok=True)
-            if destination.exists() and destination.stat().st_size > 0:
-                return True
-        except Exception:
-            continue
+                if r.status_code != 200:
+                    if r.status_code >= 500 or r.status_code == 429:
+                        time.sleep(1.2 * (attempt + 1))
+                        continue
+                    break
+                parts = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])
+                b64 = (parts[0].get("inlineData") or {}).get("data")
+                if not b64:
+                    continue
+                pcm = destination.with_suffix(".g.pcm")
+                pcm.write_bytes(base64.b64decode(b64))
+                try:
+                    subprocess.run(
+                        [ffmpeg, "-y", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(pcm),
+                         "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", str(destination)],
+                        check=True, capture_output=True, timeout=90,
+                    )
+                finally:
+                    pcm.unlink(missing_ok=True)
+                if destination.exists() and destination.stat().st_size > 0:
+                    return True
+            except Exception:
+                if attempt == 0:
+                    time.sleep(1.2)
+                continue
     return False
 
 
@@ -419,7 +603,7 @@ def _gateway_tts(
         return False
     payload: dict[str, object] = {"input": text, "language": lang, "speed": speed, "emotion": emotion}
     if style_hint:
-        payload["style_hint"] = style_hint[:120]
+        payload["style_hint"] = style_hint[:360]
     if voice:
         payload["voice"] = voice
     if provider:
@@ -435,16 +619,28 @@ def _gateway_tts(
                 payload["ref_text"] = voice_ref_text.strip()[:400]
         except Exception:
             pass
-    try:
-        r = httpx.post(
-            f"{origin.rstrip('/')}/v1/audio/speech",
-            headers={"Authorization": f"Bearer {key.strip()}"},
-            json=payload,
-            timeout=300,
-        )
-    except httpx.HTTPError:
+    r = None
+    for attempt in range(2):
+        try:
+            r = httpx.post(
+                f"{origin.rstrip('/')}/v1/audio/speech",
+                headers={"Authorization": f"Bearer {key.strip()}"},
+                json=payload,
+                timeout=300,
+            )
+        except httpx.HTTPError:
+            if attempt == 0:
+                time.sleep(1.5)
+                continue
+            return False
+        if r.status_code == 200 and r.content:
+            break
+        if r.status_code >= 500 or r.status_code == 429:
+            if attempt == 0:
+                time.sleep(1.5)
+                continue
         return False
-    if r.status_code != 200 or not r.content:
+    if r is None or r.status_code != 200 or not r.content:
         return False
     if meta_out is not None:
         meta_out["model"] = str(r.headers.get("X-TTS-Model") or r.headers.get("x-tts-model") or "").strip()
@@ -459,7 +655,7 @@ def _gateway_tts(
     wav = destination.with_suffix(".gw.wav")
     wav.write_bytes(r.content)
     try:
-        subprocess.run([ffmpeg, "-y", "-i", str(wav), "-ar", "24000", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "160k", str(destination)],
+        subprocess.run([ffmpeg, "-y", "-i", str(wav), "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", str(destination)],
                        check=True, capture_output=True, timeout=90)
     except Exception:
         return False
@@ -473,8 +669,11 @@ def direct_voice_with_llm(
     ai_gateway_key: str,
     origin: str = "https://ai.nutthawut.dev",
     language: str = "th",
+    *,
+    character_gender: str = "",
+    character_name: str = "",
 ) -> tuple[str, str, str, str]:
-    """ใช้ LLM บน ai.nutthawut.dev ปรับบทพูดให้เป็นธรรมชาติแบบคนจริง (ไทยค่าเริ่มต้น / อังกฤษ) พร้อมกำหนดอารมณ์."""
+    """ใช้ LLM บน ai.nutthawut.dev กำหนดอารมณ์และจังหวะการพูด (คงคำพูดต้นฉบับและเพศตัวละครไว้ 100% เพื่อไม่ให้โทนภาษาเปลี่ยนไปมา)."""
     cue_emo = _extract_cue_emotion(text)
     raw = _spoken_text(text)
     if not raw:
@@ -483,26 +682,32 @@ def direct_voice_with_llm(
         emo = cue_emo or "neutral"
         r0, p0 = _EMOTION_PROSODY.get(emo, ("+0%", "+0Hz"))
         return raw, emo, r0, p0
+    gender_hint = (
+        f"Speaker: {character_name or 'character'} ({character_gender or 'unspecified'}). "
+        if (character_name or character_gender)
+        else ""
+    )
     if language == "en":
         system_prompt = (
-            "You are a film voice director. Translate (if Thai) or polish the dialogue into natural, "
-            "emotional spoken English suitable for a live-action vertical drama (preserve exact meaning, "
-            "no character name prefix). Add brief breath pauses with '...' where dramatic. "
+            f"You are a film voice director. {gender_hint}"
+            "Keep the exact meaning and speaker register (do NOT change character personality or add random filler words). "
+            "Translate only if input is Thai, otherwise keep original wording with subtle '...' breath pauses. "
             "Respond with JSON only: "
             '{"spoken": str, "emotion": "neutral|romantic|sad|tense|angry|whisper|excited", '
             '"rate": "-10%", "pitch": "-2Hz"}'
         )
     else:
         system_prompt = (
-            "คุณเป็นผู้กำกับเสียงพากย์ซีรีส์ไทยระดับมืออาชีพ ปรับประโยคให้เป็นภาษาพูดธรรมชาติเหมือนคนจริงพูด "
-            "ใช้คำลงท้าย/คำเชื่อมแบบคนจริง (นะ, ค่ะ, ครับ, เอ่อ, แล้วก็) เท่าที่เข้ากับอารมณ์ ตัดภาษาเขียนที่แข็งออก "
-            "(ห้ามเปลี่ยนความหมาย ห้ามใส่ชื่อตัวละคร ห้ามยาวกว่าเดิมเกิน 20%) แทรกจังหวะหยุดหายใจด้วย '...' หรือ ',' ตามอารมณ์ "
-            "เลือกอารมณ์ให้ตรงบริบท และปรับ rate/pitch ให้ละเอียด ไม่เกินช่วง -20%..+15% และ -8Hz..+8Hz "
+            f"คุณเป็นผู้กำกับเสียงพากย์ซีรีส์ไทยระดับมืออาชีพ {gender_hint}"
+            "กฎเหล็ก: คงคำพูดภาษาไทยต้นฉบับและระดับภาษา/คำลงท้ายของตัวละครเดิมไว้ 100% "
+            "(ห้ามเปลี่ยนคำว่า ค่ะ/ครับ/ฉัน/ผม/แก ห้ามเติมคำสร้อยใหม่ที่ไม่จำเป็น ห้ามเปลี่ยนบุคลิกตัวละคร) "
+            "อนุญาตให้ใส่แค่จังหวะหยุดหายใจ '...' หรือ ',' เล็กน้อยและเลือกอารมณ์/rate/pitch ให้ตรงบริบท "
+            "ไม่เกินช่วง -16%..+12% และ -6Hz..+6Hz "
             "ตอบเป็น JSON เท่านั้น: "
             '{"spoken": str, "emotion": "neutral|romantic|sad|tense|angry|whisper|excited", '
-            '"rate": "-14%", "pitch": "-4Hz"}'
+            '"rate": "-10%", "pitch": "-2Hz"}'
         )
-    for model_name in ("gemini-3-flash-preview", "gemini-2.5-flash", "openai/gpt-oss-120b", "auto"):
+    for model_name in ("gemini-2.5-flash", "gemini-3-flash-preview", "openai/gpt-oss-120b", "auto"):
         try:
             r = httpx.post(
                 f"{origin.rstrip('/')}/v1/chat/completions",
@@ -516,7 +721,7 @@ def direct_voice_with_llm(
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": raw[:600]},
                     ],
-                    "temperature": 0.5,
+                    "temperature": 0.15,
                     "max_tokens": 500,
                 },
                 timeout=25,
@@ -529,7 +734,17 @@ def direct_voice_with_llm(
             if not match:
                 continue
             data = json.loads(match.group(0))
-            spoken = _spoken_text(str(data.get("spoken") or raw)) or raw
+            cand = _spoken_text(str(data.get("spoken") or raw)) or raw
+            # For Thai, preserve original wording if LLM drifted >25% in length or flipped polite gender particles
+            if language == "th":
+                len_ratio = len(cand) / max(1, len(raw))
+                flipped_gender = (
+                    (character_gender == "female" and "ครับ" in cand and "ครับ" not in raw)
+                    or (character_gender == "male" and ("ค่ะ" in cand or "คะ" in cand) and ("ค่ะ" not in raw and "คะ" not in raw))
+                )
+                spoken = raw if (flipped_gender or len_ratio < 0.78 or len_ratio > 1.22) else cand
+            else:
+                spoken = cand
             emotion = cue_emo or str(data.get("emotion") or "neutral").lower()
             if emotion not in _EMOTION_PROSODY:
                 emotion = "neutral"
@@ -582,25 +797,52 @@ def _eleven_voice(voice: str) -> str:
     return _ELEVEN_VOICE_MAP["google-leda"]
 
 
-def _elevenlabs(api_key: str, text: str, voice: str, destination: Path, *, model_id: str = "eleven_multilingual_v2") -> bool:
+def _elevenlabs(
+    api_key: str,
+    text: str,
+    voice: str,
+    destination: Path,
+    *,
+    model_id: str = "eleven_multilingual_v2",
+    emotion: str = "neutral",
+) -> bool:
     mid = model_id if model_id in ("eleven_multilingual_v2", "eleven_flash_v2_5") else "eleven_multilingual_v2"
-    try:
-        response = httpx.post(
-            f"https://api.elevenlabs.io/v1/text-to-speech/{_eleven_voice(voice)}",
-            headers={"xi-api-key": api_key, "Content-Type": "application/json"},
-            json={
-                "text": text,
-                "model_id": mid,
-                "voice_settings": {"stability": 0.42, "similarity_boost": 0.80, "style": 0.35},
-            },
-            timeout=60,
-        )
-    except httpx.HTTPError:
+    emo = (emotion or "neutral").lower()
+    # Keep stability >= 0.54 and similarity_boost=0.85 so speaker timbre stays locked across scenes
+    # while allowing controlled emotional variation via style.
+    style_val = 0.36 if emo in ("angry", "excited", "sad", "tense") else (0.20 if emo == "whisper" else 0.26)
+    stability_val = 0.54 if emo in ("angry", "excited", "sad") else 0.62
+    for attempt in range(2):
+        try:
+            response = httpx.post(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{_eleven_voice(voice)}",
+                headers={"xi-api-key": api_key, "Content-Type": "application/json"},
+                json={
+                    "text": text,
+                    "model_id": mid,
+                    "voice_settings": {
+                        "stability": stability_val,
+                        "similarity_boost": 0.85,
+                        "style": style_val,
+                        "use_speaker_boost": True,
+                    },
+                },
+                timeout=60,
+            )
+        except httpx.HTTPError:
+            if attempt == 0:
+                time.sleep(1.5)
+                continue
+            return False
+        if response.status_code == 200 and response.content:
+            destination.write_bytes(response.content)
+            return destination.stat().st_size > 0
+        if response.status_code >= 500 or response.status_code == 429:
+            if attempt == 0:
+                time.sleep(1.5)
+                continue
         return False
-    if response.status_code != 200 or not response.content:
-        return False
-    destination.write_bytes(response.content)
-    return destination.stat().st_size > 0
+    return False
 
 
 async def _edge_save(text: str, voice: str, destination: Path, rate: str = "+0%", pitch: str = "+0Hz") -> None:
@@ -615,17 +857,45 @@ async def _edge_save(text: str, voice: str, destination: Path, rate: str = "+0%"
     await communicate.save(str(destination))
 
 
-def _normalize_neural_voice(destination: Path) -> None:
-    """Clean studio loudness normalization ONLY for Google Gemini 2.5 neural voices (zero metallic echo/muffling)."""
+def _measure_volume_db(ffmpeg: str, path: Path) -> tuple[float | None, float | None]:
+    try:
+        res = subprocess.run(
+            [ffmpeg, "-i", str(path), "-af", "volumedetect", "-f", "null", "-"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        m_mean = re.search(r"mean_volume:\s*([-0-9.]+)", res.stderr or "")
+        m_max = re.search(r"max_volume:\s*([-0-9.]+)", res.stderr or "")
+        return (
+            float(m_mean.group(1)) if m_mean else None,
+            float(m_max.group(1)) if m_max else None,
+        )
+    except Exception:
+        return None, None
+
+
+def _normalize_neural_voice(destination: Path, *, emotion: str = "neutral") -> None:
+    """Consistent broadcast vocal polish for all neural TTS voices:
+    highpass=85Hz + gentle broadcast compressor + loudnorm (-16 LUFS / TP -1.5 / LRA 9) + 44100 Hz stereo,
+    plus a short-clip safety gain guard so brief exclamations (<2.5s) never drop to -34 dB.
+    """
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg or not destination.is_file() or destination.stat().st_size == 0:
         return
     tmp = destination.with_suffix(".norm.mp3")
+    target_lufs = -18 if (emotion or "").lower() == "whisper" else -16
+    af = (
+        "highpass=f=85,"
+        "acompressor=threshold=-18dB:ratio=2.4:attack=12:release=140:makeup=1.5,"
+        f"loudnorm=I={target_lufs}:TP=-1.5:LRA=9"
+    )
     try:
         subprocess.run(
             [
                 ffmpeg, "-y", "-i", str(destination),
-                "-af", "highpass=f=70,loudnorm=I=-16:TP=-1.5:LRA=11",
+                "-af", af,
+                "-ar", "44100", "-ac", "2",
                 "-c:a", "libmp3lame", "-b:a", "192k", str(tmp),
             ],
             check=True,
@@ -637,6 +907,32 @@ def _normalize_neural_voice(destination: Path) -> None:
             shutil.move(str(tmp), str(destination))
     except Exception:
         tmp.unlink(missing_ok=True)
+        return
+
+    # Short-clip / quiet-gasp safety guard: FFmpeg single-pass loudnorm can under-normalize
+    # clips < 3s (e.g. a 1.8s gasp ending up at -34 dB). Boost cleanly with a -1.5dB limiter.
+    mean_db, max_db = _measure_volume_db(ffmpeg, destination)
+    if mean_db is not None and max_db is not None and mean_db < -23.0 and max_db > -50.0 and max_db < -4.0:
+        desired_boost = min(14.0, (-17.5 - mean_db), (-2.0 - max_db))
+        if desired_boost >= 2.0:
+            tmp2 = destination.with_suffix(".boost.mp3")
+            try:
+                subprocess.run(
+                    [
+                        ffmpeg, "-y", "-i", str(destination),
+                        "-af", f"volume={desired_boost:.1f}dB,alimiter=limit=0.84:attack=5:release=50",
+                        "-ar", "44100", "-ac", "2",
+                        "-c:a", "libmp3lame", "-b:a", "192k", str(tmp2),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                if tmp2.is_file() and tmp2.stat().st_size > 0:
+                    shutil.move(str(tmp2), str(destination))
+            except Exception:
+                tmp2.unlink(missing_ok=True)
 
 
 def _master_voice(
@@ -675,20 +971,20 @@ def _master_voice(
 
     filters.extend([
         "adelay=110|110",
-        "highpass=f=80",
+        "highpass=f=85",
         "equalizer=f=320:t=q:w=1.2:g=-1.4",
         "equalizer=f=3100:t=q:w=1.4:g=1.8",
         # Soft de-esser ลดเสียง ส/ซ/ช ที่แหลมแบบสังเคราะห์
         "equalizer=f=7200:t=q:w=2.0:g=-2.8",
         # Subtle cinema room early reflections ให้เสียงอยู่ในฉากจริง ไม่แห้งเหมือนหุ่นยนต์
         "aecho=0.92:0.88:18|34:0.08|0.04",
-        "acompressor=threshold=-20dB:ratio=2.8:attack=15:release=180",
-        f"loudnorm=I={target_lufs}:TP=-1.5:LRA=11",
+        "acompressor=threshold=-18dB:ratio=2.4:attack=12:release=140:makeup=1.5",
+        f"loudnorm=I={target_lufs}:TP=-1.5:LRA=9",
     ])
     af = ",".join(filters)
     try:
         subprocess.run(
-            [ffmpeg, "-y", "-i", str(destination), "-af", af, "-c:a", "libmp3lame", "-b:a", "192k", str(tmp)],
+            [ffmpeg, "-y", "-i", str(destination), "-af", af, "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", str(tmp)],
             check=True,
             capture_output=True,
             text=True,
@@ -821,11 +1117,15 @@ def _resolve_voice_target(voice_target: str, tts_model: str) -> str:
     }.get(tm, "")
 
 
-def _edge_fallback_voice(voice: str, lang: str) -> str:
+def _edge_fallback_voice(voice: str, lang: str, character_gender: str = "") -> str:
     v = str(voice or "").strip()
     low = v.lower()
+    if low in _EDGE_PERSONA_FROM_GOOGLE:
+        if lang == "en":
+            return "en-US-GuyNeural" if is_male_voice_id(low) else "en-US-JennyNeural"
+        return _EDGE_PERSONA_FROM_GOOGLE[low]
     if low.startswith(("google-", "gateway-")) or not v:
-        is_male = any(k in low for k in ("puck", "charon", "fenrir", "orus", "male", "niwat", "guy", "andrew"))
+        is_male = is_male_voice_id(low) or (character_gender.lower() == "male")
         if lang == "en":
             return "en-US-GuyNeural" if is_male else "en-US-JennyNeural"
         return "th-male-lead" if is_male else "th-female-lead"
@@ -844,8 +1144,13 @@ def synthesize(
     voice_ref_text: str = "",
     tts_model: str = "",
     voice_target: str = "",
+    *,
+    character_name: str = "",
+    character_gender: str = "",
+    character_role: str = "",
+    locked_provider: str = "",
 ) -> str:
-    """สร้างไฟล์เสียงพากย์แบบธรรมชาติด้วย LLM Voice Director + Audio Mastering (รองรับ voice_target แยกอิสระ)."""
+    """สร้างไฟล์เสียงพากย์แบบธรรมชาติด้วย Per-Character Vocal Anchor + Broadcast Mastering (ล็อกเสียงตัวละครให้เหมือนกันทุกฉากทุกตอน)."""
     raw_spoken = _spoken_text(text)
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not raw_spoken:
@@ -853,26 +1158,60 @@ def synthesize(
 
     lang = _lang_for_voice(voice)
     raw_cue = _extract_raw_cue(text)
-    spoken, emotion, rate, pitch = direct_voice_with_llm(text, ai_gateway_key, ai_gateway_url, language=lang)
+    eff_gender = (character_gender or "").strip().lower() or ("male" if is_male_voice_id(voice) else "female")
+    spoken, emotion, rate, pitch = direct_voice_with_llm(
+        text,
+        ai_gateway_key,
+        ai_gateway_url,
+        language=lang,
+        character_gender=eff_gender,
+        character_name=character_name,
+    )
     tm = (tts_model or "").strip().lower()
     vt = _resolve_voice_target(voice_target, tm)
+    # If caller passed an episode-locked provider (from scene 1), map it to voice_target so
+    # subsequent scenes in the same episode stay locked to the exact same TTS provider.
+    lp = (locked_provider or "").strip().lower()
+    if lp:
+        lp_vt = {
+            "elevenlabs-v2": "elevenlabs_v2",
+            "elevenlabs": "elevenlabs_v2",
+            "elevenlabs-flash": "elevenlabs_flash",
+            "gateway-qwen3": "qwen3_vast",
+            "google-gemini": "gemini_pro",
+            "gateway-f5": "colab_f5",
+            "gateway-mms": "colab_f5",
+        }.get(lp, "")
+        if lp_vt:
+            vt = lp_vt
+
     has_sample = bool(voice_sample_path is not None and voice_sample_path.is_file())
     gw_key = (ai_gateway_key or "").strip()
+    vocal_anchor = build_character_vocal_anchor(
+        voice,
+        character_name=character_name,
+        character_gender=eff_gender,
+        character_role=character_role,
+        lang=lang,
+    )
+    locked_style_hint = _build_locked_style_hint(vocal_anchor, emotion, raw_cue)
 
     # 1. Per-task Voice Target routing (elevenlabs_v2 | elevenlabs_flash | qwen3_vast | gemini_pro | colab_f5)
     gw_meta: dict[str, str] = {}
     if vt in ("elevenlabs_v2", "elevenlabs_flash"):
         el_model = "eleven_flash_v2_5" if vt == "elevenlabs_flash" else "eleven_multilingual_v2"
         lbl = "elevenlabs-flash" if vt == "elevenlabs_flash" else "elevenlabs-v2"
-        if eleven_key.strip() and _elevenlabs(eleven_key.strip(), spoken, voice, destination, model_id=el_model):
-            _normalize_neural_voice(destination)
+        if eleven_key.strip() and _elevenlabs(
+            eleven_key.strip(), spoken, voice, destination, model_id=el_model, emotion=emotion
+        ):
+            _normalize_neural_voice(destination, emotion=emotion)
             return lbl
         if gw_key and _gateway_tts(
             spoken, lang, gw_key, ai_gateway_url, destination,
-            emotion=emotion, voice=voice, provider="elevenlabs", model=el_model, style_hint=raw_cue,
+            emotion=emotion, voice=voice, provider="elevenlabs", model=el_model, style_hint=locked_style_hint,
             meta_out=gw_meta,
         ):
-            _normalize_neural_voice(destination)
+            _normalize_neural_voice(destination, emotion=emotion)
             return _classify_gateway_tts_header(gw_meta.get("model", ""), gw_meta.get("provider", ""), lbl)
 
     elif vt == "qwen3_vast" and gw_key:
@@ -882,26 +1221,27 @@ def synthesize(
             target_backend="vast",
             voice_sample_path=voice_sample_path if has_sample else None,
             voice_ref_text=voice_ref_text,
-            style_hint=raw_cue,
+            style_hint=locked_style_hint,
             meta_out=gw_meta,
         ):
-            _normalize_neural_voice(destination)
+            _normalize_neural_voice(destination, emotion=emotion)
             return _classify_gateway_tts_header(gw_meta.get("model", ""), gw_meta.get("provider", ""), "gateway-qwen3")
 
     elif vt == "gemini_pro":
-        g_voice = voice if str(voice or "").startswith("google-") else (
-            "google-charon" if any(k in str(voice or "").lower() for k in ("niwat", "male", "guy", "andrew")) else "google-kore"
-        )
-        if google_key.strip() and _google_tts(google_key, spoken, g_voice, lang, emotion, destination):
-            _normalize_neural_voice(destination)
+        g_voice = _google_voice_for(voice, eff_gender)
+        if google_key.strip() and _google_tts(
+            google_key, spoken, g_voice, lang, emotion, destination,
+            voice_anchor=vocal_anchor, raw_cue=raw_cue,
+        ):
+            _normalize_neural_voice(destination, emotion=emotion)
             return "google-gemini"
         if gw_key and _gateway_tts(
             spoken, lang, gw_key, ai_gateway_url, destination,
             emotion=emotion, voice=g_voice, provider="google",
-            model="gemini-2.5-pro-preview-tts", style_hint=raw_cue,
+            model="gemini-2.5-pro-preview-tts", style_hint=locked_style_hint,
             meta_out=gw_meta,
         ):
-            _normalize_neural_voice(destination)
+            _normalize_neural_voice(destination, emotion=emotion)
             return _classify_gateway_tts_header(gw_meta.get("model", ""), gw_meta.get("provider", ""), "google-gemini")
 
     elif vt == "colab_f5" and gw_key:
@@ -909,7 +1249,7 @@ def synthesize(
             spoken, lang, gw_key, ai_gateway_url, destination,
             emotion=emotion, voice=voice, provider="colab", target_backend="colab",
             voice_sample_path=voice_sample_path if has_sample else None,
-            voice_ref_text=voice_ref_text, style_hint=raw_cue,
+            voice_ref_text=voice_ref_text, style_hint=locked_style_hint,
             meta_out=gw_meta,
         ):
             _master_voice(destination, emotion=emotion)
@@ -918,19 +1258,20 @@ def synthesize(
 
     # 2. Reliable secondary fallback: Google Gemini TTS (direct or AI Gateway)
     if str(voice or "").startswith("google-") or (vt and vt != "gemini_pro"):
-        g_voice = voice if str(voice or "").startswith("google-") else (
-            "google-charon" if any(k in str(voice or "").lower() for k in ("niwat", "male", "guy", "andrew", "puck", "charon", "fenrir", "orus")) else "google-kore"
-        )
-        if google_key.strip() and _google_tts(google_key, spoken, g_voice, lang, emotion, destination):
-            _normalize_neural_voice(destination)
+        g_voice = _google_voice_for(voice, eff_gender)
+        if google_key.strip() and _google_tts(
+            google_key, spoken, g_voice, lang, emotion, destination,
+            voice_anchor=vocal_anchor, raw_cue=raw_cue,
+        ):
+            _normalize_neural_voice(destination, emotion=emotion)
             return "google-gemini"
         if gw_key and _gateway_tts(
             spoken, lang, gw_key, ai_gateway_url, destination,
             emotion=emotion, voice=g_voice, provider="google",
-            model=tm if "gemini" in tm else "", style_hint=raw_cue,
+            model=tm if "gemini" in tm else "", style_hint=locked_style_hint,
             meta_out=gw_meta,
         ):
-            _normalize_neural_voice(destination)
+            _normalize_neural_voice(destination, emotion=emotion)
             return _classify_gateway_tts_header(gw_meta.get("model", ""), gw_meta.get("provider", ""), "google-gemini")
 
     # 3. Character-level gateway-clone / gateway-th / gateway-en fallback
@@ -940,6 +1281,7 @@ def synthesize(
             emotion=emotion, target_backend="colab",
             voice_sample_path=voice_sample_path if has_sample else None,
             voice_ref_text=voice_ref_text,
+            style_hint=locked_style_hint,
             meta_out=gw_meta,
         ):
             _master_voice(destination, emotion=emotion)
@@ -949,12 +1291,12 @@ def synthesize(
     # 4. Direct ElevenLabs key fallback if user has one saved
     if vt not in ("elevenlabs_v2", "elevenlabs_flash") and eleven_key.strip():
         el_m = tm if tm.startswith("eleven_") else "eleven_multilingual_v2"
-        if _elevenlabs(eleven_key.strip(), spoken, voice, destination, model_id=el_m):
-            _normalize_neural_voice(destination)
+        if _elevenlabs(eleven_key.strip(), spoken, voice, destination, model_id=el_m, emotion=emotion):
+            _normalize_neural_voice(destination, emotion=emotion)
             return "elevenlabs-flash" if el_m == "eleven_flash_v2_5" else "elevenlabs-v2"
 
     # 5. Zero-failure local Edge-TTS fallback (always sanitize non-Edge voice names!)
-    persona_id = _edge_fallback_voice(voice, lang)
+    persona_id = _edge_fallback_voice(voice, lang, character_gender=eff_gender)
     persona = VOICE_PERSONAS.get(persona_id)
     edge_voice = str(persona["base_voice"]) if persona else (persona_id or "th-TH-PremwadeeNeural")
     eff_rate = _clamp_rate(f"{_num(rate) + int(persona['rate_delta']):+d}%") if persona else rate
