@@ -30,7 +30,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 from app.config import settings
 from app.services.bgm_engine import BGM_MOODS, mix_bgm_ducking
 from app.services.character_sheet import is_real_portrait, list_character_refs, portrait_path_for
-from app.services.ffmpeg_composer import mix_voice, probe_duration, stitch_shots_crossfade
+from app.services.ffmpeg_composer import mix_voice, probe_duration
 from app.services.tts_engine import synthesize
 
 _ACTIVE_LOCKS: dict[int, threading.Lock] = {}
@@ -488,6 +488,38 @@ def _trim_scene_clip(src_mp4: Path, dest_mp4: Path, duration_s: float, size: tup
     )
 
 
+def _concat_segments_fast(segments: list[Path], dest: Path) -> None:
+    """Fast normalized concat for trailer segments (each segment already has fade-in/out)."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ไม่พบ ffmpeg บนเซิร์ฟเวอร์")
+    lst = dest.parent / "concat_list.txt"
+    lst.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in segments), encoding="utf-8")
+    # Try stream-copy first (instant); fallback to fast single-pass re-encode if codecs differ
+    try:
+        subprocess.run(
+            [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(dest)],
+            check=True,
+            capture_output=True,
+            timeout=60,
+        )
+        if dest.is_file() and dest.stat().st_size > 10_000:
+            return
+    except Exception:
+        pass
+    subprocess.run(
+        [
+            ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "160k", "-movflags", "+faststart",
+            str(dest),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=180,
+    )
+
+
 def _render_16x9_widescreen(src_9x16: Path, dest_16x9: Path) -> None:
     """Create a 16:9 widescreen cinema version (blurred ambient sidebars + sharp center frame)."""
     ffmpeg = shutil.which("ffmpeg")
@@ -942,7 +974,7 @@ def generate_series_trailer_sync(
         _write_status(series_id, "running", 82, "กำลังรวมคลิปทั้งหมดและมิกซ์เพลง BGM (Auto-Ducking)...")
         tdir = trailer_dir(series_id)
         raw_master = work_dir / "trailer_raw_9x16.mp4"
-        stitch_shots_crossfade(segments, raw_master, fade_sec=0.30)
+        _concat_segments_fast(segments, raw_master)
 
         final_9x16 = tdir / "trailer_9x16.mp4"
         mood = bgm_mood if bgm_mood in BGM_MOODS else "revenge"
