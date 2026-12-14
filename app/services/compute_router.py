@@ -1,11 +1,14 @@
-"""Compute Engine Router, Multi-Server Cluster & Unified Model Lock for Drama Studio.
+"""Compute Engine Router, 4-Stage Production Pipeline & Vast-Primary / Colab-Offload Controller.
 
-Lets the user run on separate GPU servers, split queues/scenes across both servers
-simultaneously, and lock the exact same LLM / Video / TTS model profile across all nodes:
-- `auto`: Smart routing (Vast.ai A100/H100 if online -> Colab Pro+ fallback)
-- `split`: Multi-Server Cluster (runs Colab Pro+ and Vast.ai simultaneously, splitting scenes & queue)
-- `colab`: Colab Pro+ GPU (`colab-video-ads`)
-- `vast`: Dedicated Vast.ai GPU Cloud via `https://ai.nutthawut.dev/#vast`
+Production SS-Grade Pipeline (Vast.ai Primary A100 80GB / RTX 5090 32GB + Colab Pro+ Helper):
+1. Character Keyframe: FLUX.1-dev + PuLID / FaceID
+2. Motion (Video Gen): LTX-2.5 (22B) or Wan 2.2 (I2V-14B)
+3. Voice & Lip-Sync:   ElevenLabs (Multilingual v2 / Flash v2.5) or Qwen3-TTS + LatentSync / Wan-Animate-2
+4. Post-Processing:    SeedVR2 or Real-ESRGAN (1080p–4K)
+
+Smart Offload:
+- Vast.ai (Primary): Hero close-ups, dialogue scenes, Face-Lock, Lip-Sync, SeedVR2/Real-ESRGAN 4K upscale
+- Colab Pro+ (Helper): B-roll, wide establishing shots, transitions, non-dialogue cutaways
 """
 from __future__ import annotations
 
@@ -18,7 +21,22 @@ import httpx
 
 from app.config import settings
 
-VALID_BACKENDS = ("auto", "split", "colab", "vast")
+VALID_BACKENDS = ("auto", "split", "vast", "colab")
+
+KEYFRAME_ENGINE_CHOICES: tuple[tuple[str, str], ...] = (
+    ("flux1-dev-pulid", "FLUX.1-dev + PuLID (Cinema Face Lock)"),
+    ("flux1-dev-faceid", "FLUX.1-dev + FaceID (Portrait Lock)"),
+    ("off", "Use Uploaded Character Portrait Only"),
+)
+VALID_KEYFRAME_ENGINES = {k for k, _ in KEYFRAME_ENGINE_CHOICES}
+
+VIDEO_MODEL_CHOICES: tuple[tuple[str, str], ...] = (
+    ("ltx-2.5-22b", "LTX-2.5 (22B) — Primary Cinema Motion (Vast.ai A100/5090)"),
+    ("wan2.2-i2v-14b", "Wan 2.2 (I2V-14B) — Face-Locked Character Motion"),
+    ("wan2.1-i2v-14b-720p", "Wan 2.1 (I2V-14B 720P)"),
+    ("ltx-video-0.9.7", "LTX-Video 0.9.7 (Colab L4 Helper)"),
+)
+VALID_VIDEO_MODELS = {k for k, _ in VIDEO_MODEL_CHOICES}
 
 LLM_MODEL_CHOICES: tuple[tuple[str, str], ...] = (
     ("gemini-3-flash-preview", "Gemini 3 Flash Preview (Recommended · Thai Drama)"),
@@ -29,28 +47,71 @@ LLM_MODEL_CHOICES: tuple[tuple[str, str], ...] = (
 )
 VALID_LLM_MODELS = {k for k, _ in LLM_MODEL_CHOICES}
 
-VIDEO_MODEL_CHOICES: tuple[tuple[str, str], ...] = (
-    ("wan2.1-i2v-14b-720p", "Wan2.1 I2V 14B 720P (Production · Face Lock)"),
-    ("wan2.1-t2v-14b", "Wan2.1 T2V 14B (Cinema Text-to-Video)"),
-    ("ltx-video-0.9.7", "LTX-Video 0.9.7 (Fast High-Motion)"),
-    ("wan2.1-t2v-1.3b", "Wan2.1 1.3B (Fast Draft / L4)"),
-)
-VALID_VIDEO_MODELS = {k for k, _ in VIDEO_MODEL_CHOICES}
-
 TTS_MODEL_CHOICES: tuple[tuple[str, str], ...] = (
-    ("gemini-2.5-pro-preview-tts", "Gemini 2.5 Pro TTS (Expressive Thai Acting)"),
+    ("eleven_multilingual_v2", "ElevenLabs Multilingual v2 (Thai Cinema Voice)"),
+    ("eleven_flash_v2_5", "ElevenLabs Flash v2.5 (Fast Expressive Thai)"),
+    ("qwen3-tts", "Qwen3-TTS (Vast.ai GPU Voice Clone)"),
+    ("gemini-2.5-pro-preview-tts", "Gemini 2.5 Pro TTS (Google AI)"),
     ("gemini-2.5-flash-preview-tts", "Gemini 2.5 Flash TTS (Fast)"),
 )
 VALID_TTS_MODELS = {k for k, _ in TTS_MODEL_CHOICES}
 
+LIPSYNC_ENGINE_CHOICES: tuple[tuple[str, str], ...] = (
+    ("latentsync", "LatentSync (Cinema Lip-Sync · Vast.ai)"),
+    ("wan-animate-2", "Wan-Animate-2 (Full Face + Lip Animation)"),
+    ("off", "Off (Skip Lip-Sync)"),
+)
+VALID_LIPSYNC_ENGINES = {k for k, _ in LIPSYNC_ENGINE_CHOICES}
+
+UPSCALE_ENGINE_CHOICES: tuple[tuple[str, str], ...] = (
+    ("seedvr2", "SeedVR2 (Skin & Hair Detail 1080p–4K)"),
+    ("realesrgan", "Real-ESRGAN (Crisp 1080p–4K)"),
+    ("off", "Off (Native 1080p FFmpeg Grade)"),
+)
+VALID_UPSCALE_ENGINES = {k for k, _ in UPSCALE_ENGINE_CHOICES}
+
+UPSCALE_RES_CHOICES: tuple[tuple[str, str], ...] = (
+    ("1080p", "1080p Full HD (Fast)"),
+    ("4k", "4K UHD (Production Master)"),
+)
+VALID_UPSCALE_RES = {k for k, _ in UPSCALE_RES_CHOICES}
+
 _VAST_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+_BROLL_HINTS = (
+    "establishing", "wide shot", "aerial", "drone", "skyline", "cityscape",
+    "exterior", "building", "hallway", "empty room", "rain on window",
+    "b-roll", "cutaway", "insert shot", "clock", "car driving", "street",
+    "landscape", "sunset", "transition", "panning across", "rooftop view",
+)
+
+
+def classify_scene_server(
+    *,
+    visual_prompt: str = "",
+    dialogue_text: str = "",
+    camera_movement: str = "",
+    has_character_ref: bool = False,
+) -> tuple[str, str]:
+    """Smart Vast-Primary / Colab-Offload classifier.
+
+    Returns (target_backend, reason):
+    - `"vast"`: Hero character close-ups, dialogue/lip-sync scenes, face-locked acting
+    - `"colab"`: Establishing shots, wide/aerial B-roll, cutaways, non-dialogue transitions
+    """
+    dlg = (dialogue_text or "").strip()
+    hay = f"{visual_prompt or ''} {camera_movement or ''}".lower()
+    if not dlg:
+        return "colab", "Offload B-roll / No-dialogue"
+    if any(k in hay for k in _BROLL_HINTS) and not any(w in hay for w in ("close-up", "closeup", "portrait", "face", "eyes")):
+        return "colab", "Offload Establishing / Wide"
+    if has_character_ref or len(dlg) >= 12:
+        return "vast", "Hero Face-Lock + Lip-Sync"
+    return "vast", "Primary Cinema Scene"
 
 
 def parse_render_task_id(task_id: str | None) -> tuple[bool, str, str]:
-    """Parse RenderJob.celery_task_id -> (is_local, quality, target_backend_override).
-
-    Supports both legacy `'colab-gpu:a100_cinema'` and cluster `'colab-gpu:a100_cinema@vast'`.
-    """
+    """Parse RenderJob.celery_task_id -> (is_local, quality, target_backend_override)."""
     raw = str(task_id or "").strip()
     if raw == "local-preview":
         return True, "fast", "local"
@@ -82,10 +143,15 @@ def _prefs_path(user_id: int) -> Path:
 
 def load_compute_prefs(user_id: int | None) -> dict[str, Any]:
     default = {
-        "backend": "auto",
+        "backend": "split",
+        "keyframe_engine": "flux1-dev-pulid",
+        "video_model": "ltx-2.5-22b",
         "llm_model": "gemini-3-flash-preview",
-        "video_model": "wan2.1-i2v-14b-720p",
-        "tts_model": "gemini-2.5-pro-preview-tts",
+        "tts_model": "eleven_multilingual_v2",
+        "lipsync_engine": "latentsync",
+        "upscale_engine": "seedvr2",
+        "upscale_res": "1080p",
+        "colab_offload": True,
         "upscale_4k": False,
     }
     if not user_id:
@@ -95,25 +161,27 @@ def load_compute_prefs(user_id: int | None) -> dict[str, Any]:
         return default
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-        backend = str(data.get("backend") or "auto").strip().lower()
-        if backend not in VALID_BACKENDS:
-            backend = "auto"
-        llm_m = str(data.get("llm_model") or default["llm_model"]).strip()
-        if llm_m not in VALID_LLM_MODELS:
-            llm_m = default["llm_model"]
-        vid_m = str(data.get("video_model") or default["video_model"]).strip()
-        if vid_m not in VALID_VIDEO_MODELS:
-            vid_m = default["video_model"]
-        tts_m = str(data.get("tts_model") or default["tts_model"]).strip()
-        if tts_m not in VALID_TTS_MODELS:
-            tts_m = default["tts_model"]
-        return {
-            "backend": backend,
-            "llm_model": llm_m,
-            "video_model": vid_m,
-            "tts_model": tts_m,
-            "upscale_4k": bool(data.get("upscale_4k", False)),
-        }
+        out = dict(default)
+        if str(data.get("backend") or "").strip().lower() in VALID_BACKENDS:
+            out["backend"] = str(data["backend"]).strip().lower()
+        if str(data.get("keyframe_engine") or "").strip() in VALID_KEYFRAME_ENGINES:
+            out["keyframe_engine"] = str(data["keyframe_engine"]).strip()
+        if str(data.get("video_model") or "").strip() in VALID_VIDEO_MODELS:
+            out["video_model"] = str(data["video_model"]).strip()
+        if str(data.get("llm_model") or "").strip() in VALID_LLM_MODELS:
+            out["llm_model"] = str(data["llm_model"]).strip()
+        if str(data.get("tts_model") or "").strip() in VALID_TTS_MODELS:
+            out["tts_model"] = str(data["tts_model"]).strip()
+        if str(data.get("lipsync_engine") or "").strip() in VALID_LIPSYNC_ENGINES:
+            out["lipsync_engine"] = str(data["lipsync_engine"]).strip()
+        if str(data.get("upscale_engine") or "").strip() in VALID_UPSCALE_ENGINES:
+            out["upscale_engine"] = str(data["upscale_engine"]).strip()
+        if str(data.get("upscale_res") or "").strip() in VALID_UPSCALE_RES:
+            out["upscale_res"] = str(data["upscale_res"]).strip()
+        if "colab_offload" in data:
+            out["colab_offload"] = bool(data["colab_offload"])
+        out["upscale_4k"] = out["upscale_res"] == "4k"
+        return out
     except Exception:
         return default
 
@@ -122,30 +190,35 @@ def save_compute_prefs(
     user_id: int,
     backend: str | None = None,
     *,
-    llm_model: str | None = None,
+    keyframe_engine: str | None = None,
     video_model: str | None = None,
+    llm_model: str | None = None,
     tts_model: str | None = None,
-    upscale_4k: bool | None = None,
+    lipsync_engine: str | None = None,
+    upscale_engine: str | None = None,
+    upscale_res: str | None = None,
+    colab_offload: bool | None = None,
 ) -> dict[str, Any]:
     cur = load_compute_prefs(user_id)
-    if backend is not None:
-        b = str(backend).strip().lower()
-        if b in VALID_BACKENDS:
-            cur["backend"] = b
-    if llm_model is not None:
-        lm = str(llm_model).strip()
-        if lm in VALID_LLM_MODELS:
-            cur["llm_model"] = lm
-    if video_model is not None:
-        vm = str(video_model).strip()
-        if vm in VALID_VIDEO_MODELS:
-            cur["video_model"] = vm
-    if tts_model is not None:
-        tm = str(tts_model).strip()
-        if tm in VALID_TTS_MODELS:
-            cur["tts_model"] = tm
-    if upscale_4k is not None:
-        cur["upscale_4k"] = bool(upscale_4k)
+    if backend is not None and str(backend).strip().lower() in VALID_BACKENDS:
+        cur["backend"] = str(backend).strip().lower()
+    if keyframe_engine is not None and str(keyframe_engine).strip() in VALID_KEYFRAME_ENGINES:
+        cur["keyframe_engine"] = str(keyframe_engine).strip()
+    if video_model is not None and str(video_model).strip() in VALID_VIDEO_MODELS:
+        cur["video_model"] = str(video_model).strip()
+    if llm_model is not None and str(llm_model).strip() in VALID_LLM_MODELS:
+        cur["llm_model"] = str(llm_model).strip()
+    if tts_model is not None and str(tts_model).strip() in VALID_TTS_MODELS:
+        cur["tts_model"] = str(tts_model).strip()
+    if lipsync_engine is not None and str(lipsync_engine).strip() in VALID_LIPSYNC_ENGINES:
+        cur["lipsync_engine"] = str(lipsync_engine).strip()
+    if upscale_engine is not None and str(upscale_engine).strip() in VALID_UPSCALE_ENGINES:
+        cur["upscale_engine"] = str(upscale_engine).strip()
+    if upscale_res is not None and str(upscale_res).strip() in VALID_UPSCALE_RES:
+        cur["upscale_res"] = str(upscale_res).strip()
+    if colab_offload is not None:
+        cur["colab_offload"] = bool(colab_offload)
+    cur["upscale_4k"] = cur["upscale_res"] == "4k"
     _prefs_path(user_id).write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
     return cur
 

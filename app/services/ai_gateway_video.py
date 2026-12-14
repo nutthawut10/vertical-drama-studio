@@ -231,6 +231,10 @@ def _generate_single_shot(
     quality: str = "ss_cinema",
     target_backend: str = "auto",
     video_model: str = "",
+    keyframe_engine: str = "flux1-dev-pulid",
+    lipsync_engine: str = "latentsync",
+    upscale_engine: str = "seedvr2",
+    upscale_res: str = "1080p",
     cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[bool, str, str, bool]:
     """คืน (ok, message, job_id, retryable)."""
@@ -239,12 +243,16 @@ def _generate_single_shot(
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     num_frames = snap_wan_frames(duration_sec)
     locked_model = (video_model or "").strip() or (
-        "wan2.1-i2v-14b-720p" if (reference_image_b64 and quality == "a100_cinema")
-        else ("ltx-video-i2v" if reference_image_b64 else "wan2.1-t2v-1.3b")
+        "ltx-2.5-22b" if quality == "a100_cinema"
+        else ("wan2.2-i2v-14b" if reference_image_b64 else "ltx-video-0.9.7")
     )
     payload: dict[str, object] = {
         "model": locked_model,
         "video_model": locked_model,
+        "keyframe_engine": keyframe_engine or "flux1-dev-pulid",
+        "lipsync_engine": lipsync_engine or "latentsync",
+        "upscale_engine": upscale_engine or "seedvr2",
+        "upscale_res": upscale_res or "1080p",
         "quality": quality,
         "prompt": prompt,
         "aspect_ratio": aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1"} else "9:16",
@@ -376,6 +384,10 @@ def try_generate_colab_video(
     chain_frames: bool = True,
     target_backend: str = "auto",
     video_model: str = "",
+    keyframe_engine: str = "flux1-dev-pulid",
+    lipsync_engine: str = "latentsync",
+    upscale_engine: str = "seedvr2",
+    upscale_res: str = "1080p",
 ) -> tuple[bool, str]:
     """สร้างวิดีโอระดับ Production ผ่าน ai.nutthawut.dev: I2V, Multi-shot ต่อเนื่อง, Seed lock, Shot resume และ Color grade ครั้งเดียว."""
     api_key = api_key.strip()
@@ -428,6 +440,10 @@ def try_generate_colab_video(
                 quality=quality,
                 target_backend=target_backend,
                 video_model=video_model,
+                keyframe_engine=keyframe_engine,
+                lipsync_engine=lipsync_engine,
+                upscale_engine=upscale_engine,
+                upscale_res=upscale_res,
                 cancel_check=cancel_check,
             )
             if ok or not retryable:
@@ -505,6 +521,10 @@ def try_generate_colab_video(
                     cancel_check=cancel_check,
                     target_backend=target_backend,
                     video_model=video_model,
+                    keyframe_engine=keyframe_engine,
+                    lipsync_engine=lipsync_engine,
+                    upscale_engine=upscale_engine,
+                    upscale_res=upscale_res,
                 )
                 if ok or not retryable:
                     break

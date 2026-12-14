@@ -92,8 +92,12 @@ from app.services.subtitle_style import (
     save_episode_subtitle_style,
 )
 from app.services.compute_router import (
+    KEYFRAME_ENGINE_CHOICES,
+    LIPSYNC_ENGINE_CHOICES,
     LLM_MODEL_CHOICES,
     TTS_MODEL_CHOICES,
+    UPSCALE_ENGINE_CHOICES,
+    UPSCALE_RES_CHOICES,
     VIDEO_MODEL_CHOICES,
     fetch_vast_status,
     format_render_task_id,
@@ -935,6 +939,10 @@ def dashboard(request: Request):
             llm_model_choices=LLM_MODEL_CHOICES,
             video_model_choices=VIDEO_MODEL_CHOICES,
             tts_model_choices=TTS_MODEL_CHOICES,
+            keyframe_engine_choices=KEYFRAME_ENGINE_CHOICES,
+            lipsync_engine_choices=LIPSYNC_ENGINE_CHOICES,
+            upscale_engine_choices=UPSCALE_ENGINE_CHOICES,
+            upscale_res_choices=UPSCALE_RES_CHOICES,
             platforms=PLATFORM_LABELS,
             disk_info=disk_usage_summary(),
         )
@@ -992,6 +1000,10 @@ def vault_page(request: Request):
             llm_model_choices=LLM_MODEL_CHOICES,
             video_model_choices=VIDEO_MODEL_CHOICES,
             tts_model_choices=TTS_MODEL_CHOICES,
+            keyframe_engine_choices=KEYFRAME_ENGINE_CHOICES,
+            lipsync_engine_choices=LIPSYNC_ENGINE_CHOICES,
+            upscale_engine_choices=UPSCALE_ENGINE_CHOICES,
+            upscale_res_choices=UPSCALE_RES_CHOICES,
             notify_cfg=load_notify_settings(user.id),
         )
     finally:

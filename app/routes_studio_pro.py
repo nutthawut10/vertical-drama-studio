@@ -1246,13 +1246,18 @@ def export_series_bible_markdown(request: Request, series_id: int):
 def save_compute_backend_route(
     request: Request,
     backend: str = Form(""),
-    llm_model: str = Form(""),
+    keyframe_engine: str = Form(""),
     video_model: str = Form(""),
+    llm_model: str = Form(""),
     tts_model: str = Form(""),
+    lipsync_engine: str = Form(""),
+    upscale_engine: str = Form(""),
+    upscale_res: str = Form(""),
+    colab_offload: str = Form(""),
     back: str = Form("/dashboard"),
     csrf: str = Form(""),
 ):
-    """บันทึกการเลือกเครื่องประมวลผลวิดีโอ (Auto / Split Cluster / Colab Pro+ / Vast.ai) และล็อกโมเดล LLM/Video/TTS ให้เหมือนกันทั้ง 2 เครื่อง."""
+    """บันทึกโหมด GPU (Auto / Split Vast+Colab / Vast.ai / Colab) และสูตร Production Pipeline 4 ขั้นตอน."""
     from app.i18n import safe_redirect_target
     from app.main import check_csrf, current_user, db_session, flash, go_login
     from app.services.compute_router import save_compute_prefs
@@ -1263,12 +1268,21 @@ def save_compute_backend_route(
         user = current_user(request, db)
         if user is None:
             return go_login()
+        is_pipeline_form = bool(
+            keyframe_engine.strip() or video_model.strip() or llm_model.strip()
+            or tts_model.strip() or lipsync_engine.strip() or upscale_engine.strip() or upscale_res.strip()
+        )
         saved = save_compute_prefs(
             user.id,
             backend=backend.strip() or None,
-            llm_model=llm_model.strip() or None,
+            keyframe_engine=keyframe_engine.strip() or None,
             video_model=video_model.strip() or None,
+            llm_model=llm_model.strip() or None,
             tts_model=tts_model.strip() or None,
+            lipsync_engine=lipsync_engine.strip() or None,
+            upscale_engine=upscale_engine.strip() or None,
+            upscale_res=upscale_res.strip() or None,
+            colab_offload=(colab_offload.strip() in ("1", "true", "on")) if is_pipeline_form else None,
         )
         try:
             from app.routes_render import _LIVE_CACHE_LOCK, _LIVE_STATUS_CACHE
@@ -1277,15 +1291,15 @@ def save_compute_backend_route(
         except Exception:
             pass
         labels = {
-            "auto": "Auto (Vast.ai หากออนไลน์ → Colab Pro+)",
-            "split": "Split Cluster (แบ่งงาน 2 เครื่องพร้อมกัน: Colab + Vast.ai)",
+            "auto": "Auto (Vast.ai หลัก → Colab สำรอง)",
+            "split": "Vast.ai หลัก + Colab ช่วยแบ่งเบา (Smart Offload)",
             "colab": "Colab Pro+ (colab-video-ads)",
-            "vast": "Vast.ai GPU Cloud (A100/H100)",
+            "vast": "Vast.ai GPU Cloud (A100/RTX 5090)",
         }
-        if llm_model.strip() or video_model.strip() or tts_model.strip():
+        if is_pipeline_form:
             flash(
                 request,
-                f"ล็อกโมเดลทั้ง 2 เซิร์ฟเวอร์แล้ว: Video={saved['video_model']} · LLM={saved['llm_model']} · TTS={saved['tts_model']}",
+                f"บันทึก Production Pipeline แล้ว: {saved['keyframe_engine']} → {saved['video_model']} → {saved['tts_model']} + {saved['lipsync_engine']} → {saved['upscale_engine']} ({saved['upscale_res']})",
                 "ok",
             )
         else:

@@ -628,8 +628,14 @@ def _render_scenes(job_id: int) -> None:
 
         run_local, run_quality, job_backend_override = parse_render_task_id(run_mode)
         c_prefs = load_compute_prefs(series.user_id)
-        effective_backend = job_backend_override or str(c_prefs.get("backend") or "auto")
-        locked_video_model = str(c_prefs.get("video_model") or "wan2.1-i2v-14b-720p")
+        effective_backend = job_backend_override or str(c_prefs.get("backend") or "split")
+        locked_video_model = str(c_prefs.get("video_model") or "ltx-2.5-22b")
+        locked_tts_model = str(c_prefs.get("tts_model") or "eleven_multilingual_v2")
+        locked_keyframe = str(c_prefs.get("keyframe_engine") or "flux1-dev-pulid")
+        locked_lipsync = str(c_prefs.get("lipsync_engine") or "latentsync")
+        locked_upscale = str(c_prefs.get("upscale_engine") or "seedvr2")
+        locked_upscale_res = str(c_prefs.get("upscale_res") or "1080p")
+        colab_offload_on = bool(c_prefs.get("colab_offload", True))
         run_sub = load_episode_subtitle_style(series.id, episode.id)
         audio_cfg = load_episode_audio_settings(series.id, episode.id)
         try:
@@ -672,6 +678,12 @@ def _render_scenes(job_id: int) -> None:
                 wf_nodes=_wf_nodes,
                 wf_locs_map=_wf_locs_map,
                 locked_video_model=locked_video_model,
+                locked_tts_model=locked_tts_model,
+                locked_keyframe=locked_keyframe,
+                locked_lipsync=locked_lipsync,
+                locked_upscale=locked_upscale,
+                locked_upscale_res=locked_upscale_res,
+                colab_offload_on=colab_offload_on,
             )
             return
 
@@ -733,6 +745,7 @@ def _render_scenes(job_id: int) -> None:
                 google_key=secrets.get("gemini", ""),
                 voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
                 voice_ref_text=sample_txt,
+                tts_model=locked_tts_model,
             )
             voiced_ok = spoken.startswith(("edge-tts", "google", "gateway-")) or spoken == "elevenlabs"
             _check_cancel(job_id, force=True)
@@ -793,6 +806,10 @@ def _render_scenes(job_id: int) -> None:
                     chain_frames=use_chain,
                     target_backend=effective_backend,
                     video_model=locked_video_model,
+                    keyframe_engine=locked_keyframe,
+                    lipsync_engine=locked_lipsync,
+                    upscale_engine=locked_upscale,
+                    upscale_res=locked_upscale_res,
                 )
                 if ok and ref_slot_used:
                     note = f"{note} · ref:{ref_slot_used}"
@@ -828,7 +845,7 @@ def _render_scenes(job_id: int) -> None:
             if voiced.is_file():
                 archive_clip_version(series.id, episode.id, scene.id, voiced)
             mix_voice(raw, audio if voiced_ok else None, voiced)
-            if audio_cfg.get("lip_sync", False) and voiced_ok and not local_only and secrets.get("ai_gateway"):
+            if (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) and voiced_ok and not local_only and secrets.get("ai_gateway"):
                 try:
                     import base64 as _b64
 
@@ -838,6 +855,7 @@ def _render_scenes(job_id: int) -> None:
                         json={
                             "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
                             "audio_base64": _b64.b64encode(audio.read_bytes()).decode("ascii"),
+                            "engine": locked_lipsync if locked_lipsync != "off" else "latentsync",
                         },
                         timeout=300,
                     )
@@ -845,7 +863,28 @@ def _render_scenes(job_id: int) -> None:
                         _ld = _lr.json() or {}
                         if _ld.get("applied") and _ld.get("video_base64"):
                             voiced.write_bytes(_b64.b64decode(_ld["video_base64"]))
-                            note = f"{note} · Lip-Sync"
+                            note = f"{note} · {locked_lipsync}"
+                except Exception:
+                    pass
+            if locked_upscale != "off" and not local_only and secrets.get("ai_gateway"):
+                try:
+                    import base64 as _b64
+
+                    _ur = httpx.post(
+                        f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/upscale",
+                        headers={"Authorization": f"Bearer {secrets['ai_gateway'].strip()}"},
+                        json={
+                            "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
+                            "engine": locked_upscale,
+                            "target_res": locked_upscale_res,
+                        },
+                        timeout=600,
+                    )
+                    if _ur.status_code == 200:
+                        _ud = _ur.json() or {}
+                        if _ud.get("applied") and _ud.get("video_base64"):
+                            voiced.write_bytes(_b64.b64decode(_ud["video_base64"]))
+                            note = f"{note} · {locked_upscale} {locked_upscale_res}"
                 except Exception:
                     pass
             if audio_cfg.get("sfx_enabled", True) and not local_only:
@@ -918,12 +957,40 @@ def _render_scenes_split_cluster(
     wf_nodes: dict,
     wf_locs_map: dict,
     locked_video_model: str,
+    locked_tts_model: str = "eleven_multilingual_v2",
+    locked_keyframe: str = "flux1-dev-pulid",
+    locked_lipsync: str = "latentsync",
+    locked_upscale: str = "seedvr2",
+    locked_upscale_res: str = "1080p",
+    colab_offload_on: bool = True,
 ) -> None:
-    """Split scenes dynamically across Colab Pro+ and Vast.ai simultaneously using the exact same locked video model."""
+    """Vast.ai Primary (Hero/Dialogue + Lip-Sync + SeedVR2) + Colab Pro+ Helper (B-roll/Establishing Offload + Work-Stealing)."""
+    from app.services.compute_router import classify_scene_server
+
     total = len(scene_ids)
-    q: _queue.Queue[int] = _queue.Queue()
-    for sid in scene_ids:
-        q.put(sid)
+    vast_q: _queue.Queue[int] = _queue.Queue()
+    colab_q: _queue.Queue[int] = _queue.Queue()
+    _init_db = SessionLocal()
+    try:
+        for sid in scene_ids:
+            sc = _init_db.get(EpisodeScene, sid)
+            if sc is None:
+                continue
+            if colab_offload_on:
+                tgt, _rsn = classify_scene_server(
+                    visual_prompt=sc.visual_prompt or "",
+                    dialogue_text=sc.dialogue_text or "",
+                    camera_movement=sc.camera_movement or "",
+                    has_character_ref=bool(sc.speaker_character_id and sc.speaker_character_id in ref_images),
+                )
+            else:
+                tgt = "vast"
+            if tgt == "colab":
+                colab_q.put(sid)
+            else:
+                vast_q.put(sid)
+    finally:
+        _init_db.close()
 
     state_lock = threading.Lock()
     done_count = [0]
@@ -942,13 +1009,18 @@ def _render_scenes_split_cluster(
 
     def _worker(pinned_backend: str) -> None:
         srv_tag = "Vast.ai" if pinned_backend == "vast" else "Colab"
+        my_q = vast_q if pinned_backend == "vast" else colab_q
+        other_q = colab_q if pinned_backend == "vast" else vast_q
         while True:
             if first_err or _cancel_requested(job_id, force=True):
                 return
             try:
-                sid = q.get_nowait()
+                sid = my_q.get_nowait()
             except _queue.Empty:
-                return
+                try:
+                    sid = other_q.get_nowait()
+                except _queue.Empty:
+                    return
             db = SessionLocal()
             try:
                 scene = db.get(EpisodeScene, sid)
@@ -990,6 +1062,7 @@ def _render_scenes_split_cluster(
                         google_key=secrets.get("gemini", ""),
                         voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
                         voice_ref_text=sample_txt,
+                        tts_model=locked_tts_model,
                     )
                     voiced_ok = spoken.startswith(("edge-tts", "google", "gateway-")) or spoken == "elevenlabs"
                     _check_cancel(job_id, force=True)
@@ -1028,6 +1101,10 @@ def _render_scenes_split_cluster(
                         chain_frames=False,
                         target_backend=pinned_backend,
                         video_model=locked_video_model,
+                        keyframe_engine=locked_keyframe,
+                        lipsync_engine=locked_lipsync if pinned_backend == "vast" else "off",
+                        upscale_engine=locked_upscale if pinned_backend == "vast" else "off",
+                        upscale_res=locked_upscale_res,
                     )
                     if ok and ref_slot_used:
                         note = f"[{srv_tag} · {locked_video_model}] {note} · ref:{ref_slot_used}"

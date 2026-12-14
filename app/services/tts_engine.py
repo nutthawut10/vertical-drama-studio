@@ -283,8 +283,11 @@ def voice_display_label(spoken: str, voice_id: str = "") -> str:
     if spoken.startswith("edge-tts:"):
         return f"พากย์เสียง AI ({spoken.split(':', 1)[1]})"
     return {
-        "elevenlabs": "พากย์ ElevenLabs",
-        "google-gemini": "พากย์ Google Gemini TTS",
+        "elevenlabs": "พากย์ ElevenLabs (Multilingual v2)",
+        "elevenlabs-v2": "พากย์ ElevenLabs (Multilingual v2)",
+        "elevenlabs-flash": "พากย์ ElevenLabs (Flash v2.5)",
+        "gateway-qwen3": "พากย์ Qwen3-TTS (Vast.ai)",
+        "google-gemini": "พากย์ Google Gemini 2.5 Pro TTS",
         "gateway-f5": "พากย์ Colab F5-TTS-Thai โคลนเสียง",
         "gateway-mms": "พากย์ Colab GPU",
         "edge-tts": "พากย์เสียงในเครื่อง",
@@ -385,8 +388,9 @@ def _gateway_tts(
     voice_sample_path: Path | None = None,
     voice_ref_text: str = "",
     style_hint: str = "",
+    model: str = "",
 ) -> bool:
-    """เรียก POST /v1/audio/speech บน AI Gateway (Google Gemini 2.5 TTS หรือ Colab F5-TTS-Thai / MMS-TTS) แล้วแปลง WAV -> MP3."""
+    """เรียก POST /v1/audio/speech บน AI Gateway (ElevenLabs v2/Flash, Qwen3-TTS, Google Gemini 2.5 TTS หรือ Colab F5-TTS-Thai) แล้วแปลงเป็น MP3."""
     import base64
 
     if not key.strip():
@@ -398,6 +402,8 @@ def _gateway_tts(
         payload["voice"] = voice
     if provider:
         payload["provider"] = provider
+    if model:
+        payload["model"] = model
     if voice_sample_path is not None and voice_sample_path.is_file():
         try:
             payload["reference_audio_base64"] = base64.b64encode(voice_sample_path.read_bytes()).decode("ascii")
@@ -516,14 +522,15 @@ def _eleven_voice(voice: str) -> str:
     return _ELEVEN_FEMALE
 
 
-def _elevenlabs(api_key: str, text: str, voice: str, destination: Path) -> bool:
+def _elevenlabs(api_key: str, text: str, voice: str, destination: Path, *, model_id: str = "eleven_multilingual_v2") -> bool:
+    mid = model_id if model_id in ("eleven_multilingual_v2", "eleven_flash_v2_5") else "eleven_multilingual_v2"
     try:
         response = httpx.post(
             f"https://api.elevenlabs.io/v1/text-to-speech/{_eleven_voice(voice)}",
             headers={"xi-api-key": api_key, "Content-Type": "application/json"},
             json={
                 "text": text,
-                "model_id": "eleven_multilingual_v2",
+                "model_id": mid,
                 "voice_settings": {"stability": 0.42, "similarity_boost": 0.80, "style": 0.35},
             },
             timeout=60,
@@ -749,6 +756,7 @@ def synthesize(
     google_key: str = "",
     voice_sample_path: Path | None = None,
     voice_ref_text: str = "",
+    tts_model: str = "",
 ) -> str:
     """สร้างไฟล์เสียงพากย์แบบธรรมชาติด้วย LLM Voice Director + Audio Mastering."""
     raw_spoken = _spoken_text(text)
@@ -759,6 +767,30 @@ def synthesize(
     lang = _lang_for_voice(voice)
     raw_cue = _extract_raw_cue(text)
     spoken, emotion, rate, pitch = direct_voice_with_llm(text, ai_gateway_key, ai_gateway_url, language=lang)
+    tm = (tts_model or "").strip().lower()
+
+    # 1. ElevenLabs Multilingual v2 / Flash v2.5 (via Drama Vault OR AI Gateway)
+    if tm in ("eleven_multilingual_v2", "eleven_flash_v2_5"):
+        lbl = "elevenlabs-flash" if tm == "eleven_flash_v2_5" else "elevenlabs-v2"
+        if eleven_key.strip() and _elevenlabs(eleven_key.strip(), spoken, voice, destination, model_id=tm):
+            _normalize_neural_voice(destination)
+            return lbl
+        if ai_gateway_key.strip() and _gateway_tts(
+            spoken, lang, ai_gateway_key, ai_gateway_url, destination,
+            emotion=emotion, voice=voice, provider="elevenlabs", model=tm, style_hint=raw_cue,
+        ):
+            _normalize_neural_voice(destination)
+            return lbl
+
+    # 2. Qwen3-TTS on Vast.ai GPU via AI Gateway
+    if tm == "qwen3-tts" and ai_gateway_key.strip():
+        if _gateway_tts(
+            spoken, lang, ai_gateway_key, ai_gateway_url, destination,
+            emotion=emotion, voice=voice, provider="qwen3", model="qwen3-tts",
+            voice_sample_path=voice_sample_path, voice_ref_text=voice_ref_text, style_hint=raw_cue,
+        ):
+            _normalize_neural_voice(destination)
+            return "gateway-qwen3"
 
     if str(voice or "").startswith("google-"):
         if google_key.strip() and _google_tts(google_key, spoken, voice, lang, emotion, destination):
@@ -767,7 +799,7 @@ def synthesize(
         # ใช้ Google API Key ที่มีอยู่ใน AI Gateway อัตโนมัติ (ไม่ต้องใส่คีย์ซ้ำใน Drama Vault)
         if ai_gateway_key.strip() and _gateway_tts(
             spoken, lang, ai_gateway_key, ai_gateway_url, destination,
-            emotion=emotion, voice=voice, provider="google", style_hint=raw_cue,
+            emotion=emotion, voice=voice, provider="google", model=tm if "gemini" in tm else "", style_hint=raw_cue,
         ):
             _normalize_neural_voice(destination)
             return "google-gemini"
@@ -782,9 +814,9 @@ def synthesize(
             return "gateway-f5" if (voice_sample_path and voice_sample_path.is_file()) else "gateway-mms"
         voice = "th-TH-PremwadeeNeural" if lang == "th" else "en-US-JennyNeural"  # fallback: Colab ออฟไลน์
 
-    if eleven_key.strip() and _elevenlabs(eleven_key.strip(), spoken, voice, destination):
-        _master_voice(destination, emotion=emotion)
-        return "elevenlabs"
+    if eleven_key.strip() and _elevenlabs(eleven_key.strip(), spoken, voice, destination, model_id=tm if tm.startswith("eleven_") else "eleven_multilingual_v2"):
+        _normalize_neural_voice(destination)
+        return "elevenlabs-flash" if tm == "eleven_flash_v2_5" else "elevenlabs-v2"
 
     persona_id = str(voice or "").strip()
     persona = VOICE_PERSONAS.get(persona_id)
