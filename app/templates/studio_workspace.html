@@ -58,6 +58,7 @@
     {% set image_short_map = {'vast_flux_pulid': 'FLUX PuLID', 'vast_flux_faceid': 'FLUX FaceID', 'gateway_imagen': 'Gateway Imagen', 'colab_gpu': 'Colab GPU'} %}
     {% set v_on = (vast_info.vast_online if (vast_info is defined and vast_info) else False) %}
     {% set v_gpu = (vast_info.vast_gpu if (vast_info is defined and vast_info) else '') %}
+    {% set c_gpu_lbl = 'Colab A100' if ('A100' in (gateway.gpu_info or '')|upper) else ('Colab L4' if ('L4' in (gateway.gpu_info or '')|upper) else 'Colab Pro+') %}
     <div class="sh-compute-bar mt-8">
       {% if not gateway.configured %}
         <span class="badge orange">{{ L('GPU: Key missing', 'GPU: ยังไม่ใส่คีย์') }}</span>
@@ -75,7 +76,7 @@
         <input type="hidden" name="back" value="/studio/episodes/{{ episode.id }}">
         <button type="submit" name="video_target" value="split" class="sh-seg-btn {% if c_mode == 'split' %}is-active{% endif %}">Split 2x</button>
         <button type="submit" name="video_target" value="vast" class="sh-seg-btn {% if c_mode == 'vast' %}is-active{% endif %}">Vast.ai</button>
-        <button type="submit" name="video_target" value="colab" class="sh-seg-btn {% if c_mode == 'colab' %}is-active{% endif %}">Colab L4</button>
+        <button type="submit" name="video_target" value="colab" class="sh-seg-btn {% if c_mode == 'colab' %}is-active{% endif %}">{{ c_gpu_lbl }}</button>
         <button type="submit" name="video_target" value="auto" class="sh-seg-btn {% if c_mode == 'auto' %}is-active{% endif %}">Auto</button>
       </form>
     </div>
@@ -107,7 +108,7 @@
         <option value="production">Production (28 steps)</option>
         <option value="fast">Fast Draft (20 steps)</option>
       </select>
-      <button class="btn-ios-primary btn-small sh-render-btn" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{% if c_mode == 'split' %}{{ L('Render Split 2x GPU', 'เรนเดอร์แบ่ง 2 เครื่อง') }}{% elif c_mode == 'vast' %}{{ L('Render Vast.ai GPU', 'เรนเดอร์ Vast.ai GPU') }}{% elif c_mode == 'colab' %}{{ L('Render Colab L4 GPU', 'เรนเดอร์ Colab L4') }}{% else %}{{ L('Render GPU', 'เรนเดอร์ GPU') }}{% endif %}</button>
+      <button class="btn-ios-primary btn-small sh-render-btn" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{% if c_mode == 'split' %}{{ L('Render Split 2x GPU', 'เรนเดอร์แบ่ง 2 เครื่อง') }}{% elif c_mode == 'vast' %}{{ L('Render Vast.ai GPU', 'เรนเดอร์ Vast.ai GPU') }}{% elif c_mode == 'colab' %}{{ L('Render ' ~ c_gpu_lbl, 'เรนเดอร์ ' ~ c_gpu_lbl) }}{% else %}{{ L('Render GPU', 'เรนเดอร์ GPU') }}{% endif %}</button>
     </form>
     {% if not is_busy and (cnt.clips > 0 or episode.status in ['ready', 'published', 'failed']) %}
     <form method="post" action="/studio/episodes/{{ episode.id }}/rerender" class="sh-act-full" data-confirm="{{ L('Re-render all approved scenes from scratch? Existing clips will be archived in version history.', 'เรนเดอร์ใหม่ทุกฉากตั้งแต่ต้นหรือไม่? (ระบบจะเก็บคลิปเดิมไว้ใน History ให้อัตโนมัติ)') }}">

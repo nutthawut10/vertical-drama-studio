@@ -5,7 +5,7 @@
 {% set v_t_choices = video_target_choices|default([
   ('split', 'Vast.ai Primary + Colab Offload (Split 2x)'),
   ('vast', 'Vast.ai Cloud GPU Only (A100 / RTX 5090)'),
-  ('colab', 'Colab Pro+ L4 Only'),
+  ('colab', 'Colab Pro+ (A100 / L4) Only'),
   ('auto', 'Auto (Vast.ai Primary -> Colab Fallback)')
 ]) %}
 {% set a_t_choices = voice_target_choices|default([
@@ -36,7 +36,7 @@
         {% elif c_mode == 'vast' %}
           {{ L('Vast.ai only: routes all video renders to Vast.ai Cloud GPU.', 'โหมด Vast.ai ล้วน: ส่งงานวิดีโอทั้งหมดไปที่ Vast.ai Cloud') }}
         {% else %}
-          {{ L('Colab only: routes video renders to Colab Pro+ L4 worker.', 'โหมด Colab ล้วน: ส่งงานเรนเดอร์วิดีโอทั้งหมดไปที่ Colab Pro+ L4') }}
+          {{ L('Colab only: routes all video renders to your Colab Pro+ GPU (A100 / L4).', 'โหมด Colab ล้วน: ส่งงานเรนเดอร์วิดีโอทั้งหมดไปที่เครื่อง Colab Pro+ GPU (A100 / L4)') }}
         {% endif %}
       </p>
     </div>

@@ -26,7 +26,7 @@ VALID_BACKENDS = ("auto", "split", "vast", "colab")
 VIDEO_TARGET_CHOICES: tuple[tuple[str, str], ...] = (
     ("split", "Vast.ai Primary + Colab Offload (Split 2x)"),
     ("vast", "Vast.ai Cloud GPU Only (A100 / RTX 5090)"),
-    ("colab", "Colab Pro+ L4 Only"),
+    ("colab", "Colab Pro+ (A100 / L4) Only"),
     ("auto", "Auto (Vast.ai Primary -> Colab Fallback)"),
 )
 VALID_VIDEO_TARGETS = {k for k, _ in VIDEO_TARGET_CHOICES}
@@ -90,7 +90,7 @@ VIDEO_MODEL_CHOICES: tuple[tuple[str, str], ...] = (
     ("ltx-2.5-22b", "LTX-2.5 (22B) — Primary Cinema Motion (Vast.ai A100/5090)"),
     ("wan2.2-i2v-14b", "Wan 2.2 (I2V-14B) — Face-Locked Character Motion"),
     ("wan2.1-i2v-14b-720p", "Wan 2.1 (I2V-14B 720P)"),
-    ("ltx-video-0.9.7", "LTX-Video 0.9.7 (Colab L4 Helper)"),
+    ("ltx-video-0.9.7", "LTX-Video 0.9.7 (Colab A100/L4 Fast I2V)"),
 )
 VALID_VIDEO_MODELS = {k for k, _ in VIDEO_MODEL_CHOICES}
 

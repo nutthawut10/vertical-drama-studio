@@ -353,7 +353,7 @@ def _generate_single_shot(
         mode_tag = "I2V" if body.get("mode") == "i2v" else "T2V"
         return True, f"{node} [{mode_tag}] ({dur or duration_sec}s)", job_id, False
 
-    return False, f"รอผลจาก Colab L4 เกินเวลา ({max_wait_sec // 60} นาที)", job_id, False
+    return False, f"รอผลจาก Colab GPU เกินเวลา ({max_wait_sec // 60} นาที)", job_id, False
 
 
 def _shot_manifest_hash(prompt: str, duration_sec: float, steps: int, guidance: float, seed: int, has_ref: bool, ratio: str, ref_sig: str = "") -> str:

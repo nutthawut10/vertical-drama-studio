@@ -30,7 +30,7 @@
         <option value="split" {% if c_vtarget == 'split' %}selected{% endif %}>{{ L('Vast.ai + Colab Offload', 'Vast หลัก + Colab ช่วย') }}</option>
         <option value="balance">{{ L('Split Episodes 2x (Vast / Colab)', 'แบ่งตอนรัน 2 เครื่องพร้อมกัน') }}</option>
         <option value="vast" {% if c_vtarget == 'vast' %}selected{% endif %}>{{ L('Vast.ai A100/5090 Only', 'Vast.ai A100/5090 ล้วน') }}</option>
-        <option value="colab" {% if c_vtarget == 'colab' %}selected{% endif %}>{{ L('Colab Pro+ L4 Only', 'Colab Pro+ L4 ล้วน') }}</option>
+        <option value="colab" {% if c_vtarget == 'colab' %}selected{% endif %}>{{ L('Colab Pro+ (A100 / L4) Only', 'Colab Pro+ (A100 / L4) ล้วน') }}</option>
       </select>
       <button class="btn-ios-primary btn-small" type="submit">{{ L('Render Season (LTX-2.5)', 'เรนเดอร์ทั้งซีรีส์ (LTX-2.5)') }}</button>
     </form>

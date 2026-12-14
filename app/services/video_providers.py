@@ -49,9 +49,9 @@ class ProviderSpec:
 
 _LEGACY_COLAB_SPEC = ProviderSpec(
     code="colab_wan21",
-    display_name="Colab Pro+ L4 (Wan2.1 / LTX-Video · Legacy)",
+    display_name="Colab Pro+ A100/L4 (Wan2.1 / LTX-Video · Legacy)",
     cost_per_sec_usd=0.0,
-    best_for="สร้างผ่าน ai.nutthawut.dev (Colab Pro+ L4 · รองรับ Multi-Shot 2–20 วิ)",
+    best_for="สร้างผ่าน ai.nutthawut.dev (Colab Pro+ A100/L4 · รองรับ Multi-Shot 2–20 วิ)",
     supports_char_ref=True,
     native_audio=False,
     key_provider="ai_gateway",
@@ -96,9 +96,9 @@ VIDEO_PROVIDERS: dict[str, ProviderSpec] = {
     ),
     "colab_l4": ProviderSpec(
         code="colab_l4",
-        display_name="Colab Pro+ L4 (Wan2.1 / LTX-Video)",
+        display_name="Colab Pro+ A100/L4 (Wan2.1 14B / LTX-Video)",
         cost_per_sec_usd=0.0,
-        best_for="รันบน Colab Pro+ L4 24GB (Wan2.1 / LTX-Video · Multi-Shot 2–20 วิ)",
+        best_for="รันบน Colab Pro+ A100 40GB / L4 24GB (Wan2.1 14B / LTX-Video · Multi-Shot 2–20 วิ)",
         supports_char_ref=True,
         native_audio=False,
         key_provider="ai_gateway",
@@ -109,9 +109,9 @@ VIDEO_PROVIDERS: dict[str, ProviderSpec] = {
     "colab_wan21": _LEGACY_COLAB_SPEC,
     "colab_wan": ProviderSpec(
         code="colab_wan",
-        display_name="Colab Pro+ L4 (Wan2.1 / LTX-Video · Legacy)",
+        display_name="Colab Pro+ A100/L4 (Wan2.1 / LTX-Video · Legacy)",
         cost_per_sec_usd=0.0,
-        best_for="สร้างผ่าน ai.nutthawut.dev (Colab Pro+ L4 · Legacy)",
+        best_for="สร้างผ่าน ai.nutthawut.dev (Colab Pro+ A100/L4 · Legacy)",
         supports_char_ref=True,
         native_audio=False,
         key_provider="ai_gateway",

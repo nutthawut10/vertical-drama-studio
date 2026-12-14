@@ -1881,7 +1881,7 @@ def rerender_episode_fresh(
             flash(request, message, "warn")
         else:
             db.commit()
-            srv_lbl = {"auto": "Auto", "split": "Vast หลัก + Colab ช่วย", "colab": "Colab Pro+ L4", "vast": "Vast.ai A100/5090"}.get(chosen_bk, chosen_bk)
+            srv_lbl = {"auto": "Auto", "split": "Vast หลัก + Colab ช่วย", "colab": "Colab Pro+ GPU (A100/L4)", "vast": "Vast.ai A100/5090"}.get(chosen_bk, chosen_bk)
             flash(request, f"ล้างแคชเดิมและเข้าคิวเรนเดอร์ใหม่ทั้งตอนบน {srv_lbl} แล้ว (เก็บคลิปเก่าใน History ให้เรียบร้อย)", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
     finally:

@@ -946,7 +946,7 @@ def dashboard(request: Request):
             episode_count=len(episode_ids),
             ready_count=ready_count,
             queued_count=queued_count,
-            gateway=_gateway_status(db, user),
+            gateway=gw_ctx,
             compute_prefs=load_compute_prefs(user.id),
             vast_info=fetch_vast_status(_user_gateway_key(db, user)),
             llm_model_choices=LLM_MODEL_CHOICES,
@@ -1007,7 +1007,7 @@ def vault_page(request: Request):
             "vault.html",
             db,
             cards=cards,
-            gateway=_gateway_status(db, user),
+            gateway=gw_ctx,
             compute_prefs=load_compute_prefs(user.id),
             vast_info=fetch_vast_status(_user_gateway_key(db, user)),
             llm_model_choices=LLM_MODEL_CHOICES,
@@ -1996,10 +1996,12 @@ def workspace(request: Request, episode_id: int):
             if (s.approval_status or "draft") == "approved" and s.status != "completed"
         )
         vast_info_ctx = fetch_vast_status(_user_gateway_key(db, user))
+        gw_ctx = _gateway_status(db, user)
+        colab_is_a100 = "A100" in str(gw_ctx.get("gpu_info") or "").upper()
         if pending_shots:
             if vast_info_ctx.get("vast_online") and vast_info_ctx.get("colab_online"):
-                per_shot_min = 0.32
-            elif vast_info_ctx.get("vast_online"):
+                per_shot_min = 0.28 if colab_is_a100 else 0.32
+            elif vast_info_ctx.get("vast_online") or (vast_info_ctx.get("colab_online") and colab_is_a100):
                 per_shot_min = 0.42
             elif vast_info_ctx.get("colab_online"):
                 per_shot_min = 0.95
@@ -2098,7 +2100,7 @@ def workspace(request: Request, episode_id: int):
             render_eta_min=render_eta_min,
             pending_shots=pending_shots,
             video_v=video_v,
-            gateway=_gateway_status(db, user),
+            gateway=gw_ctx,
             compute_prefs=load_compute_prefs(user.id),
             vast_info=vast_info_ctx,
             caption_preview=caption_preview,
@@ -2622,7 +2624,7 @@ def render_series_all_colab(
             )
             return RedirectResponse(f"/studio/series/{series.id}", status_code=303)
         db.commit()
-        flash(request, f"เข้าคิวเรนเดอร์ทั้งซีรีส์ ({queued} ตอน · โหมด {q}) บน Colab L4 แล้ว ปล่อยทิ้งไว้ได้เลย", "ok")
+        flash(request, f"เข้าคิวเรนเดอร์ทั้งซีรีส์ ({queued} ตอน · โหมด {q}) บน GPU แล้ว ปล่อยทิ้งไว้ได้เลย", "ok")
         return RedirectResponse("/queue", status_code=303)
     finally:
         db.close()
@@ -2902,7 +2904,7 @@ def queue_page(request: Request):
             db,
             jobs=jobs,
             job_meta=job_meta,
-            gateway=_gateway_status(db, user),
+            gateway=gw_ctx,
             compute_prefs=load_compute_prefs(user.id),
             vast_info=fetch_vast_status(_user_gateway_key(db, user)),
         )
