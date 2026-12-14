@@ -22,7 +22,7 @@ def subtitle_fonts_dir() -> Path:
 
 def _primary_ttf_path() -> Path:
     fonts_dir = subtitle_fonts_dir()
-    for candidate in ("Prompt-SemiBold.ttf", "Prompt-Regular.ttf", "Prompt-Bold.ttf"):
+    for candidate in ("Prompt-Bold.ttf", "Prompt-SemiBold.ttf", "Prompt-Regular.ttf"):
         p = fonts_dir / candidate
         if p.is_file():
             return p
@@ -170,10 +170,13 @@ def mix_voice(clip: Path, voice: Path | None, destination: Path) -> None:
     _run(args)
 
 
-def _wrap_subtitle_2lines(text: str, max_chars_per_line: int = 24) -> str:
-    """Wrap Thai/English subtitle text neatly into at most 2 short centered lines using ASS \\N."""
+def _wrap_subtitle_2lines(text: str, max_chars_per_line: int = 16) -> str:
+    """Wrap Thai/English subtitle text neatly into at most 2 crisp centered lines (14-18 Thai chars/line) using ASS \\N."""
+    from app.services.subtitle_style import _safe_split_index
+
     s = (text or "").strip()
-    if not s or len(s) <= max_chars_per_line:
+    limit = max(12, int(max_chars_per_line or 16))
+    if not s or len(s) <= limit:
         return s
     # Avoid breaking combining Thai vowel/tone marks when splitting mid-string
     combining = set(
@@ -181,27 +184,19 @@ def _wrap_subtitle_2lines(text: str, max_chars_per_line: int = 24) -> str:
         "\u0e47\u0e48\u0e49\u0e4a\u0e4b\u0e4c\u0e4d\u0e4e"
     )
     mid = len(s) // 2
-    # Prefer splitting at a space near the midpoint
-    best_space = -1
-    best_dist = 999
-    for idx, ch in enumerate(s):
-        if ch == " " and 4 <= idx <= len(s) - 4:
-            dist = abs(idx - mid)
-            if dist < best_dist:
-                best_dist = dist
-                best_space = idx
-    if best_space != -1 and best_dist <= max(8, len(s) // 4):
-        line1 = s[:best_space].strip()
-        line2 = s[best_space + 1 :].strip()
-    else:
+    lo = max(4, min(mid - 4, limit - 4))
+    hi = min(len(s) - 3, max(mid + 4, limit))
+    if hi <= lo:
         split_at = mid
         while split_at < len(s) - 2 and s[split_at] in combining:
             split_at += 1
-        line1 = s[:split_at].strip()
-        line2 = s[split_at:].strip()
-    max_total = max_chars_per_line * 2 + 12
-    if len(line2) > max_total // 2 + 8:
-        cut = max_total // 2 + 8
+    else:
+        split_at = _safe_split_index(s, mid, lo, hi)
+    line1 = s[:split_at].strip()
+    line2 = s[split_at:].strip()
+    max_line2 = limit + 4
+    if len(line2) > max_line2:
+        cut = max_line2
         while cut < len(line2) and line2[cut] in combining:
             cut += 1
         line2 = line2[:cut].rstrip(" ,") + "…"
@@ -237,9 +232,9 @@ def _ass_for(
         shadow_w = 0.0 if st.get("box") else max(0.0, float(st.get("shadow") if st.get("shadow") is not None else 1.2))
     except (TypeError, ValueError):
         shadow_w = 0.0 if st.get("box") else 1.2
-    font_size = int(st.get("font_size") or 46)
+    font_size = int(st.get("font_size") or 50)
     hide_speaker = bool(st.get("hide_speaker", True))
-    max_cpl = 24 if height >= width else 38
+    max_cpl = 16 if height >= width else 32
     events = []
     for start, end, text in lines:
         cleaned = clean_subtitle_text(text, hide_speaker=hide_speaker)
@@ -286,7 +281,7 @@ def _srt_ts(seconds: float) -> str:
 def _srt_for(
     lines: list[tuple[float, float, str]],
     *,
-    max_chars_per_line: int = 24,
+    max_chars_per_line: int = 16,
     hide_speaker: bool = True,
 ) -> str:
     from app.services.subtitle_style import clean_subtitle_text
@@ -387,10 +382,10 @@ def _align_scene_cues(
     scene_duration: float,
     *,
     audio_path: Path | None = None,
-    max_chars_per_line: int = 24,
+    max_chars_per_line: int = 16,
     hide_speaker: bool = True,
 ) -> tuple[list[tuple[float, float, str]], bool]:
-    """Segment a scene's dialogue into timed 1-2 line cues aligned to speech activity."""
+    """Segment a scene's dialogue into crisp 1-2 line cues (~1.3-2.0s rhythm) aligned to speech activity."""
     from app.services.subtitle_style import clean_subtitle_text, segment_dialogue_into_cues
 
     cleaned = clean_subtitle_text(text or "", hide_speaker=hide_speaker)
@@ -413,6 +408,12 @@ def _align_scene_cues(
     if total_speech <= 0.2:
         speech_spans = [(0.1, max(0.7, dur - 0.1))]
         total_speech = speech_spans[0][1] - speech_spans[0][0]
+
+    # Tighten to snappy 1-line ReelShort/DramaBox cadence (~1.3-2.0s/cue) when 2-line cues would linger too long
+    if chunks and (total_speech / len(chunks)) > 2.2 and len(cleaned) > max_chars_per_line + 2:
+        snappy = segment_dialogue_into_cues(cleaned, max_chars_per_line=max_chars_per_line, max_lines=1)
+        if snappy and (total_speech / len(snappy)) >= 1.15:
+            chunks = snappy
 
     def _speech_pos_to_time(pos_sec: float) -> tuple[float, int]:
         rem = max(0.0, min(pos_sec, total_speech))
@@ -476,7 +477,7 @@ def auto_generate_episode_subtitles(
     font_family = str(st.get("font_family") or DEFAULT_FONT_FAMILY).strip() or DEFAULT_FONT_FAMILY
     st["font_family"] = font_family
     hide_speaker = bool(st.get("hide_speaker", True))
-    max_cpl = 24 if height >= width else 38
+    max_cpl = 16 if height >= width else 32
 
     cues: list[tuple[float, float, str]] = []
     cursor = 0.0
@@ -598,6 +599,8 @@ def burn_master(
 ) -> None:
     from app.services.subtitle_style import DEFAULT_STYLE, clean_subtitle_text
 
+    if not clips:
+        raise ValueError("No clips to merge")
     destination.parent.mkdir(parents=True, exist_ok=True)
     work = destination.parent / f".build-{destination.stem}"
     if work.exists():
@@ -628,14 +631,17 @@ def burn_master(
         fallback = float(durations[index]) if index < len(durations) else 4.0
         real_durations.append(measured if measured > 0.3 else fallback)
     concat_list = work / "list.txt"
-    concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in scaled), encoding="utf-8")
+    concat_list.write_text(
+        "".join("file '" + p.resolve().as_posix().replace("'", "'\\''") + "'\n" for p in scaled),
+        encoding="utf-8",
+    )
     merged = work / "merged.mp4"
     _run([ffmpeg_path(), "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(merged)])
     st = {**DEFAULT_STYLE, **(subtitle_style or {})}
     st["font_family"] = str(st.get("font_family") or "Prompt").strip() or "Prompt"
     hide_speaker = bool(st.get("hide_speaker", True))
     sub_enabled = bool(st.get("enabled", True))
-    max_cpl = 24 if height >= width else 38
+    max_cpl = 16 if height >= width else 32
     cursor = 0.0
     cues: list[tuple[float, float, str]] = []
     audio_synced_scenes = 0
@@ -830,15 +836,18 @@ def upscale_and_match(
     ]
     if grade:
         vf_parts += [
-            "unsharp=3:3:0.5:3:3:0.0",
-            "eq=contrast=1.06:saturation=1.04:gamma=0.98",
+            "unsharp=3:3:0.35:3:3:0.0",
+            "eq=contrast=1.05:saturation=1.03:gamma=0.98",
             "colorbalance=rs=0.02:bs=-0.02:rh=0.02:bh=-0.02",
+            "noise=alls=3:allf=t+u",
         ]
     if actual > 0.5 and target > actual + 0.15:
-        factor = min(1.18, target / actual)
+        factor = min(1.10, target / actual)
         if factor > 1.02:
             vf_parts.append(f"setpts={factor:.4f}*PTS")
-        stretched = actual * factor
+            stretched = actual * factor
+        else:
+            stretched = actual
         if target > stretched + 0.05:
             pad_sec = target - stretched
             vf_parts.append(f"tpad=stop_mode=clone:stop_duration={pad_sec:.3f}")
@@ -923,7 +932,10 @@ def stitch_shots_crossfade(shots: list[Path], dest: Path, fade_sec: float = 0.0)
         _run(args)
     except subprocess.CalledProcessError:
         lst = dest.with_suffix(".concat.txt")
-        lst.write_text("\n".join(f"file '{p.as_posix()}'" for p in shots), encoding="utf-8")
+        lst.write_text(
+            "\n".join("file '" + p.resolve().as_posix().replace("'", "'\\''") + "'" for p in shots),
+            encoding="utf-8",
+        )
         try:
             _run([ffmpeg_path(), "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(dest)])
         finally:

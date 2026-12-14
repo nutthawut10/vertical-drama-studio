@@ -144,20 +144,22 @@ def _prepare_scene_keyframe_and_context(
     dlg_ctx = (scene.dialogue_text or "").strip()
 
     # STAGE 1: Auto-generate (or reuse up-to-date) Scene Keyframe PNG combining Character Face + Exact Location Set + Action!
-    from app.services.ai_gateway_video import is_dark_cinematic_scene as _is_dark_scene
+    from app.services.ai_gateway_video import is_dark_cinematic_scene as _is_dark_scene, strip_ai_gloss as _strip_gloss
 
     sb_path = folder / f"storyboard_scene_{scene.id}.png"
     sb_sig_path = folder / f".sb_sig_{scene.id}.txt"
     dark_scene = _is_dark_scene(base_vis, loc_prompt, dlg_ctx, shot_beats[0] if shot_beats else "")
+    clean_base_vis = _strip_gloss(base_vis, dark_scene=dark_scene) or base_vis
+    clean_loc = _strip_gloss(loc_prompt, dark_scene=dark_scene) if loc_prompt else ""
     kf_look = (
-        "Rich dramatic cinematic lighting with deep atmospheric shadows and motivated rim light, "
-        "authentic human skin pores and natural Thai skin tones, ARRI Alexa 35, 85mm f/1.4 shallow bokeh, "
-        "realistic hand-prop interaction, expressive eye emotion and micro-expressions, zero text, zero subtitles, zero watermark."
+        "Raw candid 35mm live-action night cinema frame, motivated practical low-key rim lighting with clean natural shadows, "
+        "authentic imperfect human skin pores and natural Thai skin tones, realistic hand-prop interaction, "
+        "expressive eye emotion and subtle micro-expressions, zero beauty filter, zero plastic skin, zero text, zero subtitles, zero watermark."
         if dark_scene
-        else "Prestigious Thai TV lakorn naturalism, warm natural interior daylight streaming softly through French windows, "
-        "authentic human skin pores and natural Thai skin tones, ARRI Alexa 35, 85mm f/1.8 shallow creamy bokeh, "
+        else "Raw candid 35mm live-action film still, natural unpolished daylight, "
+        "authentic imperfect human skin pores and subtle texture, natural wardrobe, "
         "realistic hand-prop interaction (holding envelopes, phones, or microphones cleanly), "
-        "expressive eye emotion and subtle micro-expressions, zero text, zero subtitles, zero watermark."
+        "expressive unguarded eye emotion and subtle micro-expressions, zero beauty filter, zero plastic skin, zero text, zero subtitles, zero watermark."
     )
     face_lock_directive = (
         "STRICT FACE IDENTITY LOCK: The main actor MUST have the EXACT same face, facial bone structure, "
@@ -167,16 +169,16 @@ def _prepare_scene_keyframe_and_context(
         else ""
     )
     kf_prompt = (
-        f"Vertical 9:16 photorealistic live-action Thai {'cinema' if dark_scene else 'TV lakorn'} frame. "
+        f"Vertical 9:16 raw candid live-action Thai {'night drama' if dark_scene else 'short-drama'} frame. "
         + face_lock_directive
-        + f"Scene action: {base_vis}. "
-        + (f"Environment & location set: {loc_prompt}. " if loc_prompt else "")
+        + f"Scene action: {clean_base_vis}. "
+        + (f"Environment & location set: {clean_loc}. " if clean_loc else "")
         + (f"Character ({char_obj.name}): {appearances.get(resolved_cid, '')}. " if char_obj else "")
         + (f"Dialogue emotion & expression: {dlg_ctx[:180]}. " if dlg_ctx else "")
         + (f"Opening shot framing: {shot_beats[0]}. " if shot_beats else "")
         + kf_look
     )
-    kf_sig = hashlib.sha1(f"v2-facelock|{kf_prompt}|{best_ref}|{ref_slot_used}".encode("utf-8")).hexdigest()[:16]
+    kf_sig = hashlib.sha1(f"v3-rawcandid|{kf_prompt}|{best_ref}|{ref_slot_used}".encode("utf-8")).hexdigest()[:16]
     need_kf = (not sb_path.is_file()) or (sb_path.stat().st_size < 5000) or (not sb_sig_path.is_file()) or (sb_sig_path.read_text(encoding="utf-8").strip() != kf_sig)
     if need_kf and ai_gateway_key.strip():
         try:
@@ -1186,9 +1188,8 @@ def _render_scenes(job_id: int) -> None:
             _prev_end_state = str(wf_node.get("end_state") or "") if wf_node.get("transition_to_next") == "last_frame_chain" else ""
             _check_cancel(job_id, force=True)
             if not ok:
-                speaker_name = ""
-                if scene.speaker_character_id:
-                    speaker_name = voices_names.get(scene.speaker_character_id, "")
+                spk_cid = scene.speaker_character_id or resolved_cid
+                speaker_name = voices_names.get(spk_cid, "") if spk_cid else ""
                 render_animatic(
                     raw,
                     max(1, int(round(target_dur))),
@@ -1249,6 +1250,7 @@ def _render_scenes(job_id: int) -> None:
                                 note = f"{note} · {locked_upscale} {locked_upscale_res}"
                     except Exception:
                         pass
+            _check_cancel(job_id)
             if not local_only:
                 scape = resolve_scene_soundscape(
                     dialogue=scene.dialogue_text or "",
@@ -1359,11 +1361,12 @@ def _render_scenes_split_cluster(
             if sc is None:
                 continue
             if colab_offload_on:
+                sc_cid = _resolve_scene_character_id(sc, chars_by_id)
                 tgt, _rsn = classify_scene_server(
                     visual_prompt=sc.visual_prompt or "",
                     dialogue_text=sc.dialogue_text or "",
                     camera_movement=sc.camera_movement or "",
-                    has_character_ref=bool(sc.speaker_character_id and sc.speaker_character_id in ref_images),
+                    has_character_ref=bool(sc_cid and sc_cid in ref_images),
                 )
             else:
                 tgt = "vast"
@@ -1517,7 +1520,8 @@ def _render_scenes_split_cluster(
                         note = f"[{srv_tag} · {eff_video_model}] {note}"
                     _check_cancel(job_id, force=True)
                     if not ok:
-                        speaker_name = voices_names.get(scene.speaker_character_id, "") if scene.speaker_character_id else ""
+                        spk_cid = scene.speaker_character_id or resolved_cid
+                        speaker_name = voices_names.get(spk_cid, "") if spk_cid else ""
                         render_animatic(raw, max(1, int(round(target_dur))), scene.scene_order, episode_title, speaker_name, scene.dialogue_text or "")
                     if voiced.is_file():
                         archive_clip_version(series_id, episode_id, scene.id, voiced)
@@ -1565,6 +1569,7 @@ def _render_scenes_split_cluster(
                                         note = f"{note} · {locked_upscale} {locked_upscale_res}"
                             except Exception:
                                 pass
+                    _check_cancel(job_id)
                     scape = resolve_scene_soundscape(
                         dialogue=scene.dialogue_text or "",
                         visual_prompt=scene_prompt,
@@ -1641,7 +1646,7 @@ def _merge(job_id: int) -> None:
             for s in sorted(episode.scenes, key=lambda s: s.scene_order)
             if getattr(s, "approval_status", "approved") == "approved"
         ]
-        clips = [Path(s.clip_path) for s in scenes if s.clip_path]
+        clips = [Path(s.clip_path) for s in scenes if s.clip_path and Path(s.clip_path).is_file()]
         if not scenes or len(clips) != len(scenes):
             raise RuntimeError("คลิปบางฉากยังไม่พร้อม")
         folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)

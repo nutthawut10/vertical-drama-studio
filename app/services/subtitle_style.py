@@ -11,13 +11,13 @@ DEFAULT_FONT_FAMILY = "Prompt"
 
 SUBTITLE_PRESETS = {
     "lakorn_clean": {
-        "label": "ละครทีวี สะอาดตา (Prompt Clean White)",
+        "label": "ละครสั้น ชัดคม (Prompt Bold)",
         "font_family": DEFAULT_FONT_FAMILY,
         "primary_hex": "#FFFFFF",
         "outline_hex": "#000000",
-        "font_size": 46,
-        "bold": False,
-        "outline": 2.5,
+        "font_size": 50,
+        "bold": True,
+        "outline": 3.0,
         "shadow": 1.2,
         "box": False,
         "hide_speaker": True,
@@ -89,11 +89,11 @@ DEFAULT_STYLE = {
     "preset": "lakorn_clean",
     "font_family": DEFAULT_FONT_FAMILY,
     "prompt_font": "",
-    "font_size": 46,
+    "font_size": 50,
     "primary_hex": "#FFFFFF",
     "outline_hex": "#000000",
-    "bold": False,
-    "outline": 2.5,
+    "bold": True,
+    "outline": 3.0,
     "shadow": 1.2,
     "box": False,
     "hide_speaker": True,
@@ -194,16 +194,16 @@ def _safe_split_index(text: str, target: int, min_idx: int, max_idx: int) -> int
 def segment_dialogue_into_cues(
     text: str,
     *,
-    max_chars_per_line: int = 24,
+    max_chars_per_line: int = 16,
     max_lines: int = 2,
 ) -> list[str]:
-    """Segment a scene's cleaned Thai/EN dialogue into natural 1-2 line subtitle cues."""
+    """Segment a scene's cleaned Thai/EN dialogue into crisp ReelShort/DramaBox 1-2 line subtitle cues (14-18 Thai chars/line)."""
     cleaned = re.sub(r"\s{2,}", " ", (text or "").replace("\r", "\n")).strip()
     if not cleaned:
         return []
 
-    max_cue_chars = max(16, int(max_chars_per_line) * max(1, int(max_lines)))
-    soft_cue_chars = max(14, int(max_cue_chars * 0.85))
+    max_cue_chars = max(14, int(max_chars_per_line) * max(1, int(max_lines)))
+    soft_cue_chars = max(12, int(max_cue_chars * 0.85))
 
     raw_clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(cleaned) if c and c.strip()]
     if not raw_clauses:
@@ -217,8 +217,8 @@ def segment_dialogue_into_cues(
             # Aim for balanced chunks rather than leaving a tiny 3-char orphan at the end
             chunks_needed = (len(rem) + max_cue_chars - 1) // max_cue_chars
             target = len(rem) // chunks_needed
-            lo = max(8, int(target * 0.65))
-            hi = min(len(rem) - 6, max_cue_chars)
+            lo = max(6, int(target * 0.65))
+            hi = min(len(rem) - 4, max_cue_chars)
             if hi <= lo:
                 hi = min(len(rem) - 1, max_cue_chars)
                 lo = min(lo, hi)
@@ -242,7 +242,7 @@ def segment_dialogue_into_cues(
         ends_strong = prev[-1] in ".!?…。！？"
         combined = f"{prev} {piece}".strip()
         if (not ends_strong and len(combined) <= soft_cue_chars) or (
-            len(prev) <= 10 and len(combined) <= max_cue_chars
+            len(prev) <= 8 and len(combined) <= max_cue_chars
         ):
             merged[-1] = combined
         else:
@@ -387,7 +387,7 @@ def save_episode_subtitle_style(
     language: str = "th",
     preset: str = "lakorn_clean",
     prompt_font: str = "",
-    font_size: int = 46,
+    font_size: int = 50,
     enabled: bool = True,
     hide_speaker: bool = True,
 ) -> dict:

@@ -116,6 +116,24 @@ def generate_storyboard_image(
 
     gw_origin = (origin or settings.ai_gateway_url).rstrip("/")
     norm_target, target_backend, model, kf_engine = resolve_image_route(image_target)
+    from app.services.ai_gateway_video import is_dark_cinematic_scene, strip_ai_gloss
+
+    dark_scene = is_dark_cinematic_scene(clean_prompt)
+    clean_prompt = strip_ai_gloss(clean_prompt, dark_scene=dark_scene) or clean_prompt
+    low_prompt = clean_prompt.lower()
+    if "zero plastic skin" not in low_prompt and "raw candid 35mm" not in low_prompt:
+        if dark_scene:
+            clean_prompt = (
+                f"{clean_prompt.rstrip('. ')}. Raw candid 35mm live-action night film still, "
+                "motivated practical low-key lighting with clean natural shadows, authentic imperfect human skin pores "
+                "and subtle texture, natural wardrobe, zero beauty filter, zero plastic skin."
+            )
+        else:
+            clean_prompt = (
+                f"{clean_prompt.rstrip('. ')}. Raw candid 35mm live-action film still, natural unpolished daylight, "
+                "authentic imperfect human skin pores and subtle texture, natural wardrobe, "
+                "zero beauty filter, zero plastic skin."
+            )
     ref_b64 = _encode_ref_portrait(reference_image_path)
     if ref_b64 and "face identity lock" not in clean_prompt.lower() and "exact same face" not in clean_prompt.lower():
         clean_prompt = (
@@ -197,10 +215,10 @@ def generate_character_portrait(
     """Generate a photorealistic 3:4/9:16 character portrait via AI Gateway respecting `image_target`."""
     desc = (appearance_prompt or "").strip() or f"Thai drama {role_type} character named {name}"
     portrait_prompt = (
-        f"Photorealistic studio casting portrait of a real Thai live-action actor ({role_type}): {desc}. "
-        "Front-facing head-and-shoulders close-up, authentic human skin pores and natural Thai skin tones, "
-        "expressive natural eyes, warm natural soft key lighting, "
-        "clean neutral studio background, ARRI Alexa 35, 85mm f/1.8 shallow bokeh, sharp focus, no text, no watermark."
+        f"Raw candid 35mm live-action casting photograph of a real Thai actor ({role_type}): {desc}. "
+        "Front-facing head-and-shoulders close-up, natural unpolished daylight, authentic imperfect human skin pores "
+        "and subtle texture, natural wardrobe, expressive unguarded eyes, clean neutral background, "
+        "zero beauty filter, zero plastic skin, sharp focus, no text, no watermark."
     )
     return generate_storyboard_image(
         api_key=api_key,

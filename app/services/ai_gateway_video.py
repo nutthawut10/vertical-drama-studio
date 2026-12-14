@@ -25,26 +25,20 @@ from app.services.ffmpeg_composer import (
 
 GATEWAY_ORIGIN = "https://ai.nutthawut.dev"
 
-QUALITY_STEPS = {
-    "fast": 20,
-    "production": 28,
-    "ss_cinema": 40,
-    "a100_cinema": 45,
-    "tela_h3_ref2va": 20,
-    "tela_h3_fl2va": 20,
+QUALITY_SETTINGS: dict[str, dict[str, float | int | bool]] = {
+    "fast": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 2.9, "max_shot_sec": 2.8, "hd": False},
+    "production": {"steps": 28, "guidance_scale": 5.5, "i2v_guidance_scale": 3.0, "max_shot_sec": 3.0, "hd": False},
+    "ss_cinema": {"steps": 32, "guidance_scale": 5.5, "i2v_guidance_scale": 3.0, "max_shot_sec": 3.0, "hd": False},
+    "a100_cinema": {"steps": 14, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 3.5, "hd": True},
+    "tela_h3_ref2va": {"steps": 12, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 3.5, "hd": True},
+    "tela_h3_fl2va": {"steps": 12, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 3.5, "hd": True},
 }
 
-QUALITY_SETTINGS: dict[str, dict[str, float | int | bool]] = {
-    "fast": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 2.9, "max_shot_sec": 3.4, "hd": False},
-    "production": {"steps": 28, "guidance_scale": 5.5, "i2v_guidance_scale": 3.0, "max_shot_sec": 3.4, "hd": False},
-    "ss_cinema": {"steps": 32, "guidance_scale": 5.5, "i2v_guidance_scale": 3.0, "max_shot_sec": 3.4, "hd": False},
-    "a100_cinema": {"steps": 24, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 4.0, "hd": True},
-    "tela_h3_ref2va": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 4.0, "hd": True},
-    "tela_h3_fl2va": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 4.0, "hd": True},
-}
+QUALITY_STEPS: dict[str, int] = {k: int(v["steps"]) for k, v in QUALITY_SETTINGS.items()}
 
 NEGATIVE_PROMPT_DEFAULT = (
     "cartoon, anime, 3d render, cgi, illustration, painting, plastic skin, wax figure, "
+    "beauty filter, airbrushed skin, overly smooth skin, glossy cgi, "
     "doll face, uncanny valley, deformed face, distorted anatomy, extra fingers, extra limbs, "
     "mutated hands, disembodied hand, extra arm, floating prop, crossed eyes, blurry, low resolution, "
     "compression artifacts, flicker, frozen still frame, static photograph, sideways, rotated, "
@@ -53,11 +47,11 @@ NEGATIVE_PROMPT_DEFAULT = (
 )
 
 _SHOT_ANGLES = (
-    "upright level-horizon vertical 9:16 cinema framing matching the keyframe, subtle slow push-in, natural breathing, blinking, and speaking expression",
-    "upright level-horizon consistent framing with gentle head turn, authentic eye micro-expression shift, relaxed natural posture, and clear lip movement",
-    "upright level-horizon intimate emotional reaction beat, steady camera with subtle organic breathing motion, clear facial focus, no extra props",
-    "upright level-horizon calm smooth micro-tracking motion, composed natural posture and expressive gaze, stable background and lighting",
-    "upright level-horizon poised dramatic finish, gentle slow push-in, natural human emotion and blinking, identical environment",
+    "upright level-horizon vertical 9:16 speaking close-up matching the keyframe, natural lip articulation, authentic eye focus and breathing, subtle organic handheld micro-movement",
+    "upright level-horizon reactive eye and micro-expression beat, crisp gaze shift and subtle eyebrow or jaw tension, steady close handheld framing, no zoom-out",
+    "upright level-horizon slight framing shift to natural upper-body acting, subtle shoulder turn and relaxed conversational head gesture, identical background, no wide-zoom teleport",
+    "upright level-horizon reverse-beat intense listening reaction, natural blinking and quiet breathing, steady close-medium framing, identical environment",
+    "upright level-horizon poised dramatic close-up finish, gentle micro push-in on expressive eyes, authentic unguarded human emotion, identical lighting and background",
 )
 
 
@@ -75,12 +69,13 @@ def snap_wan_frames(duration_sec: float, fps: int = 16) -> int:
     return max(17, min(snapped, 81))
 
 
-def split_scene_durations(total_sec: float, max_shot_sec: float = 5.0) -> list[float]:
-    """แบ่งฉากยาว (สูงสุด 30 วิ) เป็นหลาย shot ย่อยที่แต่ละ shot ไม่เกิน max_shot_sec."""
-    total = max(2.0, min(float(total_sec or 4), 30.0))
-    if total <= max_shot_sec:
-        return [total]
-    count = int(math.ceil(total / max_shot_sec))
+def split_scene_durations(total_sec: float, max_shot_sec: float = 3.5) -> list[float]:
+    """แบ่งฉากยาว (สูงสุด 30 วิ) เป็นหลาย shot ย่อยที่แต่ละ shot ไม่เกิน max_shot_sec (2.5–3.5s coherence window)."""
+    total = max(2.0, min(float(total_sec or 3.2), 30.0))
+    cap = max(1.5, float(max_shot_sec or 3.5))
+    if total <= cap:
+        return [round(total, 2)]
+    count = int(math.ceil(total / cap))
     per_shot = round(total / count, 2)
     return [per_shot for _ in range(count)]
 
@@ -97,14 +92,40 @@ _DARK_SCENE_HINTS = (
 )
 
 _LAKORN_NATURAL_LOOK = (
-    "Prestigious Thai TV lakorn live-action realism, warm natural interior daylight, "
-    "authentic Thai skin texture, ARRI Alexa 35 85mm f/1.8 shallow bokeh, subtle natural eye emotion and clean broadcast color."
+    "Raw candid 35mm live-action film still, natural unpolished daylight, "
+    "authentic imperfect human skin pores and subtle texture, gentle organic handheld camera micro-movement, "
+    "natural wardrobe, zero beauty filter, zero plastic skin."
 )
 
 _DARK_CINEMA_LOOK = (
-    "Live-action photorealistic Thai cinema, authentic Thai skin texture, "
-    "motivated cinematic rim lighting with clean shadows, ARRI Alexa 35 85mm f/1.4 shallow bokeh, subtle natural eye emotion."
+    "Raw candid 35mm live-action night drama, motivated practical low-key rim lighting with clean natural shadows, "
+    "authentic imperfect human skin pores and subtle texture, gentle organic handheld camera micro-movement, "
+    "zero beauty filter, zero plastic skin."
 )
+
+_AI_GLOSS_TERMS = (
+    "cinematic masterpiece",
+    "volumetric rays",
+    "volumetric light",
+    "ethereal glow",
+    "glamorous",
+    "glowing",
+    "airbrushed",
+    "hyper-polished",
+)
+
+
+def strip_ai_gloss(text: str, *, dark_scene: bool = False) -> str:
+    """Remove glossy AI-looking buzzwords from normal daylight/interior prompts."""
+    out = str(text or "")
+    if not out.strip():
+        return ""
+    import re as _re
+
+    terms = ("cinematic masterpiece", "glamorous", "airbrushed", "hyper-polished") if dark_scene else _AI_GLOSS_TERMS
+    for term in terms:
+        out = _re.sub(rf"\b{_re.escape(term)}\b,?\s*", "", out, flags=_re.IGNORECASE)
+    return _re.sub(r"\s{2,}", " ", out).strip(" ,")
 
 
 def is_dark_cinematic_scene(*texts: str) -> bool:
@@ -137,7 +158,8 @@ def build_cinematic_video_prompt(
     parts.append("Upright vertical 9:16 portrait orientation with level horizon; never rotate sideways or upside down, never invent extra hands or unrelated objects")
     deterministic_full = " | ".join(p for p in parts if p)
     dark_scene = is_dark_cinematic_scene(visual_prompt, location_context, dialogue_context, shot_hint)
-    return _cinema_suffix(deterministic_full, is_i2v=is_i2v, dark_scene=dark_scene)[:760]
+    cleaned_full = strip_ai_gloss(deterministic_full, dark_scene=dark_scene)
+    return _cinema_suffix(cleaned_full, is_i2v=is_i2v, dark_scene=dark_scene)[:760]
 
 
 def enhance_prompt_via_gateway(
@@ -181,15 +203,15 @@ def enhance_prompt_via_gateway(
         else "Keep UPRIGHT vertical 9:16 portrait orientation with level horizon, exact setting and character appearance, ONE clear coherent physical action matching the dialogue emotion, and smooth steady camera motion without inventing extra people or random props. "
     )
     cinematography_rule = (
-        "3) Rich cinematic night/stormy live-action Thai drama lighting with clean motivated rim light, authentic Thai skin tones, 85mm f/1.4 shallow bokeh. "
+        "3) Rich practical low-key night/stormy live-action lighting with clean natural shadows, authentic imperfect human skin pores, raw candid 35mm texture, gentle organic handheld micro-movement, zero beauty filter, zero plastic skin. "
         if dark_scene
-        else "3) Prestigious Thai TV lakorn naturalism: warm natural daylight, authentic Thai skin tones, 85mm f/1.8 shallow bokeh, clean broadcast color. "
+        else "3) Raw candid 35mm live-action film still: natural unpolished daylight, authentic imperfect human skin pores and subtle texture, gentle organic handheld camera micro-movement, natural wardrobe, zero beauty filter, zero plastic skin. NEVER use glossy AI buzzwords like 'cinematic masterpiece', 'glowing', 'glamorous', or 'volumetric rays'. "
     )
     system_prompt = (
-        "You are an elite cinema director writing ONE concise, crystal-clear English video prompt (55-80 words MAX) "
-        "for a live-action Thai TV drama. STRICT RULES: "
+        "You are an elite short-drama director writing ONE ultra-crisp English video prompt (50-75 words MAX) "
+        "for a raw live-action vertical short drama (ReelShort/DramaBox style). STRICT RULES: "
         "1) Keep the exact location, character identity, upright 9:16 framing, and facial emotion matching the Thai dialogue — never invent extra people, disembodied arms, or random objects. "
-        "2) Focus on ONE coherent continuous action with stable upright framing so the video model never rotates, morphs, or smears. "
+        "2) Focus on ONE clear continuous action per shot with stable upright framing so the video model never rotates, morphs, or teleports. "
         f"{cinematography_rule}"
         f"{motion_rule}"
         "No subtitles, no text on screen, no markdown. Output ONE concise paragraph ending with a period."
@@ -223,7 +245,8 @@ def enhance_prompt_via_gateway(
                     and len(content.split()) >= 25
                     and content[-1] in ".!?"
                 ):
-                    return _cinema_suffix(content, is_i2v=is_i2v, dark_scene=dark_scene)[:720]
+                    cleaned_content = strip_ai_gloss(content, dark_scene=dark_scene)
+                    return _cinema_suffix(cleaned_content, is_i2v=is_i2v, dark_scene=dark_scene)[:720]
         except httpx.HTTPError:
             continue
     return build_cinematic_video_prompt(
@@ -239,12 +262,12 @@ def enhance_prompt_via_gateway(
 def _cinema_suffix(prompt: str, is_i2v: bool = False, dark_scene: bool | None = None) -> str:
     lower = prompt.lower()
     is_dark = is_dark_cinematic_scene(prompt) if dark_scene is None else bool(dark_scene)
-    if "arri alexa" in lower or "live-action" in lower or "photorealistic" in lower or "lakorn naturalism" in lower:
+    if "zero plastic skin" in lower or "raw candid 35mm" in lower:
         extra = ""
     else:
         extra = f" {_DARK_CINEMA_LOOK if is_dark else _LAKORN_NATURAL_LOOK}"
-    if is_i2v and not any(k in lower for k in ("head turn", "blink", "breathing", "camera slowly", "dolly")):
-        extra += " Natural continuous subtle human motion, gentle blinking, expressive eye micro-expressions, soft breathing, slight head movement, smooth slow camera push-in."
+    if is_i2v and not any(k in lower for k in ("head turn", "blink", "breathing", "camera slowly", "dolly", "handheld")):
+        extra += " Natural continuous subtle human motion, gentle blinking, expressive eye micro-expressions, soft breathing, slight head movement, gentle organic handheld micro-movement."
     return f"{prompt}{extra}".strip()
 
 
@@ -345,6 +368,11 @@ def _generate_single_shot(
             "ltx-2.5-22b" if quality == "a100_cinema"
             else ("wan2.2-i2v-14b" if reference_image_b64 else "ltx-video-0.9.7")
         )
+    min_steps = (
+        6
+        if (quality in ("tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema") or locked_model.startswith("tela-"))
+        else 12
+    )
     payload: dict[str, object] = {
         "model": locked_model,
         "video_model": locked_model,
@@ -356,7 +384,7 @@ def _generate_single_shot(
         "prompt": prompt,
         "aspect_ratio": aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1"} else "9:16",
         "num_frames": num_frames,
-        "num_steps": max(12, min(int(num_steps or 40), 50)),
+        "num_steps": max(min_steps, min(int(num_steps or 12), 50)),
         "guidance_scale": round(max(2.0, min(float(guidance_scale or 5.5), 9.0)), 2),
         "decode_timestep": 0.05,
         "decode_noise_scale": 0.025,
@@ -405,6 +433,8 @@ def _generate_single_shot(
             polled = httpx.get(polling_url, headers=headers, timeout=30)
         except httpx.HTTPError:
             continue
+        if polled.status_code in {401, 403, 404}:
+            return False, f"AI Gateway ปฏิเสธการติดตามงาน ({polled.status_code})", job_id, False
         if polled.status_code >= 400:
             continue
         body = polled.json() if polled.content else {}
@@ -687,6 +717,8 @@ def try_generate_colab_video(
             shot_paths.append(shot_up)
             job_ids.append(job_id[:6])
 
+        if _is_cancelled(cancel_check):
+            raise JobCancelled("ยกเลิกโดยผู้ใช้")
         if on_progress:
             on_progress(f"กำลังตัดต่อรวม {len(shot_paths)} ช็อต (Hard Cut)")
         stitch_shots_crossfade(shot_paths, destination, fade_sec=0.0)
