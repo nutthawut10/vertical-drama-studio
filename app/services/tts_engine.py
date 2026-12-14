@@ -16,6 +16,8 @@ _ELEVEN_MALE = "pNInz6obpgDQGcFmaJgB"
 _EMOTION_PROSODY = {
     "neutral": ("+0%", "+0Hz"),
     "cute": ("+4%", "+4Hz"),
+    "playful": ("+6%", "+4Hz"),
+    "sarcastic": ("-2%", "-1Hz"),
     "romantic": ("-8%", "-2Hz"),
     "sad": ("-14%", "-5Hz"),
     "tense": ("+4%", "+2Hz"),
@@ -38,7 +40,9 @@ def _normalize_thai_speech(text: str) -> str:
 
 
 _CUE_EMOTION_MAP = (
-    (re.compile(r"น่ารัก|สดใส|อ้อน|ขำ|ยิ้ม|ขี้เล่น|cute|playful|sweet|cheerful", re.I), "cute"),
+    (re.compile(r"ขี้เล่น|แซว|หยอก|กวน|หัวเราะ|ขำ|ตลก|playful|teas|chuckle|jok", re.I), "playful"),
+    (re.compile(r"ประชด|เหน็บ|เสียดสี|ยิ้มมุมปาก|sarcas|smirk|witty", re.I), "sarcastic"),
+    (re.compile(r"น่ารัก|สดใส|อ้อน|ยิ้ม|cute|sweet|cheerful", re.I), "cute"),
     (re.compile(r"โกรธ|เดือด|ตวาด|ฟาด|แค้น|angry|furious", re.I), "angry"),
     (re.compile(r"เร่ง|ด่วน|หนี|อันตราย|ตึงเครียด|ช็อก|ตกใจ|หอบ|tense|urgent|panic|action", re.I), "tense"),
     (re.compile(r"กระซิบ|เบา|ซุ่ม|เงียบ|เย็นชา|เยือกเย็น|whisper|cold", re.I), "whisper"),
@@ -462,7 +466,7 @@ def direct_voice_with_llm(
             '{"spoken": str, "emotion": "neutral|romantic|sad|tense|angry|whisper|excited", '
             '"rate": "-14%", "pitch": "-4Hz"}'
         )
-    for model_name in ("gemini-2.5-flash", "openai/gpt-oss-120b", "auto"):
+    for model_name in ("gemini-3-flash-preview", "gemini-2.5-flash", "openai/gpt-oss-120b", "auto"):
         try:
             r = httpx.post(
                 f"{origin.rstrip('/')}/v1/chat/completions",
