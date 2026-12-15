@@ -20,7 +20,66 @@ CHARACTER_REF_SLOTS: dict[str, str] = {
     "full_body": "เต็มตัว (เห็นชุด)",
     "expr_angry": "โกรธ / ตึงเครียด",
     "expr_sad": "เศร้า / อ่อนโยน",
-    "outfit_alt": "ชุดรอง / งานพิเศษ",
+    "outfit_alt": "ชุดกาล่า / งานพิเศษ",
+    "outfit_casual": "ชุดลำรอง / คาเฟ่-อยู่บ้าน",
+    "outfit_office": "ชุดทำงาน / ประชุมบอร์ด",
+    "outfit_luxury_day": "ชุดหรูกลางวัน / รีสอร์ต",
+    "outfit_evening_glam": "ชุดราตรีหรู / ดินเนอร์ VIP",
+    "outfit_sleepwear": "ชุดนอนซาติน / ห้องนอน",
+    "outfit_action_rain": "ชุดโค้ท / กลางคืน-ฝนตก",
+}
+
+WARDROBE_SLOT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("มุมกล้อง & อารมณ์ (6)", ("front_neutral", "profile_side", "full_body", "expr_angry", "expr_sad", "outfit_alt")),
+    ("คลังเสื้อผ้าหลายวัน / Multi-Day Wardrobe (6)", ("outfit_casual", "outfit_office", "outfit_luxury_day", "outfit_evening_glam", "outfit_sleepwear", "outfit_action_rain")),
+)
+
+SLOT_GENERATION_PROMPTS: dict[str, tuple[str, str]] = {
+    # slot -> (female_prompt_template, male_prompt_template)
+    "profile_side": (
+        "Three-quarter 45-degree side profile luxury beauty portrait of the EXACT same woman from the reference image, identical face, eyes, hair, and outfit, graceful turn over shoulder, warm golden-hour luxury interior lighting, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
+        "Three-quarter 45-degree side profile cinematic portrait of the EXACT same man from the reference image, identical face, jawline, hair, and suit, sharp composed side glance, warm golden-hour luxury interior lighting, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
+    ),
+    "full_body": (
+        "Full-body standing editorial fashion shot from head to toe of the EXACT same woman from the reference image, identical face and hair, showing curvy hourglass S-curve silhouette and sleek stiletto heels in warm golden-hour teakwood and marble luxury hotel corridor, 50mm f/1.8, photorealistic live-action, zero text",
+        "Full-body standing editorial shot from head to toe of the EXACT same man from the reference image, identical face and hair, tall broad-shouldered build in bespoke 3-piece luxury suit and leather dress shoes, warm golden-hour luxury hotel corridor, 50mm f/1.8, photorealistic live-action, zero text",
+    ),
+    "expr_angry": (
+        "Intense dramatic medium close-up portrait of the EXACT same woman from the reference image, identical face and hair, fierce cold anger, furrowed brows, piercing glare, tense jaw, warm golden-hour penthouse lighting, 85mm f/1.4 bokeh, photorealistic live-action, zero text",
+        "Intense dramatic medium close-up portrait of the EXACT same man from the reference image, identical face and hair, fierce cold anger, furrowed brows, sharp intense glare, clenched jaw, warm golden-hour penthouse lighting, 85mm f/1.4 bokeh, photorealistic live-action, zero text",
+    ),
+    "expr_sad": (
+        "Emotional vulnerable medium close-up portrait of the EXACT same woman from the reference image, identical face and hair, glistening teary eyes, gentle sorrowful expression, soft warm window light, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
+        "Emotional vulnerable medium close-up portrait of the EXACT same man from the reference image, identical face and hair, glistening eyes, restrained heartbreak and quiet sorrow, soft warm window light, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
+    ),
+    "outfit_alt": (
+        "Glamorous high-fashion evening gala portrait of the EXACT same woman from the reference image, identical face and hair, curvy hourglass S-curve figure wearing a fitted midnight-black silk off-shoulder evening gown with diamond necklace, warm champagne chandelier ballroom lighting, 85mm f/1.4 bokeh, photorealistic live-action, zero text",
+        "Glamorous evening gala portrait of the EXACT same man from the reference image, identical face and hair, wearing a bespoke black velvet luxury tuxedo with silk lapel and bow tie, warm champagne chandelier ballroom lighting, 85mm f/1.4 bokeh, photorealistic live-action, zero text",
+    ),
+    "outfit_casual": (
+        "Chic quiet-luxury daytime casual portrait of the EXACT same woman from the reference image, identical face and glossy wavy hair, curvy hourglass S-curve figure wearing a flattering fitted ribbed ivory knit cardigan top showing slender waist with high-waisted tailored denim skirt and delicate gold jewelry, bright sunlit luxury cafe terrace, 85mm f/1.4 bokeh, photorealistic live-action, zero text",
+        "Chic quiet-luxury daytime casual portrait of the EXACT same man from the reference image, identical face and styled dark hair, tall athletic build wearing a fitted soft cream cashmere knit sweater over crisp white tee and tailored dark trousers with luxury watch, bright sunlit modern cafe lounge, 85mm f/1.4 bokeh, photorealistic live-action, zero text",
+    ),
+    "outfit_office": (
+        "Sharp executive CEO portrait of the EXACT same woman from the reference image, identical face and hair, curvy hourglass S-curve figure wearing a tailored luxury white-and-gold pearl-button tweed power blazer over a fitted champagne silk camisole and sleek pencil skirt, sunlit glass high-rise executive office, 85mm f/1.4 bokeh, photorealistic live-action, zero text",
+        "Sharp executive CEO portrait of the EXACT same man from the reference image, identical face and hair, broad shoulders wearing a sleek dark slate tailored blazer over crisp open-collar white dress shirt (no tie, modern billionaire look) with luxury steel watch, sunlit glass high-rise executive boardroom, 85mm f/1.4 bokeh, photorealistic live-action, zero text",
+    ),
+    "outfit_luxury_day": (
+        "High-fashion daytime luxury resort portrait of the EXACT same woman from the reference image, identical face and hair, curvy hourglass S-curve figure wearing a flattering body-skimming pastel-champagne silk wrap sundress with slender defined waist, designer leather handbag, sunlit tropical luxury villa terrace with teakwood and marble, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
+        "High-fashion daytime luxury resort portrait of the EXACT same man from the reference image, identical face and hair, tall lean build wearing a crisp tailored ivory-beige linen summer blazer over a fitted charcoal silk knit polo shirt, sunlit luxury resort villa terrace with warm teakwood and pool bokeh, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
+    ),
+    "outfit_evening_glam": (
+        "Ultra-glamorous VIP rooftop dinner portrait of the EXACT same woman from the reference image, identical face and hair, curvy hourglass S-curve figure wearing a dazzling fitted emerald-jade silk-satin sweetheart evening dress with diamond drop earrings, warm golden city skyline evening bokeh, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
+        "Ultra-glamorous VIP rooftop dinner portrait of the EXACT same man from the reference image, identical face and hair, wearing a sharp bespoke obsidian-black evening dinner jacket over a sleek black silk button-down shirt with subtle gold lapel pin, warm golden city skyline evening bokeh, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
+    ),
+    "outfit_sleepwear": (
+        "Tasteful luxury morning bedroom portrait of the EXACT same woman from the reference image, identical face and soft loose wavy hair, wearing an elegant belted champagne-blush silk satin wrap robe over matching luxury silk loungewear, soft morning golden sunlight streaming through sheer curtains in a luxury penthouse bedroom, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
+        "Tasteful luxury morning bedroom portrait of the EXACT same man from the reference image, identical face and softly tousled dark hair, wearing a crisp dark navy-blue piped silk-cotton luxury loungewear shirt, soft morning golden sunlight streaming through sheer curtains in a luxury penthouse suite, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
+    ),
+    "outfit_action_rain": (
+        "Dramatic rainy-night confrontation portrait of the EXACT same woman from the reference image, identical face and windswept dark hair, wearing a sleek belted luxury camel-beige wool trench coat over a fitted black dress, realistic night rain droplets and practical Bangkok city lights bokeh, 85mm f/1.4, photorealistic live-action, zero text",
+        "Dramatic rainy-night confrontation portrait of the EXACT same man from the reference image, identical face and damp dark hair, wearing a sharp tailored long black wool overcoat over a fitted black turtleneck, realistic night rain droplets and practical Bangkok city lights bokeh, 85mm f/1.4, photorealistic live-action, zero text",
+    ),
 }
 
 
@@ -104,6 +163,22 @@ def select_best_character_ref(
     hay = f"{visual_prompt} {camera}".lower()
     emo = (emotion or "").lower()
     order: list[str] = []
+    # 1. Context-aware Multi-Day Wardrobe matching (so characters naturally wear appropriate outfits per scene!)
+    if any(k in hay for k in ("bedroom", "waking up", "wake up", "morning bed", "pajama", "robe", "ห้องนอน", "ตื่นนอน", "ลืมตาตื่น", "เตียง")):
+        order.append("outfit_sleepwear")
+    if any(k in hay for k in ("rooftop", "rain", "storm", "airport", "rainy", "trench coat", "overcoat", "ดาดฟ้า", "ฝนตก", "สนามบิน", "พายุ")):
+        order.append("outfit_action_rain")
+    if any(k in hay for k in ("boardroom", "office", "meeting", "conference", "contract", "company", "hq", "ห้องประชุม", "ออฟฟิศ", "บริษัท", "เซ็นสัญญา")):
+        order.append("outfit_office")
+    if any(k in hay for k in ("vip dinner", "rooftop dinner", "auction", "charity", "red carpet", "ดินเนอร์", "ประมูล", "งานราตรี")):
+        order.append("outfit_evening_glam")
+    if any(k in hay for k in ("gala", "ballroom", "evening gown", "banquet", "party", "งานเลี้ยง", "กาล่า", "ชุดราตรี", "งานหมั้น")):
+        order.extend(["outfit_alt", "outfit_evening_glam"])
+    if any(k in hay for k in ("resort", "villa", "yacht", "boutique", "shopping", "lobby", "รีสอร์ต", "วิลล่า", "ยอชต์", "ช้อปปิ้ง")):
+        order.append("outfit_luxury_day")
+    if any(k in hay for k in ("cafe", "coffee", "casual", "living room", "home", "park", "คาเฟ่", "ร้านกาแฟ", "อยู่บ้าน", "วันหยุด", "ลำรอง")):
+        order.append("outfit_casual")
+    # 2. Framing & Emotion matching
     if any(k in hay for k in ("wide shot", "full body", "walking", "entering", "establishing", "เต็มตัว", "เดิน")):
         order.append("full_body")
     if any(k in hay for k in ("side-profile", "profile", "over-the-shoulder", "looking away", "หันข้าง")):
@@ -112,9 +187,11 @@ def select_best_character_ref(
         order.append("expr_angry")
     if emo in {"sad", "romantic"} or any(k in hay for k in ("cry", "tears", "sad", "tender", "เศร้า", "ร้องไห้")):
         order.append("expr_sad")
-    if any(k in hay for k in ("gala", "ballroom", "evening gown", "party", "งานเลี้ยง", "กาล่า", "ชุดราตรี")):
-        order.append("outfit_alt")
-    order.extend(["front_neutral", "profile_side", "full_body", "expr_angry", "expr_sad", "outfit_alt"])
+    order.extend([
+        "front_neutral", "outfit_office", "outfit_luxury_day", "outfit_casual",
+        "outfit_evening_glam", "outfit_alt", "outfit_action_rain", "outfit_sleepwear",
+        "profile_side", "full_body", "expr_angry", "expr_sad",
+    ])
 
     for slot in order:
         cand = rdir / f"{slot}.png"

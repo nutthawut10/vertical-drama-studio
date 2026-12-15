@@ -2799,3 +2799,101 @@ def glam_upgrade_all_characters_route(
         return RedirectResponse(f"/studio/series/{series.id}/characters", status_code=303)
     finally:
         db.close()
+
+
+@router.post("/studio/series/{series_id}/characters/{char_id}/gen-wardrobe")
+def generate_character_wardrobe_pack_route(
+    request: Request,
+    series_id: int,
+    char_id: int,
+    overwrite: str = Form(""),
+    csrf: str = Form(""),
+):
+    """Auto-generate all missing Multi-Day Wardrobe & Angle/Expression slots (12 total) face-locked to hero portrait."""
+    from concurrent.futures import ThreadPoolExecutor
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+    from app.services.character_sheet import (
+        SLOT_GENERATION_PROMPTS,
+        character_ref_dir,
+        portrait_path_for,
+        save_character_ref_slot,
+    )
+    from app.services.storyboard_gen import _detect_glam_gender, generate_storyboard_image
+
+    wants_json = _wants_json(request)
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401) if wants_json else go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404) if wants_json else RedirectResponse("/studio", status_code=303)
+        ch = db.get(SeriesCharacter, char_id)
+        if ch is None or ch.series_id != series.id:
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404) if wants_json else RedirectResponse(f"/studio/series/{series.id}/characters", status_code=303)
+
+        gw_row = db.query(ApiKey).filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway").one_or_none()
+        gw_key = decrypt_secret(gw_row.encrypted_key) if gw_row else ""
+        if not gw_key:
+            msg = "กรุณาเชื่อมต่อคีย์ AI Gateway ในหน้าตั้งค่าก่อนเจนคลังชุดตัวละคร"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=400)
+            flash(request, msg, "warn")
+            return RedirectResponse(f"/studio/series/{series.id}/characters", status_code=303)
+
+        hero_p = portrait_path_for(series.id, ch.id)
+        if not hero_p.is_file() and ch.reference_image_path and Path(ch.reference_image_path).is_file():
+            hero_p = Path(ch.reference_image_path)
+        if not hero_p.is_file():
+            msg = f"กรุณาเจนหรืออัปโหลดรูปหลักของ {ch.name} ก่อน เพื่อให้ล็อกหน้าข้ามชุดได้แม่นยำ"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=400)
+            flash(request, msg, "warn")
+            return RedirectResponse(f"/studio/series/{series.id}/characters", status_code=303)
+
+        rdir = character_ref_dir(series.id, ch.id)
+        force = overwrite.strip().lower() in ("1", "true", "on", "yes")
+        target_slots = [
+            s for s in SLOT_GENERATION_PROMPTS
+            if force or not (rdir / f"{s}.png").is_file()
+        ]
+        if not target_slots:
+            msg = f"{ch.name} มีคลังรูปและชุดครบทั้ง 12 แบบแล้ว"
+            if wants_json:
+                return JSONResponse({"ok": True, "generated": 0, "message": msg})
+            flash(request, msg, "info")
+            return RedirectResponse(f"/studio/series/{series.id}/characters", status_code=303)
+
+        gender = _detect_glam_gender(ch.name or "", ch.appearance_prompt or "", ch.voice_id or "")
+        is_male = gender == "male"
+        app_snippet = (ch.appearance_prompt or "")[:340]
+        s_id, c_id = series.id, ch.id
+
+        def _bg_wardrobe():
+            def _one(slot_key: str):
+                f_tpl, m_tpl = SLOT_GENERATION_PROMPTS[slot_key]
+                base_dir = m_tpl if is_male else f_tpl
+                prompt = f"{base_dir}. Subject details: {app_snippet}"
+                res = generate_storyboard_image(
+                    api_key=gw_key,
+                    prompt=prompt,
+                    image_target="gateway_imagen",
+                    aspect_ratio="9:16",
+                    reference_image_path=hero_p,
+                )
+                if res.get("ok") and res.get("image_bytes"):
+                    save_character_ref_slot(res["image_bytes"], s_id, c_id, slot_key)
+
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                list(ex.map(_one, target_slots))
+
+        threading.Thread(target=_bg_wardrobe, daemon=True).start()
+        msg = f"เริ่มเจนคลังชุดและมุมกล้องของ {ch.name} ({len(target_slots)} แบบ) ในพื้นหลังแล้ว — รีเฟรชหน้าใน ~30 วินาทีเพื่อดูภาพทั้งหมด"
+        if wants_json:
+            return JSONResponse({"ok": True, "queued_slots": len(target_slots), "message": msg})
+        flash(request, msg, "ok")
+        return RedirectResponse(f"/studio/series/{series.id}/characters", status_code=303)
+    finally:
+        db.close()

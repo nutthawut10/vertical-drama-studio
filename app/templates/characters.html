@@ -121,8 +121,15 @@
     {% if ref_slots %}
     {% set crefs = (char_refs|default({})).get(character.id, {}) %}
     <details class="compact-panel mt-12" style="box-shadow:none">
-      <summary style="padding:8px 12px;font-size:12.5px">{{ L('Multi-Reference Pack', 'คลังรูปหลายมุม / อารมณ์') }} ({{ crefs|length }}/{{ ref_slots|length }})</summary>
+      <summary style="padding:8px 12px;font-size:12.5px">{{ L('Multi-Reference & Wardrobe Pack', 'คลังรูปหลายมุม / อารมณ์ / เสื้อผ้าหลายวัน') }} ({{ crefs|length }}/{{ ref_slots|length }})</summary>
       <div class="panel-body" style="padding:10px">
+        <div class="row" style="justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+          <span class="tiny">{{ L('Auto-matched to scenes (office, casual, resort, gala, bedroom, rain).', 'ระบบดึงชุดและอารมณ์ที่ตรงกับแต่ละฉากไปเจนวิดีโออัตโนมัติ (ทำงาน / ลำรอง / รีสอร์ต / ราตรี / ห้องนอน / ฝนตก)') }}</span>
+          <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/gen-wardrobe" style="margin:0">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button type="submit" class="btn-ios-quiet btn-small btn-glam">{{ L('Auto-Gen Missing Outfits', 'เจนชุด & มุมที่ขาดอัตโนมัติ') }}</button>
+          </form>
+        </div>
         <div class="ref-slot-grid">
           {% for slot_key, slot_label in ref_slots.items() %}
           {% set sinfo = crefs.get(slot_key) %}
