@@ -806,8 +806,8 @@
               <option value="16:9" {% if def_sb_ar == '16:9' %}selected{% endif %}>16:9</option>
             </select>
             <select id="sb-cnt-{{ scene.id }}" aria-label="{{ L('Storyboard Frames', 'จำนวนเฟรม') }}" style="width:auto;padding:4px 6px;font-size:11.5px;border-radius:8px">
-              <option value="3" selected>{{ L('3 Frames', '3 เฟรม') }}</option>
-              <option value="1">{{ L('1 Frame', '1 เฟรม') }}</option>
+              <option value="1" selected>{{ L('1 Frame (Recommended)', '1 เฟรม (แนะนำ)') }}</option>
+              <option value="3">{{ L('3 Frames', '3 เฟรม') }}</option>
             </select>
             <button type="button" class="btn-ios-quiet btn-small btn-gen-storyboard-img" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-image" data-primary-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-primary" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">{{ L('Generate Storyboard', 'เจนภาพ Storyboard') }}</button>
           </div>

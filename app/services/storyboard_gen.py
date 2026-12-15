@@ -511,6 +511,102 @@ def resolve_scene_storyboard_paths(series_id: int, episode_id: int, scene_id: in
     return out
 
 
+def verify_storyboard_visual_qa(
+    *,
+    api_key: str,
+    image_bytes: bytes,
+    prompt: str,
+    speaker_name: str = "",
+    location_context: str = "",
+    reference_image_path: Path | None = None,
+    origin: str | None = None,
+) -> dict[str, Any]:
+    """Run fast Gemini Vision QA on a freshly generated Storyboard image.
+
+    Checks character identity, wardrobe/outfit match, lighting/weather/location mood,
+    and photorealism (no text/collage/deformed face). Returns:
+    {"ok": True, "passed": bool, "score": int, "issues": list[str], "fix_hint": str}
+    Always fails-open (passed=True) if the Vision API is unreachable so renders never stall.
+    """
+    import base64
+    import io
+    import json
+    import re
+    import httpx
+    from PIL import Image
+
+    if not (api_key or "").strip() or not image_bytes:
+        return {"ok": False, "passed": True, "score": 80, "issues": [], "fix_hint": ""}
+
+    def _to_small_jpeg_b64(raw: bytes, max_side: int = 512) -> str:
+        im = Image.open(io.BytesIO(raw)).convert("RGB")
+        im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=82)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+
+    try:
+        cand_b64 = _to_small_jpeg_b64(image_bytes, max_side=512)
+        content: list[dict[str, Any]] = [
+            {
+                "type": "text",
+                "text": (
+                    "You are a strict Thai/C-Drama film continuity & visual QA supervisor. "
+                    "Inspect the CANDIDATE storyboard frame (Image 1"
+                    + (", compared with the CHARACTER REFERENCE portrait in Image 2" if (reference_image_path and reference_image_path.is_file()) else "")
+                    + ") against the scene specification below.\n"
+                    f"Speaker: {speaker_name or 'lead character'}\n"
+                    f"Location/Atmosphere: {(location_context or '')[:240]}\n"
+                    f"Scene Prompt: {(prompt or '')[:550]}\n\n"
+                    "Check ALL 4 criteria strictly:\n"
+                    "1) Character & gender match (does the face/gender/age match the speaker & reference portrait?)\n"
+                    "2) Wardrobe / outfit consistency (does the outfit match the scene prompt — e.g. overcoat/suit in rain vs evening gown; NO random mismatched clothes or unexpected extra people dominating the frame)\n"
+                    "3) Lighting, weather & location mood (e.g. cold blue rainy night rooftop must NOT look warm orange sunny indoor)\n"
+                    "4) Clean live-action photorealism (NO split-screen collage, NO text/watermarks, NO badly deformed face/hands)\n\n"
+                    'Respond with STRICT JSON ONLY (no markdown): '
+                    '{"pass": true/false, "score": 0-100, "issues": ["short issue"], "fix_hint": "concise 1-sentence English correction directive if pass=false else empty string"}'
+                ),
+            },
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{cand_b64}"}},
+        ]
+        if reference_image_path and reference_image_path.is_file():
+            try:
+                ref_b64 = _to_small_jpeg_b64(reference_image_path.read_bytes(), max_side=384)
+                content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{ref_b64}"}})
+            except Exception:
+                pass
+
+        base = (origin or settings.ai_gateway_url or "").rstrip("/")
+        if not base:
+            return {"ok": False, "passed": True, "score": 80, "issues": [], "fix_hint": ""}
+        r = httpx.post(
+            f"{base}/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key.strip()}", "Content-Type": "application/json"},
+            json={
+                "model": "gemini-2.5-flash",
+                "messages": [{"role": "user", "content": content}],
+                "temperature": 0.1,
+                "max_tokens": 220,
+            },
+            timeout=25.0,
+        )
+        if r.status_code != 200:
+            return {"ok": False, "passed": True, "score": 80, "issues": [], "fix_hint": ""}
+        data = r.json() or {}
+        raw_txt = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        m = re.search(r"\{[\s\S]*\}", raw_txt)
+        if not m:
+            return {"ok": False, "passed": True, "score": 80, "issues": [], "fix_hint": ""}
+        parsed = json.loads(m.group(0))
+        score = int(parsed.get("score") or 80)
+        passed = bool(parsed.get("pass", True)) and score >= 72
+        issues = [str(x).strip() for x in (parsed.get("issues") or []) if str(x).strip()][:4]
+        fix_hint = str(parsed.get("fix_hint") or "").strip()[:260]
+        return {"ok": True, "passed": passed, "score": score, "issues": issues, "fix_hint": fix_hint}
+    except Exception:
+        return {"ok": False, "passed": True, "score": 80, "issues": [], "fix_hint": ""}
+
+
 def ensure_scene_3frame_storyboards(
     *,
     series_id: int,
@@ -521,47 +617,66 @@ def ensure_scene_3frame_storyboards(
     aspect_ratio: str = "9:16",
     reference_image_path: Path | None = None,
     shot_plan: list[str] | None = None,
-    target_frames: int = 3,
+    target_frames: int = 1,
+    force_regenerate: bool = False,
+    enable_visual_qa: bool = True,
+    speaker_name: str = "",
+    location_context: str = "",
     on_progress: Any = None,
     cancel_check: Any = None,
 ) -> list[Path]:
-    """Auto-generate any missing storyboard frames (slots 1..3: Opening / Mid Peak / Ending Beat)
-    before video rendering, locking face/outfit/room consistency to Frame 1 & character portrait,
-    and offloading to NAS automatically so Multi-Shot I2V uses all 3 frames in the final video.
+    """Generate 1 Master Storyboard (default) or up to 3 frames before video rendering.
+
+    When `force_regenerate=True`, always generates fresh Storyboard(s) for the current
+    scene/cast/wardrobe and cleans up any stale extra frames (e.g. old f2/f3 when target_frames=1).
+    When `enable_visual_qa=True`, runs Gemini Vision QA to verify face, wardrobe, lighting,
+    and location match, auto-retrying up to 2 times with corrective directives if needed.
     """
     from app.services.nas_storage import ensure_local_file, has_nas_file, pin_local_file, upload_file_async
 
     root = settings.storage_path.resolve()
-    want_slots = tuple(range(1, max(1, min(3, int(target_frames or 3))) + 1))
+    n_target = max(1, min(3, int(target_frames or 1)))
+    want_slots = tuple(range(1, n_target + 1))
     slot_paths: dict[int, Path] = {}
 
-    # 1. Fetch any existing frames from local disk or NAS (and pin local copies during render)
-    for slot in want_slots:
-        p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
-        try:
-            rel = p.resolve().relative_to(root).as_posix()
-        except Exception:
-            rel = ""
-        is_valid_local = False
-        try:
-            is_valid_local = p.is_file() and p.stat().st_size >= 4000
-        except OSError:
-            is_valid_local = False
-        if not is_valid_local and rel:
+    # When regenerating with fewer frames (e.g. 1 Master Frame), remove stale extra slots locally
+    if force_regenerate and n_target < 3:
+        for stale_slot in range(n_target + 1, 4):
+            stale_p = storyboard_frame_path(series_id, episode_id, scene_id, stale_slot)
             try:
-                if has_nas_file(rel):
-                    ensure_local_file(rel, p)
+                if stale_p.is_file():
+                    stale_p.unlink(missing_ok=True)
             except Exception:
                 pass
-        elif is_valid_local and rel:
-            pin_local_file(rel)
-        try:
-            if p.is_file() and p.stat().st_size >= 4000:
-                slot_paths[slot] = p
-        except OSError:
-            pass
 
-    # Fast path: all 3 frames already exist!
+    # 1. Fetch existing frames from local disk or NAS (skipped when force_regenerate=True)
+    if not force_regenerate:
+        for slot in want_slots:
+            p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
+            try:
+                rel = p.resolve().relative_to(root).as_posix()
+            except Exception:
+                rel = ""
+            is_valid_local = False
+            try:
+                is_valid_local = p.is_file() and p.stat().st_size >= 4000
+            except OSError:
+                is_valid_local = False
+            if not is_valid_local and rel:
+                try:
+                    if has_nas_file(rel):
+                        ensure_local_file(rel, p)
+                except Exception:
+                    pass
+            elif is_valid_local and rel:
+                pin_local_file(rel)
+            try:
+                if p.is_file() and p.stat().st_size >= 4000:
+                    slot_paths[slot] = p
+            except OSError:
+                pass
+
+    # Fast path: all requested frames already exist (when not forcing fresh regeneration)
     if len(slot_paths) >= len(want_slots) or not (api_key or "").strip():
         return [slot_paths[s] for s in want_slots if s in slot_paths]
 
@@ -582,28 +697,75 @@ def ensure_scene_3frame_storyboards(
             if (slot > 1 and ref_for_slot is not None and 1 in slot_paths)
             else ""
         )
-        frame_prompt = f"{base_prompt.rstrip('. ')}. {meta['directive']}{beat_hint}{color_lock}"
-        try:
-            res = generate_storyboard_image(
-                api_key=api_key,
-                prompt=frame_prompt[:1480],
-                image_target="gateway_imagen",
-                aspect_ratio=aspect_ratio,
-                reference_image_path=ref_for_slot,
-            )
-            if res.get("ok") and res.get("image_bytes"):
-                p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(res["image_bytes"])
-                try:
-                    rel_new = p.resolve().relative_to(root).as_posix()
-                    pin_local_file(rel_new)
-                    upload_file_async(p, rel_new, keep_local_override=True)
-                except Exception:
-                    pass
-                return slot, p
-        except Exception:
-            pass
+        max_attempts = 3 if (enable_visual_qa and slot == 1) else 1
+        qa_correction = ""
+        best_bytes: bytes | None = None
+        best_score = -1
+
+        for attempt in range(max_attempts):
+            if callable(cancel_check) and cancel_check():
+                return slot, None
+            corr_txt = f" CRITICAL FIX: {qa_correction}." if qa_correction else ""
+            frame_prompt = f"{base_prompt.rstrip('. ')}. {meta['directive']}{beat_hint}{color_lock}{corr_txt}"
+            try:
+                res = generate_storyboard_image(
+                    api_key=api_key,
+                    prompt=frame_prompt[:1480],
+                    image_target="gateway_imagen",
+                    aspect_ratio=aspect_ratio,
+                    reference_image_path=ref_for_slot,
+                )
+                img_bytes = res.get("image_bytes") if res.get("ok") else None
+                if not img_bytes:
+                    continue
+                if enable_visual_qa and slot == 1:
+                    if callable(on_progress):
+                        try:
+                            on_progress(f"กำลังตรวจคุณภาพ Storyboard ด้วย AI Vision (รอบ {attempt + 1}/{max_attempts})...")
+                        except Exception:
+                            pass
+                    qa = verify_storyboard_visual_qa(
+                        api_key=api_key,
+                        image_bytes=img_bytes,
+                        prompt=base_prompt,
+                        speaker_name=speaker_name,
+                        location_context=location_context,
+                        reference_image_path=ref_for_slot,
+                    )
+                    sc = int(qa.get("score") or 80)
+                    if sc > best_score:
+                        best_score = sc
+                        best_bytes = img_bytes
+                    if qa.get("passed", True):
+                        if callable(on_progress):
+                            try:
+                                on_progress(f"Storyboard ผ่านการตรวจ QA ({sc}/100) · พร้อมเรนเดอร์")
+                            except Exception:
+                                pass
+                        break
+                    qa_correction = qa.get("fix_hint") or "; ".join(qa.get("issues") or [])
+                    if callable(on_progress) and attempt + 1 < max_attempts:
+                        try:
+                            on_progress(f"ตรวจพบภาพไม่ตรงบท ({sc}/100) · เจน Storyboard ใหม่อัตโนมัติ...")
+                        except Exception:
+                            pass
+                else:
+                    best_bytes = img_bytes
+                    break
+            except Exception:
+                pass
+
+        if best_bytes:
+            p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(best_bytes)
+            try:
+                rel_new = p.resolve().relative_to(root).as_posix()
+                pin_local_file(rel_new)
+                upload_file_async(p, rel_new, keep_local_override=True)
+            except Exception:
+                pass
+            return slot, p
         return slot, None
 
     # Step A: Ensure Frame 1 exists first (it anchors color/lighting for Frame 2 & Frame 3)

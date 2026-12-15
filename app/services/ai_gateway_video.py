@@ -807,9 +807,17 @@ def try_generate_colab_video(
             shot_ref_b64 = ref_b64
             sb_used = False
             sb_slot_num = 0
-            # Always prefer the 3 face-locked Storyboard keyframes (Frame 1/2/3) when available
-            # so Wan 2.2 I2V-A14B / Tela FL2VA animates the exact scene location & 3 camera beats!
-            if n_kfs > 0:
+            # 1 Master Storyboard + Last-Frame Chain mode (n_kfs == 1):
+            # Use Master Storyboard for Shot 1 (idx == 0), then let Shot 2+ chain seamlessly from Shot 1's last frame
+            # so wardrobe, lighting, rain/weather, and character face stay 100% consistent across the entire scene!
+            if n_kfs == 1:
+                if idx == 0:
+                    kf_b64 = _encode_reference_image(valid_keyframes[0], aspect_ratio=aspect_ratio)
+                    if kf_b64:
+                        shot_ref_b64 = kf_b64
+                        sb_used = True
+                        sb_slot_num = 1
+            elif n_kfs > 1:
                 if n_shots <= n_kfs:
                     kf_idx = idx
                 elif idx == 0:
@@ -852,10 +860,9 @@ def try_generate_colab_video(
                 continue
 
             chained = False
-            # Anchor every shot to the crisp original Stage-1 keyframe / character ref to prevent
-            # exponential I2V face/background melt across shots! Only chain frames when explicitly
-            # requested on FL2VA (first-last frame video model) and no dedicated storyboard frame exists.
-            allow_chain = bool(chain_frames) and quality == "tela_h3_fl2va" and not sb_used
+            # Chain Shot 2+ from the crisp last frame of Shot 1 (anchored to primary_ref luminance)
+            # whenever 1 Master Storyboard mode is active (no separate Frame 2/3) or FL2VA is used.
+            allow_chain = bool(chain_frames) and not sb_used
             if allow_chain and shot_paths:
                 last_png = work_dir / f"shot_{idx:02d}_last.png"
                 anchor_luma, _ = image_luma_stats(primary_ref_path)

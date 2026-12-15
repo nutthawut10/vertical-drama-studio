@@ -1196,7 +1196,10 @@ def _render_scenes(job_id: int) -> None:
                         aspect_ratio=gen_aspect,
                         reference_image_path=nxt_ref_path,
                         shot_plan=nxt_shot_beats,
-                        target_frames=3,
+                        target_frames=1,
+                        force_regenerate=True,
+                        enable_visual_qa=True,
+                        speaker_name=nxt_char_name,
                         cancel_check=lambda _j=job_id: _cancel_requested(_j),
                     )
                 except Exception:
@@ -1336,6 +1339,7 @@ def _render_scenes(job_id: int) -> None:
                     scene_video_model = sc_model_hint if (scene.video_provider in ("vast_wan_22", "colab_l4") and not job_backend_override) else locked_video_model
                 eff_lipsync_eng = (locked_lipsync if locked_lipsync != "off" else "latentsync") if (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) else "off"
                 from app.services.storyboard_gen import ensure_scene_3frame_storyboards
+                _already_fresh_sb = bool(prefetched_res and prefetched_res.get("sb_kfs"))
                 sb_kfs = ensure_scene_3frame_storyboards(
                     series_id=series.id,
                     episode_id=episode.id,
@@ -1345,12 +1349,18 @@ def _render_scenes(job_id: int) -> None:
                     aspect_ratio=gen_aspect,
                     reference_image_path=char_portrait_ref or effective_ref,
                     shot_plan=shot_beats,
-                    target_frames=3,
+                    target_frames=1,
+                    force_regenerate=not _already_fresh_sb,
+                    enable_visual_qa=True,
+                    speaker_name=char_name,
+                    location_context=loc_prompt,
                     on_progress=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
                     cancel_check=lambda _j=job_id: _cancel_requested(_j),
                 )
                 if sb_kfs:
                     effective_ref = sb_kfs[0]
+                if len(sb_kfs) <= 1:
+                    use_chain = True
                 # Lookahead Prefetch: prepare Scene N+1 TTS + 3-frame Storyboard while GPU renders Scene N!
                 if not job.target_scene_id and index < len(scenes):
                     nxt_sc = scenes[index]
@@ -1782,12 +1792,18 @@ def _render_scenes_split_cluster(
                         aspect_ratio=gen_aspect,
                         reference_image_path=char_portrait_ref or effective_ref,
                         shot_plan=shot_beats,
-                        target_frames=3,
+                        target_frames=1,
+                        force_regenerate=True,
+                        enable_visual_qa=True,
+                        speaker_name=char_name,
+                        location_context=loc_prompt,
                         on_progress=lambda msg, _sid=sid, _tag=srv_tag: _update_scene_note_by_id(_sid, f"[{_tag}] {msg}"),
                         cancel_check=lambda _j=job_id: _cancel_requested(_j),
                     )
                     if sb_kfs:
                         effective_ref = sb_kfs[0]
+                    if len(sb_kfs) <= 1:
+                        use_chain = True
                     ok, note = try_generate_colab_video(
                         api_key=secrets.get("ai_gateway", ""),
                         cancel_check=lambda _j=job_id: _cancel_requested(_j),
