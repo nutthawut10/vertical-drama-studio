@@ -1867,14 +1867,15 @@ def control_vast_instance_route(
 def rerender_episode_fresh(
     request: Request,
     episode_id: int,
-    quality: str = Form("a100_cinema"),
+    quality: str = Form("tela_h3_ref2va"),
     server_target: str = Form(""),
+    aspect_mode: str = Form(""),
     csrf: str = Form(""),
 ):
     """ล้างแคชคลิปเดิมทั้งหมดของตอน (พร้อม Backup เข้า History) แล้วสั่งเรนเดอร์ใหม่ทั้งตอนแบบสด 100%."""
     from app.main import _approved_scene_count, _own_episode, _queue_episode, check_csrf, current_user, db_session, flash, go_login
     from app.services.clip_versions import archive_clip_version
-    from app.services.compute_router import format_render_task_id, load_compute_prefs
+    from app.services.compute_router import format_render_task_id, load_compute_prefs, normalize_aspect_mode, save_compute_prefs
     from app.workers.pipeline_tasks import cancel_episode_jobs
 
     db = db_session()
@@ -1917,15 +1918,20 @@ def rerender_episode_fresh(
         db.flush()
 
         q = quality if quality in {"tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "ss_cinema", "production", "fast"} else "tela_h3_ref2va"
-        chosen_bk = (server_target or "").strip().lower() or load_compute_prefs(user.id).get("video_target", "split")
-        task_mode = format_render_task_id(q, chosen_bk)
+        _cp = load_compute_prefs(user.id)
+        chosen_bk = (server_target or "").strip().lower() or _cp.get("video_target", "split")
+        eff_aspect = normalize_aspect_mode(aspect_mode) if aspect_mode.strip() else str(_cp.get("aspect_mode") or "9:16")
+        if aspect_mode.strip():
+            save_compute_prefs(user.id, aspect_mode=eff_aspect)
+        task_mode = format_render_task_id(q, chosen_bk, eff_aspect)
         message = _queue_episode(db, user, episode, None, task_mode=task_mode)
         if message:
             flash(request, message, "warn")
         else:
             db.commit()
             srv_lbl = {"auto": "Auto", "split": "Vast หลัก + Colab ช่วย", "colab": "Colab Pro+ GPU (A100/L4)", "vast": "Vast.ai A100/5090"}.get(chosen_bk, chosen_bk)
-            flash(request, f"ล้างแคชเดิมและเข้าคิวเรนเดอร์ใหม่ทั้งตอนบน {srv_lbl} แล้ว (เก็บคลิปเก่าใน History ให้เรียบร้อย)", "ok")
+            asp_lbl = {"9:16": "แนวตั้ง 9:16", "16:9": "แนวนอน 16:9", "both": "ทั้งสองแนว 9:16 + 16:9"}.get(eff_aspect, eff_aspect)
+            flash(request, f"ล้างแคชเดิมและเข้าคิวเรนเดอร์ใหม่ ({asp_lbl}) บน {srv_lbl} แล้ว (เก็บคลิปเก่าใน History ให้เรียบร้อย)", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
     finally:
         db.close()

@@ -169,9 +169,41 @@ def classify_scene_server(
     return "vast", "Primary Cinema Scene"
 
 
+VALID_ASPECT_MODES = {"9:16", "16:9", "both"}
+ASPECT_MODE_CHOICES: list[tuple[str, str, str]] = [
+    ("9:16", "9:16 แนวตั้ง (TikTok / Reels / Shorts)", "Vertical 9:16 (TikTok / Reels)"),
+    ("16:9", "16:9 แนวนอน (YouTube / Cinema)", "Landscape 16:9 (YouTube / Cinema)"),
+    ("both", "ทั้งสองแนว 9:16 + 16:9 (Dual Format)", "Both 9:16 + 16:9 (Dual Format)"),
+]
+
+
+def normalize_aspect_mode(mode: str | None) -> str:
+    m = str(mode or "").strip().lower()
+    if m in VALID_ASPECT_MODES:
+        return m
+    if m in {"vertical", "portrait"}:
+        return "9:16"
+    if m in {"horizontal", "landscape", "wide", "widescreen"}:
+        return "16:9"
+    if m in {"dual", "all", "9:16+16:9"}:
+        return "both"
+    return "9:16"
+
+
+def parse_render_aspect_mode(task_id: str | None) -> str:
+    """Extract aspect_mode ('9:16' | '16:9' | 'both') encoded as `#<mode>` in celery_task_id."""
+    raw = str(task_id or "").strip()
+    if "#" in raw:
+        tail = raw.rsplit("#", 1)[1].strip().lower()
+        return normalize_aspect_mode(tail)
+    return "9:16"
+
+
 def parse_render_task_id(task_id: str | None) -> tuple[bool, str, str]:
     """Parse RenderJob.celery_task_id -> (is_local, quality, target_backend_override)."""
     raw = str(task_id or "").strip()
+    if "#" in raw:
+        raw = raw.split("#", 1)[0].strip()
     if raw == "local-preview":
         return True, "fast", "local"
     if raw.startswith("colab-gpu"):
@@ -186,12 +218,12 @@ def parse_render_task_id(task_id: str | None) -> tuple[bool, str, str]:
     return False, "ss_cinema", ""
 
 
-def format_render_task_id(quality: str, backend: str = "") -> str:
+def format_render_task_id(quality: str, backend: str = "", aspect_mode: str = "9:16") -> str:
     q = (quality or "a100_cinema").strip() or "a100_cinema"
     bk = (backend or "").strip().lower()
-    if bk in VALID_BACKENDS:
-        return f"colab-gpu:{q}@{bk}"
-    return f"colab-gpu:{q}"
+    am = normalize_aspect_mode(aspect_mode)
+    base = f"colab-gpu:{q}@{bk}" if bk in VALID_BACKENDS else f"colab-gpu:{q}"
+    return f"{base}#{am}" if am != "9:16" else base
 
 
 def _prefs_path(user_id: int) -> Path:
@@ -215,6 +247,7 @@ def load_compute_prefs(user_id: int | None) -> dict[str, Any]:
         "upscale_res": "1080p",
         "colab_offload": True,
         "upscale_4k": False,
+        "aspect_mode": "9:16",
     }
     if not user_id:
         return default
@@ -262,6 +295,8 @@ def load_compute_prefs(user_id: int | None) -> dict[str, Any]:
             out["upscale_res"] = str(data["upscale_res"]).strip()
         if "colab_offload" in data:
             out["colab_offload"] = bool(data["colab_offload"])
+        if data.get("aspect_mode"):
+            out["aspect_mode"] = normalize_aspect_mode(str(data.get("aspect_mode")))
         out["upscale_4k"] = out["upscale_res"] == "4k"
         return out
     except Exception:
@@ -283,8 +318,11 @@ def save_compute_prefs(
     upscale_engine: str | None = None,
     upscale_res: str | None = None,
     colab_offload: bool | None = None,
+    aspect_mode: str | None = None,
 ) -> dict[str, Any]:
     cur = load_compute_prefs(user_id)
+    if aspect_mode is not None:
+        cur["aspect_mode"] = normalize_aspect_mode(aspect_mode)
     vt_in = str(video_target).strip().lower() if video_target is not None else ""
     bk_in = str(backend).strip().lower() if backend is not None else ""
     if vt_in in VALID_VIDEO_TARGETS:

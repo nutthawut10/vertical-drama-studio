@@ -2635,10 +2635,12 @@ def render_episode(request: Request, episode_id: int, csrf: str = Form("")):
 def render_series_all_colab(
     request: Request,
     series_id: int,
-    quality: str = Form("a100_cinema"),
+    quality: str = Form("tela_h3_ref2va"),
     server_target: str = Form("split"),
+    aspect_mode: str = Form(""),
     csrf: str = Form(""),
 ):
+    from app.services.compute_router import normalize_aspect_mode
     db = db_session()
     try:
         check_csrf(request, csrf)
@@ -2653,10 +2655,14 @@ def render_series_all_colab(
         if not has_key:
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
             return RedirectResponse("/settings/vault", status_code=303)
-        q = quality if quality in {"a100_cinema", "ss_cinema", "production", "fast"} else "a100_cinema"
+        q = quality if quality in {"tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "ss_cinema", "production", "fast"} else "tela_h3_ref2va"
+        _cp = load_compute_prefs(user.id)
         srv = (server_target or "").strip().lower()
         if srv not in {"split", "balance", "vast", "colab", "auto"}:
-            srv = load_compute_prefs(user.id).get("video_target", "split")
+            srv = _cp.get("video_target", "split")
+        eff_aspect = normalize_aspect_mode(aspect_mode) if aspect_mode.strip() else str(_cp.get("aspect_mode") or "9:16")
+        if aspect_mode.strip():
+            save_compute_prefs(user.id, aspect_mode=eff_aspect)
         queued = 0
         skipped_unapproved = 0
         for idx_ep, ep in enumerate(sorted(series.episodes, key=lambda e: e.episode_number)):
@@ -2675,7 +2681,7 @@ def render_series_all_colab(
                 episode_id=ep.id,
                 current_step="queued",
                 progress_percent=0,
-                celery_task_id=format_render_task_id(q, ep_bk),
+                celery_task_id=format_render_task_id(q, ep_bk, eff_aspect),
             ))
             ep.status = "queued"
             queued += 1
@@ -2687,7 +2693,8 @@ def render_series_all_colab(
             )
             return RedirectResponse(f"/studio/series/{series.id}", status_code=303)
         db.commit()
-        flash(request, f"เข้าคิวเรนเดอร์ทั้งซีรีส์ ({queued} ตอน · โหมด {q}) บน GPU แล้ว ปล่อยทิ้งไว้ได้เลย", "ok")
+        asp_lbl = {"9:16": "แนวตั้ง 9:16", "16:9": "แนวนอน 16:9", "both": "ทั้งสองแนว 9:16 + 16:9"}.get(eff_aspect, eff_aspect)
+        flash(request, f"เข้าคิวเรนเดอร์ทั้งซีรีส์ ({queued} ตอน · {asp_lbl} · โหมด {q}) บน GPU แล้ว", "ok")
         return RedirectResponse("/queue", status_code=303)
     finally:
         db.close()
@@ -2697,10 +2704,12 @@ def render_series_all_colab(
 def render_episode_colab(
     request: Request,
     episode_id: int,
-    quality: str = Form("ss_cinema"),
+    quality: str = Form("tela_h3_ref2va"),
     server_target: str = Form(""),
+    aspect_mode: str = Form(""),
     csrf: str = Form(""),
 ):
+    from app.services.compute_router import normalize_aspect_mode
     db = db_session()
     try:
         check_csrf(request, csrf)
@@ -2726,10 +2735,13 @@ def render_episode_colab(
         if not has_key:
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
             return RedirectResponse("/settings/vault", status_code=303)
-        q = quality if quality in {"tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "ss_cinema", "production", "fast"} else "ss_cinema"
+        q = quality if quality in {"tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "ss_cinema", "production", "fast"} else "tela_h3_ref2va"
         _cp = load_compute_prefs(user.id)
         chosen_bk = server_target.strip().lower() or str(_cp.get("video_target") or _cp.get("backend") or "split")
-        task_mode = format_render_task_id(q, chosen_bk)
+        eff_aspect = normalize_aspect_mode(aspect_mode) if aspect_mode.strip() else str(_cp.get("aspect_mode") or "9:16")
+        if aspect_mode.strip():
+            save_compute_prefs(user.id, aspect_mode=eff_aspect)
+        task_mode = format_render_task_id(q, chosen_bk, eff_aspect)
         message = _queue_episode(db, user, episode, None, task_mode=task_mode)
         if message:
             flash(request, message, "warn")
@@ -2744,7 +2756,8 @@ def render_episode_colab(
                 "fast": "Fast Draft (20 steps)",
             }[q]
             srv_lbl = {"auto": "Auto", "split": "Split 2x (Colab + Vast.ai)", "colab": "Colab Pro+", "vast": "Vast.ai Cloud"}.get(chosen_bk, chosen_bk)
-            flash(request, f"เข้าคิวเรนเดอร์ {label} บน {srv_lbl} แล้ว", "ok")
+            asp_lbl = {"9:16": "แนวตั้ง 9:16", "16:9": "แนวนอน 16:9", "both": "ทั้งสองแนว 9:16 + 16:9"}.get(eff_aspect, eff_aspect)
+            flash(request, f"เข้าคิวเรนเดอร์ {label} ({asp_lbl}) บน {srv_lbl} แล้ว", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
     finally:
         db.close()

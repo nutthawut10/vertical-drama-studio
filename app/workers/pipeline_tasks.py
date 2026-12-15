@@ -1023,10 +1023,17 @@ def _render_scenes(job_id: int) -> None:
         actual = Decimal("0")
         sigs = _load_sigs(folder)
         run_mode = job.celery_task_id or ""
-        from app.services.compute_router import fetch_vast_status, load_compute_prefs, parse_render_task_id
+        from app.services.compute_router import (
+            fetch_vast_status,
+            load_compute_prefs,
+            parse_render_aspect_mode,
+            parse_render_task_id,
+        )
 
         run_local, run_quality, job_backend_override = parse_render_task_id(run_mode)
         c_prefs = load_compute_prefs(series.user_id)
+        aspect_mode = parse_render_aspect_mode(run_mode) if "#" in run_mode else str(c_prefs.get("aspect_mode") or "9:16")
+        gen_aspect = "16:9" if aspect_mode == "16:9" else "9:16"
         effective_backend = job_backend_override or str(c_prefs.get("video_target") or c_prefs.get("backend") or "split")
         locked_video_model = str(c_prefs.get("video_model") or "ltx-2.5-22b")
         locked_tts_model = str(c_prefs.get("tts_model") or "eleven_multilingual_v2")
@@ -1219,7 +1226,7 @@ def _render_scenes(job_id: int) -> None:
                     shot_plan=shot_beats,
                     reference_image_path=effective_ref,
                     character_portrait_path=char_portrait_ref,
-                    aspect_ratio="9:16",
+                    aspect_ratio=gen_aspect,
                     quality=quality,
                     seed_key=f"s{series.id}-e{episode.id}-c{scene.id}",
                     on_progress=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
@@ -1569,7 +1576,7 @@ def _render_scenes_split_cluster(
                         shot_plan=shot_beats,
                         reference_image_path=effective_ref,
                         character_portrait_path=char_portrait_ref,
-                        aspect_ratio="9:16",
+                        aspect_ratio=gen_aspect,
                         quality=run_quality,
                         seed_key=f"s{series_id}-e{episode_id}-c{scene.id}",
                         on_progress=lambda msg, _sid=sid, _tag=srv_tag: _update_scene_note_by_id(_sid, f"[{_tag}] {msg}"),
@@ -1723,7 +1730,23 @@ def _merge(job_id: int) -> None:
             for s in sorted(episode.scenes, key=lambda s: s.scene_order)
             if getattr(s, "approval_status", "approved") == "approved"
         ]
-        clips = [Path(s.clip_path) for s in scenes if s.clip_path and Path(s.clip_path).is_file()]
+        from app.services.compute_router import load_compute_prefs, parse_render_aspect_mode
+        from app.services.nas_storage import ensure_local_file
+
+        root = settings.storage_path.resolve()
+        clips = []
+        for s in scenes:
+            if not s.clip_path:
+                continue
+            cp = Path(s.clip_path)
+            if not cp.is_file():
+                try:
+                    rel_cp = cp.resolve().relative_to(root).as_posix()
+                    ensure_local_file(rel_cp, cp)
+                except Exception:
+                    pass
+            if cp.is_file():
+                clips.append(cp)
         if not scenes or len(clips) != len(scenes):
             raise RuntimeError("คลิปบางฉากยังไม่พร้อม")
         folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
@@ -1735,38 +1758,102 @@ def _merge(job_id: int) -> None:
         burn_subs = bool(sub_style.get("enabled", True)) and not local_preview
         wm_path = settings.storage_path / f"series_{episode.series_id}" / "channel_logo.png"
         if not wm_path.is_file():
+            try:
+                rel_wm = wm_path.resolve().relative_to(root).as_posix()
+                ensure_local_file(rel_wm, wm_path)
+            except Exception:
+                pass
+        if not wm_path.is_file():
             default_wm = Path(__file__).resolve().parent.parent / "static" / "img" / "logo-watermark.png"
             if default_wm.is_file():
                 wm_path = default_wm
-        burn_master(
-            clips,
-            [s.dialogue_text or "" for s in scenes] if burn_subs else [],
-            [s.duration_sec for s in scenes],
-            master,
-            (720, 1280),
-            subtitle_style=sub_style,
-            watermark_path=wm_path,
-        )
-        # Mix ambient BGM bed with auto-ducking behind dialogue before exporting ratios
+
+        raw_tid = job.celery_task_id or ""
+        uid = episode.series.user_id if episode.series else None
+        aspect_mode = parse_render_aspect_mode(raw_tid) if "#" in raw_tid else str(load_compute_prefs(uid).get("aspect_mode") or "9:16")
         audio_cfg = load_episode_audio_settings(episode.series_id, episode.id)
-        if audio_cfg.get("bgm_mood", "none") != "none" and not local_preview:
-            mix_bgm_ducking(
-                master,
-                master,
-                str(audio_cfg["bgm_mood"]),
-                float(audio_cfg.get("bgm_volume", 0.16)),
-                bool(audio_cfg.get("auto_duck", True)),
-                custom_bgm_path=folder / "custom_bgm.mp3",
+        use_bgm = audio_cfg.get("bgm_mood", "none") != "none" and not local_preview
+        dialogues_for_sub = [s.dialogue_text or "" for s in scenes] if burn_subs else []
+        durations_for_sub = [s.duration_sec for s in scenes]
+
+        def _apply_bgm(target_mp4: Path) -> None:
+            if use_bgm and target_mp4.is_file():
+                mix_bgm_ducking(
+                    target_mp4,
+                    target_mp4,
+                    str(audio_cfg["bgm_mood"]),
+                    float(audio_cfg.get("bgm_volume", 0.16)),
+                    bool(audio_cfg.get("auto_duck", True)),
+                    custom_bgm_path=folder / "custom_bgm.mp3",
+                )
+
+        outputs_to_upload: list[Path] = []
+        if aspect_mode == "16:9":
+            burn_master(
+                clips,
+                dialogues_for_sub,
+                durations_for_sub,
+                out_16_9,
+                (1280, 720),
+                subtitle_style=sub_style,
+                watermark_path=wm_path,
             )
-        export_ratios(master, out_4_5, out_16_9)
-        episode.final_video_9_16 = str(master)
-        episode.final_video_4_5 = str(out_4_5)
-        episode.final_video_16_9 = str(out_16_9)
+            _apply_bgm(out_16_9)
+            episode.final_video_16_9 = str(out_16_9)
+            episode.final_video_9_16 = None
+            episode.final_video_4_5 = None
+            outputs_to_upload.append(out_16_9)
+        elif aspect_mode == "both":
+            # Build BOTH native 9:16 AND native 16:9 with properly proportioned Prompt subtitles + watermark!
+            burn_master(
+                clips,
+                dialogues_for_sub,
+                durations_for_sub,
+                master,
+                (720, 1280),
+                subtitle_style=sub_style,
+                watermark_path=wm_path,
+            )
+            _apply_bgm(master)
+            burn_master(
+                clips,
+                dialogues_for_sub,
+                durations_for_sub,
+                out_16_9,
+                (1280, 720),
+                subtitle_style=sub_style,
+                watermark_path=wm_path,
+            )
+            _apply_bgm(out_16_9)
+            # Also produce 4:5 from vertical master
+            tmp_16 = folder / "_tmp_ignore_16x9.mp4"
+            export_ratios(master, out_4_5, tmp_16)
+            tmp_16.unlink(missing_ok=True)
+            episode.final_video_9_16 = str(master)
+            episode.final_video_4_5 = str(out_4_5)
+            episode.final_video_16_9 = str(out_16_9)
+            outputs_to_upload.extend([master, out_4_5, out_16_9])
+        else:
+            burn_master(
+                clips,
+                dialogues_for_sub,
+                durations_for_sub,
+                master,
+                (720, 1280),
+                subtitle_style=sub_style,
+                watermark_path=wm_path,
+            )
+            _apply_bgm(master)
+            export_ratios(master, out_4_5, out_16_9)
+            episode.final_video_9_16 = str(master)
+            episode.final_video_4_5 = str(out_4_5)
+            episode.final_video_16_9 = str(out_16_9)
+            outputs_to_upload.extend([master, out_4_5, out_16_9])
+
         db.commit()
         try:
-            root = settings.storage_path.resolve()
             pairs = []
-            for p in (master, out_4_5, out_16_9):
+            for p in outputs_to_upload:
                 if p.is_file():
                     rel = p.resolve().relative_to(root).as_posix()
                     pairs.append((p, rel))

@@ -661,6 +661,17 @@ def try_generate_colab_video(
         origin=origin,
         visual_style=visual_style,
     )
+    if aspect_ratio == "16:9":
+        base_en_prompt = (
+            base_en_prompt
+            .replace("Upright vertical 9:16 portrait orientation", "Widescreen horizontal 16:9 cinema framing")
+            .replace("upright vertical 9:16", "widescreen horizontal 16:9 cinema")
+            .replace("vertical 9:16", "widescreen 16:9")
+            .replace("Vertical 9:16", "Widescreen 16:9")
+            .replace("upright 9:16 framing", "widescreen 16:9 cinema framing")
+        )
+        if "16:9" not in base_en_prompt:
+            base_en_prompt = f"Widescreen horizontal 16:9 cinema framing, level horizon. {base_en_prompt}"
     ref_sig = hashlib.sha256(ref_b64[:4096].encode("ascii")).hexdigest()[:10] if ref_b64 else "noref"
 
     if len(shot_durations) == 1:

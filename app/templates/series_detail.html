@@ -45,7 +45,13 @@
     </form>
     <form method="post" action="/studio/series/{{ series.id }}/render-all" class="row" style="margin:0;gap:4px;flex-wrap:wrap" data-confirm="{{ L('Queue all approved episodes to render on the selected GPU server(s)?', 'ส่งทุกตอนที่อนุมัติแล้วเข้าคิวเรนเดอร์บนเซิร์ฟเวอร์ที่เลือกหรือไม่?') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="quality" value="a100_cinema">
+      <input type="hidden" name="quality" value="tela_h3_ref2va">
+      {% set cur_s_aspect = (compute_prefs.get('aspect_mode', '9:16') if compute_prefs else '9:16') %}
+      <select name="aspect_mode" aria-label="{{ L('Video Format', 'รูปแบบวิดีโอ') }}" style="width:auto;max-width:100%;min-width:0;padding:5px 8px;font-size:12px">
+        <option value="9:16" {% if cur_s_aspect == '9:16' %}selected{% endif %}>{{ L('Vertical 9:16', 'แนวตั้ง 9:16') }}</option>
+        <option value="16:9" {% if cur_s_aspect == '16:9' %}selected{% endif %}>{{ L('Landscape 16:9', 'แนวนอน 16:9') }}</option>
+        <option value="both" {% if cur_s_aspect == 'both' %}selected{% endif %}>{{ L('Both 9:16 + 16:9', 'ทั้งสองแนว 9:16+16:9') }}</option>
+      </select>
       <select name="server_target" aria-label="{{ L('Target Render Server', 'เลือกเซิร์ฟเวอร์เรนเดอร์') }}" style="width:auto;max-width:100%;min-width:0;padding:5px 8px;font-size:12px">
         <option value="split" {% if c_vtarget == 'split' %}selected{% endif %}>{{ L('Vast.ai + Colab Offload', 'Vast หลัก + Colab ช่วย') }}</option>
         <option value="balance">{{ L('Split Episodes 2x (Vast / Colab)', 'แบ่งตอนรัน 2 เครื่องพร้อมกัน') }}</option>
