@@ -511,11 +511,71 @@ def resolve_scene_storyboard_paths(series_id: int, episode_id: int, scene_id: in
     return out
 
 
+def _strip_thai_for_imagen(text: str) -> str:
+    """Remove Thai script from image generation prompts so Imagen never renders Thai captions/names on the image."""
+    import re
+    cleaned = re.sub(r"[\u0E00-\u0E7F]+", "", text or "")
+    cleaned = re.sub(r"\(\s*\)", "", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned
+
+
+def _dialogue_to_visual_staging(
+    *,
+    api_key: str,
+    dialogue_text: str,
+    visual_prompt: str,
+    speaker_name: str = "",
+    origin: str | None = None,
+) -> str:
+    """Convert Thai/English dialogue + emotion tags into a concrete 100% English visual staging & acting directive."""
+    import httpx
+
+    dlg = (dialogue_text or "").strip()
+    if not dlg or not (api_key or "").strip():
+        return ""
+    base = (origin or settings.ai_gateway_url or "").rstrip("/")
+    if not base:
+        return ""
+    try:
+        r = httpx.post(
+            f"{base}/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key.strip()}", "Content-Type": "application/json"},
+            json={
+                "model": "gemini-2.5-flash",
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a film director turning a Thai drama dialogue line into concrete physical staging for a single still photograph. "
+                            "Output ONLY 1-2 concise ENGLISH sentences describing: exact facial expression, body language, physical interaction with other characters (e.g. if she yells 'ปล่อยฉัน!' show two bodyguards gripping her arms as she struggles; if handing a contract show the document in hand), and camera emotion. "
+                            "STRICT RULES: English ONLY, ZERO Thai words, ZERO character names, ZERO quotes or text on screen."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": f"Dialogue: {dlg[:300]}\nScene context: {(visual_prompt or '')[:360]}",
+                    },
+                ],
+                "temperature": 0.2,
+                "max_tokens": 110,
+            },
+            timeout=15.0,
+        )
+        if r.status_code == 200:
+            txt = str(((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            return _strip_thai_for_imagen(txt)[:320]
+    except Exception:
+        pass
+    return ""
+
+
 def verify_storyboard_visual_qa(
     *,
     api_key: str,
     image_bytes: bytes,
     prompt: str,
+    dialogue_text: str = "",
     speaker_name: str = "",
     location_context: str = "",
     reference_image_path: Path | None = None,
@@ -524,9 +584,7 @@ def verify_storyboard_visual_qa(
     """Run fast Gemini Vision QA on a freshly generated Storyboard image.
 
     Checks character identity, wardrobe/outfit match, lighting/weather/location mood,
-    and photorealism (no text/collage/deformed face). Returns:
-    {"ok": True, "passed": bool, "score": int, "issues": list[str], "fix_hint": str}
-    Always fails-open (passed=True) if the Vision API is unreachable so renders never stall.
+    dialogue physical action & emotion alignment, and STRICT ZERO TEXT/SUBTITLES.
     """
     import base64
     import io
@@ -556,15 +614,17 @@ def verify_storyboard_visual_qa(
                     + (", compared with the CHARACTER REFERENCE portrait in Image 2" if (reference_image_path and reference_image_path.is_file()) else "")
                     + ") against the scene specification below.\n"
                     f"Speaker: {speaker_name or 'lead character'}\n"
-                    f"Location/Atmosphere: {(location_context or '')[:240]}\n"
-                    f"Scene Prompt: {(prompt or '')[:550]}\n\n"
-                    "Check ALL 4 criteria strictly:\n"
+                    f"Spoken Dialogue (Thai/EN): {(dialogue_text or '')[:280]}\n"
+                    f"Location/Atmosphere: {(location_context or '')[:220]}\n"
+                    f"Scene Prompt: {(prompt or '')[:520]}\n\n"
+                    "Check ALL 5 criteria strictly:\n"
                     "1) Character & gender match (does the face/gender/age match the speaker & reference portrait?)\n"
-                    "2) Wardrobe / outfit consistency (does the outfit match the scene prompt — e.g. overcoat/suit in rain vs evening gown; NO random mismatched clothes or unexpected extra people dominating the frame)\n"
+                    "2) Wardrobe / outfit consistency (does the outfit match the scene prompt — NO random mismatched clothes)\n"
                     "3) Lighting, weather & location mood (e.g. cold blue rainy night rooftop must NOT look warm orange sunny indoor)\n"
-                    "4) Clean live-action photorealism (NO split-screen collage, NO text/watermarks, NO badly deformed face/hands)\n\n"
+                    "4) DIALOGUE ACTION & EMOTION MATCH: Does the character's expression, pose, props, and interaction with others match the spoken dialogue? (e.g. if dialogue screams 'ปล่อยฉัน!' / 'Let go of me!', someone MUST be grabbing/restraining her — NOT standing alone! If dialogue mocks/smirks, expression must mock/smirk!)\n"
+                    "5) STRICT ZERO TEXT / SUBTITLES / WATERMARKS: If ANY text, Thai letters, captions, or name labels appear anywhere on the image, you MUST set pass=false and score=10!\n\n"
                     'Respond with STRICT JSON ONLY (no markdown): '
-                    '{"pass": true/false, "score": 0-100, "issues": ["short issue"], "fix_hint": "concise 1-sentence English correction directive if pass=false else empty string"}'
+                    '{"pass": true/false, "score": 0-100, "issues": ["short issue"], "fix_hint": "concise 1-sentence English correction directive (NO Thai words) if pass=false else empty string"}'
                 ),
             },
             {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{cand_b64}"}},
@@ -599,9 +659,9 @@ def verify_storyboard_visual_qa(
             return {"ok": False, "passed": True, "score": 80, "issues": [], "fix_hint": ""}
         parsed = json.loads(m.group(0))
         score = int(parsed.get("score") or 80)
-        passed = bool(parsed.get("pass", True)) and score >= 72
+        passed = bool(parsed.get("pass", True)) and score >= 75
         issues = [str(x).strip() for x in (parsed.get("issues") or []) if str(x).strip()][:4]
-        fix_hint = str(parsed.get("fix_hint") or "").strip()[:260]
+        fix_hint = _strip_thai_for_imagen(str(parsed.get("fix_hint") or ""))[:260]
         return {"ok": True, "passed": passed, "score": score, "issues": issues, "fix_hint": fix_hint}
     except Exception:
         return {"ok": False, "passed": True, "score": 80, "issues": [], "fix_hint": ""}
@@ -620,6 +680,7 @@ def ensure_scene_3frame_storyboards(
     target_frames: int = 1,
     force_regenerate: bool = False,
     enable_visual_qa: bool = True,
+    dialogue_text: str = "",
     speaker_name: str = "",
     location_context: str = "",
     on_progress: Any = None,
@@ -680,8 +741,17 @@ def ensure_scene_3frame_storyboards(
     if len(slot_paths) >= len(want_slots) or not (api_key or "").strip():
         return [slot_paths[s] for s in want_slots if s in slot_paths]
 
-    base_prompt = adapt_storyboard_prompt_aspect((prompt or "").strip(), aspect_ratio)
+    base_prompt = _strip_thai_for_imagen(adapt_storyboard_prompt_aspect((prompt or "").strip(), aspect_ratio))
     beats = list(shot_plan or [])
+    staging_dir = _dialogue_to_visual_staging(
+        api_key=api_key,
+        dialogue_text=dialogue_text,
+        visual_prompt=base_prompt,
+        speaker_name=speaker_name,
+    )
+    if staging_dir:
+        base_prompt = f"{base_prompt.rstrip('. ')}. Physical action & expression matching dialogue: {staging_dir}."
+    base_prompt = f"{base_prompt.rstrip('. ')}. STRICT ZERO TEXT, ZERO SUBTITLES, ZERO WATERMARKS, ZERO LETTERS ANYWHERE IN THE IMAGE."
 
     def _gen_slot(slot: int, ref_for_slot: Path | None) -> tuple[int, Path | None]:
         if callable(cancel_check) and cancel_check():
@@ -728,6 +798,7 @@ def ensure_scene_3frame_storyboards(
                         api_key=api_key,
                         image_bytes=img_bytes,
                         prompt=base_prompt,
+                        dialogue_text=dialogue_text,
                         speaker_name=speaker_name,
                         location_context=location_context,
                         reference_image_path=ref_for_slot,

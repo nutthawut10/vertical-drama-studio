@@ -1199,6 +1199,7 @@ def _render_scenes(job_id: int) -> None:
                         target_frames=1,
                         force_regenerate=True,
                         enable_visual_qa=True,
+                        dialogue_text=nxt_dialogue,
                         speaker_name=nxt_char_name,
                         cancel_check=lambda _j=job_id: _cancel_requested(_j),
                     )
@@ -1352,6 +1353,7 @@ def _render_scenes(job_id: int) -> None:
                     target_frames=1,
                     force_regenerate=not _already_fresh_sb,
                     enable_visual_qa=True,
+                    dialogue_text=scene.dialogue_text or "",
                     speaker_name=char_name,
                     location_context=loc_prompt,
                     on_progress=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
@@ -1795,6 +1797,7 @@ def _render_scenes_split_cluster(
                         target_frames=1,
                         force_regenerate=True,
                         enable_visual_qa=True,
+                        dialogue_text=scene.dialogue_text or "",
                         speaker_name=char_name,
                         location_context=loc_prompt,
                         on_progress=lambda msg, _sid=sid, _tag=srv_tag: _update_scene_note_by_id(_sid, f"[{_tag}] {msg}"),
