@@ -936,7 +936,7 @@
           </div>
           <div class="field">
             <label for="cam-{{ scene.id }}">{{ L('Camera', 'มุมกล้อง') }}</label>
-            <input id="cam-{{ scene.id }}" name="camera_movement" value="{{ scene.camera_movement or '' }}" placeholder="{{ L('slow push-in, close-up', 'slow push-in, close-up') }}">
+            <input id="cam-{{ scene.id }}" name="camera_movement" list="cinema-camera-presets" value="{{ scene.camera_movement or '' }}" placeholder="{{ L('85mm slow push-in, handheld...', '85mm slow push-in, handheld...') }}">
           </div>
         </div>
         <div class="sc-actions-bar">
@@ -1081,4 +1081,15 @@
   });
 })();
 </script>
+<datalist id="cinema-camera-presets">
+  <option value="85mm f/1.4 slow intimate push-in (hero close-up)">
+  <option value="50mm steady handheld micro-breathing (natural dialogue)">
+  <option value="35mm luxury tracking walk-and-talk (full silhouette)">
+  <option value="85mm over-the-shoulder reverse tension (confrontation)">
+  <option value="50mm subtle rack-focus reveal (power entrance)">
+  <option value="85mm soft romantic arc push-in (candlelight love scene)">
+  <option value="35mm low-angle prestige power frame (boardroom/gala)">
+  <option value="85mm tight eye-line micro-expression hold (cliffhanger)">
+</datalist>
+
 {% endblock %}
