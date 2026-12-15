@@ -3610,9 +3610,19 @@ img[data-zoomable] {
   gap: 14px;
   align-items: start;
 }
+.sd-layout > * {
+  min-width: 0;
+  max-width: 100%;
+}
 .sd-side-col {
   display: grid;
   gap: 10px;
+  min-width: 0;
+}
+.sd-ep-card {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 .sd-cast-grid {
   display: grid;
@@ -3687,6 +3697,8 @@ img[data-zoomable] {
 .sd-ep-list {
   display: grid;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 .sd-ep-row {
   display: flex;
@@ -3697,6 +3709,10 @@ img[data-zoomable] {
   border: 1px solid var(--ios-border);
   background: var(--ios-surface);
   transition: border-color 0.14s ease, background 0.14s ease;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 .sd-ep-row:hover {
   border-color: var(--ios-text);
@@ -3721,8 +3737,10 @@ img[data-zoomable] {
   cursor: default;
 }
 .sd-ep-link {
-  flex: 1;
+  flex: 1 1 0%;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   text-decoration: none;
   color: inherit;
 }
@@ -3730,12 +3748,56 @@ img[data-zoomable] {
   font-size: 13.5px;
   line-height: 1.3;
   word-break: break-word;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .sd-ep-hook {
   margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  display: block;
+  max-width: 100%;
+}
+.sd-ep-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ios-border);
+}
+.sd-ep-page-nums {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.sd-ep-page-btn {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ios-border);
+  background: var(--ios-surface);
+  color: var(--ios-text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sd-ep-page-btn.is-active {
+  background: var(--ios-text);
+  color: var(--ios-bg);
+  border-color: var(--ios-text);
+}
+.sd-ep-page-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 @media (max-width: 920px) {

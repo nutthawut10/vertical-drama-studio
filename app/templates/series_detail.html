@@ -267,8 +267,8 @@
     {% endif %}
   </aside>
 
-  <!-- Right Main Column: Episodes List with Search + Mini Covers -->
-  <article class="ios-card" style="padding:16px">
+  <!-- Right Main Column: Episodes List with Search + Filter Tabs + Pagination -->
+  <article class="ios-card sd-ep-card" style="padding:16px">
     <div class="row" style="justify-content:space-between;margin-bottom:10px;gap:8px;flex-wrap:wrap">
       <div class="row" style="gap:8px;align-items:center">
         <h2 style="margin:0;font-size:16px">{{ L('Episodes', 'ตอนทั้งหมด') }} ({{ episodes|length }})</h2>
@@ -289,8 +289,13 @@
     </div>
 
     {% if episodes|length > 6 %}
-    <div style="margin-bottom:10px">
-      <input type="search" id="sd-ep-search" placeholder="{{ L('Filter episodes by title or number...', 'ค้นหาตอน เช่น ตอนที่ 12 หรือคำในชื่อตอน...') }}" style="width:100%;padding:7px 11px;font-size:12.5px">
+    <div class="row" style="gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center">
+      <input type="search" id="sd-ep-search" placeholder="{{ L('Filter episodes by title or number...', 'ค้นหาตอน เช่น ตอนที่ 12, ตอนพิเศษ หรือคำในชื่อตอน...') }}" style="flex:1 1 200px;min-width:0;padding:7px 11px;font-size:12.5px">
+      <div class="row" id="sd-ep-tabs" style="gap:4px;flex-wrap:nowrap">
+        <button type="button" class="sd-ep-page-btn is-active" data-ep-tab="all">{{ L('All', 'ทั้งหมด') }}</button>
+        <button type="button" class="sd-ep-page-btn" data-ep-tab="main">{{ L('Main', 'ตอนหลัก') }}</button>
+        <button type="button" class="sd-ep-page-btn" data-ep-tab="special">{{ L('Special', 'ตอนพิเศษ') }}</button>
+      </div>
     </div>
     {% endif %}
 
@@ -299,40 +304,119 @@
         {% set ep_ns = namespace(sec=0) %}
         {% for sc in episode.scenes %}{% set ep_ns.sec = ep_ns.sec + (sc.duration_sec or 0) %}{% endfor %}
         {% set ep_cov = (episode_covers.get(episode.id) if episode_covers is defined else None) %}
-        <div class="sd-ep-row" data-ep-text="{{ (episode.title ~ ' ' ~ (episode.cliffhanger_hook or ''))|lower }}">
+        {% set is_special = ('ตอนพิเศษ' in (episode.title or '')) or ('special' in (episode.title or '')|lower) %}
+        <div class="sd-ep-row" data-ep-kind="{{ 'special' if is_special else 'main' }}" data-ep-text="{{ (episode.title ~ ' ' ~ (episode.cliffhanger_hook or ''))|lower }}">
           {% if ep_cov and ep_cov.has_9x16 %}
             <img src="{{ ep_cov.thumb_9x16 }}" data-zoom-src="{{ ep_cov.url_9x16 }}" data-zoomable alt="{{ episode.title }}" loading="lazy" decoding="async" class="sd-ep-thumb">
           {% else %}
             <div class="sd-ep-thumb sd-ep-thumb-num">{{ episode.episode_number }}</div>
           {% endif %}
           <a href="/studio/episodes/{{ episode.id }}" class="sd-ep-link">
-            <div class="row" style="justify-content:space-between;gap:8px;align-items:baseline">
-              <strong class="sd-ep-title">{{ episode.title }}</strong>
+            <div class="row" style="justify-content:space-between;gap:8px;align-items:center;flex-wrap:nowrap;min-width:0">
+              <strong class="sd-ep-title" title="{{ episode.title }}">{{ episode.title }}</strong>
               <div class="row" style="gap:6px;flex-shrink:0">
                 <span class="tiny">{{ (ep_ns.sec / 60)|round(1) }} {{ L('min', 'นาที') }}</span>
                 <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}" style="font-size:10.5px">{{ status_labels.get(episode.status, episode.status) }}</span>
               </div>
             </div>
-            {% if episode.cliffhanger_hook %}<div class="tiny sd-ep-hook">{{ episode.cliffhanger_hook }}</div>{% endif %}
+            {% if episode.cliffhanger_hook %}<div class="tiny sd-ep-hook" title="{{ episode.cliffhanger_hook }}">{{ episode.cliffhanger_hook }}</div>{% endif %}
           </a>
         </div>
       {% else %}
         <p class="muted" style="margin:0">{{ L('No episodes yet. Click + Episode above to create one.', 'ยังไม่มีตอนในเรื่องนี้ กดปุ่ม + เพิ่มตอนใหม่ด้านบนได้เลย') }}</p>
       {% endfor %}
     </div>
+
+    {% if episodes|length > 10 %}
+    <div class="sd-ep-pager" id="sd-ep-pager">
+      <span class="tiny" id="sd-ep-range"></span>
+      <div class="sd-ep-page-nums" id="sd-ep-page-nums"></div>
+    </div>
+    {% endif %}
   </article>
 </div>
 
 <script>
 (function(){
+  const listEl = document.getElementById("sd-ep-list");
+  if (!listEl) return;
+  const rows = Array.from(listEl.querySelectorAll(".sd-ep-row"));
   const inp = document.getElementById("sd-ep-search");
-  if (!inp) return;
-  inp.addEventListener("input", () => {
-    const q = inp.value.trim().toLowerCase();
-    document.querySelectorAll("#sd-ep-list .sd-ep-row").forEach((row) => {
-      row.style.display = (!q || (row.dataset.epText || "").includes(q)) ? "flex" : "none";
+  const tabsEl = document.getElementById("sd-ep-tabs");
+  const pagerEl = document.getElementById("sd-ep-pager");
+  const rangeEl = document.getElementById("sd-ep-range");
+  const numsEl = document.getElementById("sd-ep-page-nums");
+  const isTh = document.documentElement.lang === "th";
+
+  const PER_PAGE = 10;
+  let curPage = 1;
+  let curTab = "all";
+
+  function renderPage() {
+    const q = inp ? inp.value.trim().toLowerCase() : "";
+    const matched = rows.filter((row) => {
+      if (curTab !== "all" && row.dataset.epKind !== curTab) return false;
+      if (q && !(row.dataset.epText || "").includes(q)) return false;
+      return true;
     });
-  });
+    const total = matched.length;
+    const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+    if (curPage > totalPages) curPage = totalPages;
+    if (curPage < 1) curPage = 1;
+    const start = (curPage - 1) * PER_PAGE;
+    const end = start + PER_PAGE;
+    const visibleSet = new Set(matched.slice(start, end));
+
+    rows.forEach((row) => {
+      row.style.display = visibleSet.has(row) ? "flex" : "none";
+    });
+
+    if (!pagerEl) return;
+    pagerEl.style.display = total > PER_PAGE ? "flex" : "none";
+    if (rangeEl) {
+      const sNum = total ? start + 1 : 0;
+      const eNum = Math.min(end, total);
+      rangeEl.textContent = isTh
+        ? `แสดง ${sNum}–${eNum} จาก ${total} ตอน (หน้า ${curPage}/${totalPages})`
+        : `Showing ${sNum}–${eNum} of ${total} episodes (Page ${curPage}/${totalPages})`;
+    }
+    if (numsEl) {
+      let html = `<button type="button" class="sd-ep-page-btn" data-go="${curPage - 1}" ${curPage <= 1 ? "disabled" : ""}>←</button>`;
+      for (let p = 1; p <= totalPages; p++) {
+        html += `<button type="button" class="sd-ep-page-btn ${p === curPage ? "is-active" : ""}" data-go="${p}">${p}</button>`;
+      }
+      html += `<button type="button" class="sd-ep-page-btn" data-go="${curPage + 1}" ${curPage >= totalPages ? "disabled" : ""}>→</button>`;
+      numsEl.innerHTML = html;
+    }
+  }
+
+  if (numsEl) {
+    numsEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-go]");
+      if (!btn || btn.disabled) return;
+      curPage = Number(btn.dataset.go || 1);
+      renderPage();
+      listEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
+  if (tabsEl) {
+    tabsEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-ep-tab]");
+      if (!btn) return;
+      tabsEl.querySelectorAll("button").forEach((b) => b.classList.remove("is-active"));
+      btn.classList.add("is-active");
+      curTab = btn.dataset.epTab || "all";
+      curPage = 1;
+      renderPage();
+    });
+  }
+  if (inp) {
+    inp.addEventListener("input", () => {
+      curPage = 1;
+      renderPage();
+    });
+  }
+  renderPage();
 })();
 </script>
 {% endblock %}
