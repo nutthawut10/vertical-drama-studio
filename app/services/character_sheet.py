@@ -211,10 +211,22 @@ def save_character_ref_slot(raw: bytes, series_id: int, character_id: int, slot:
         dest = character_ref_dir(series_id, character_id) / f"{slot}.png"
         dest.parent.mkdir(parents=True, exist_ok=True)
         im.save(dest, "PNG", optimize=True)
+        try:
+            from app.services.nas_storage import upload_file_async
+            root = settings.storage_path.resolve()
+            upload_file_async(dest, dest.resolve().relative_to(root).as_posix())
+        except Exception:
+            pass
         if slot == "front_neutral":
             main_p = portrait_path_for(series_id, character_id)
             main_p.parent.mkdir(parents=True, exist_ok=True)
             im.save(main_p, "PNG", optimize=True)
+            try:
+                from app.services.nas_storage import upload_file_async
+                root = settings.storage_path.resolve()
+                upload_file_async(main_p, main_p.resolve().relative_to(root).as_posix())
+            except Exception:
+                pass
     return dest
 
 
@@ -222,26 +234,41 @@ def delete_character_ref_slot(series_id: int, character_id: int, slot: str) -> b
     if slot not in CHARACTER_REF_SLOTS:
         return False
     p = character_ref_dir(series_id, character_id) / f"{slot}.png"
+    removed = False
     if p.is_file():
         p.unlink(missing_ok=True)
-        return True
-    return False
+        removed = True
+    try:
+        from app.services.nas_storage import delete_file as nas_delete_file
+        rel = p.resolve().relative_to(settings.storage_path.resolve()).as_posix()
+        if nas_delete_file(rel):
+            removed = True
+    except Exception:
+        pass
+    return removed
 
 
 def list_character_refs(series_id: int, character_id: int) -> dict[str, dict[str, object]]:
-    """Return uploaded slots for a character with cache-busted /media URLs."""
+    """Return uploaded slots for a character (local or NAS-archived) with cache-busted /media URLs."""
+    from app.services.nas_storage import has_nas_file
+
     rdir = character_ref_dir(series_id, character_id)
     root = settings.storage_path.resolve()
     out: dict[str, dict[str, object]] = {}
     for slot in CHARACTER_REF_SLOTS:
         p = rdir / f"{slot}.png"
+        rel = (rdir / f"{slot}.png").resolve().relative_to(root).as_posix()
         if p.is_file():
             try:
                 st = p.stat()
-                rel = p.resolve().relative_to(root).as_posix()
                 out[slot] = {"path": str(p), "url": f"/media/{rel}?v={int(st.st_mtime)}", "mtime": int(st.st_mtime)}
             except Exception:
                 continue
+        else:
+            m = has_nas_file(rel)
+            if m:
+                mt = int(float(m.get("mtime") or 1))
+                out[slot] = {"path": str(p), "url": f"/media/{rel}?v={mt}", "mtime": mt, "on_nas": True}
     return out
 
 
@@ -327,10 +354,27 @@ def select_best_character_ref(
         "expr_happy", "expr_smirk", "expr_angry", "expr_sad", "expr_shocked",
     ])
 
+    from app.services.nas_storage import ensure_local_file, has_nas_file
+    root = settings.storage_path.resolve()
     for slot in order:
         cand = rdir / f"{slot}.png"
         if cand.is_file():
             return cand, slot
+        try:
+            rel = cand.resolve().relative_to(root).as_posix()
+            if has_nas_file(rel):
+                fetched = ensure_local_file(rel, cand)
+                if fetched is not None and fetched.is_file():
+                    return fetched, slot
+        except Exception:
+            pass
+    if fallback_path is not None and not fallback_path.is_file():
+        try:
+            rel_fb = fallback_path.resolve().relative_to(root).as_posix()
+            if has_nas_file(rel_fb):
+                ensure_local_file(rel_fb, fallback_path)
+        except Exception:
+            pass
     if is_real_portrait(fallback_path):
         return fallback_path, "portrait"
     return None, ""

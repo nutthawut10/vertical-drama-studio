@@ -1521,19 +1521,19 @@
       const target = e.target instanceof Element ? e.target.closest(ZOOM_SELECTOR) : null;
       if (!target || target.tagName !== "IMG") return;
       if (e.target instanceof Element && e.target.closest("button, a, form.ref-slot-del")) return;
-      const src = target.currentSrc || target.getAttribute("src") || "";
+      const src = target.getAttribute("data-zoom-src") || target.currentSrc || target.getAttribute("src") || "";
       if (!src || src.startsWith("data:image/svg")) return;
       e.preventDefault();
       // Collect sibling zoomable images within the same card/panel for gallery swipe!
-      const scope = target.closest("article.ios-card, details.compact-panel, #series-cover-card, section.ios-card") || document;
+      const scope = target.closest("article.ios-card, details.compact-panel, #series-cover-card, section.ios-card, #nas-media-grid") || document;
       const nodes = Array.from(scope.querySelectorAll(ZOOM_SELECTOR)).filter(
-        (el) => el.tagName === "IMG" && (el.currentSrc || el.getAttribute("src")) && el.naturalWidth > 0
+        (el) => el.tagName === "IMG" && (el.getAttribute("data-zoom-src") || el.currentSrc || el.getAttribute("src")) && el.naturalWidth > 0
       );
       const unique = [];
       const seen = new Set();
       let startAt = 0;
       for (const el of nodes) {
-        const s = el.currentSrc || el.getAttribute("src");
+        const s = el.getAttribute("data-zoom-src") || el.currentSrc || el.getAttribute("src");
         if (!s || seen.has(s)) continue;
         seen.add(s);
         if (el === target) startAt = unique.length;

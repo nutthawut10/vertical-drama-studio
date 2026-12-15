@@ -78,13 +78,20 @@ from app.services.social_publisher import PLATFORM_LABELS, build_caption, key_na
 from app.services.character_sheet import draw_reference_sheet, is_real_portrait, portrait_path_for
 from app.services.ffmpeg_composer import probe_duration
 from app.services.nas_storage import (
+    NAS_CATEGORIES,
     clear_nas_password,
+    clear_thumb_cache as nas_clear_thumb_cache,
     delete_file as nas_delete_file,
     download_file as nas_download_file,
+    get_migration_status as nas_migration_status,
+    has_nas_file as nas_has_file,
+    list_media_catalog as nas_list_media_catalog,
     nas_config_summary,
     save_nas_config,
+    start_full_migration as nas_start_full_migration,
     test_connection as nas_test_connection,
     upload_file as nas_upload_file,
+    upload_file_async as nas_upload_file_async,
 )
 from app.services.subtitle_style import (
     SUBTITLE_PRESETS,
@@ -227,7 +234,11 @@ class CachedStaticFiles(StaticFiles):
     async def get_response(self, path: str, scope):
         response = await super().get_response(path, scope)
         if response.status_code == 200:
-            response.headers.setdefault("Cache-Control", "public, max-age=86400")
+            qs = (scope.get("query_string") or b"").decode("latin1", errors="ignore")
+            if "v=" in qs:
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            else:
+                response.headers.setdefault("Cache-Control", "public, max-age=86400")
         return response
 
 
@@ -1505,10 +1516,31 @@ def _save_uploaded_portrait(raw: bytes, series_id: int, character_id: int) -> Pa
     return dest
 
 
+def _media_rel_and_ver(path_str: str | None) -> tuple[str, int]:
+    """Return `(rel_path, mtime)` if file exists locally OR is archived in NAS manifest."""
+    if not path_str:
+        return "", 0
+    rel = _rel(path_str)
+    if not rel:
+        return "", 0
+    p = Path(path_str)
+    if p.is_file():
+        try:
+            return rel, int(p.stat().st_mtime)
+        except OSError:
+            return rel, 1
+    m = nas_has_file(rel)
+    if m:
+        return rel, int(float(m.get("mtime") or 1))
+    return "", 0
+
+
 def _ensure_character_sheet(character: SeriesCharacter) -> str:
     existing = Path(character.reference_image_path) if character.reference_image_path else None
-    if existing is not None and existing.is_file():
-        return _rel(str(existing))
+    if existing is not None:
+        rel_ex, _ = _media_rel_and_ver(str(existing))
+        if rel_ex:
+            return rel_ex
     path = settings.storage_path / f"series_{character.series_id}" / "characters" / f"{character.id}.png"
     draw_reference_sheet(
         character.name,
@@ -1547,13 +1579,14 @@ def characters_page(request: Request, series_id: int):
             return RedirectResponse("/studio", status_code=303)
         sheets = {c.id: _ensure_character_sheet(c) for c in series.characters}
         portrait_flags = {
-            c.id: is_real_portrait(Path(c.reference_image_path) if c.reference_image_path else None)
+            c.id: (
+                is_real_portrait(Path(c.reference_image_path) if c.reference_image_path else None)
+                or bool(c.reference_image_path and "_portrait" in c.reference_image_path and _media_rel_and_ver(c.reference_image_path)[0])
+            )
             for c in series.characters
         }
         sheet_versions = {
-            c.id: int(Path(c.reference_image_path).stat().st_mtime)
-            if (c.reference_image_path and Path(c.reference_image_path).is_file())
-            else 0
+            c.id: _media_rel_and_ver(c.reference_image_path)[1]
             for c in series.characters
         }
         from app.services.character_sheet import CHARACTER_REF_SLOTS, list_character_refs
@@ -2006,20 +2039,19 @@ def workspace(request: Request, episode_id: int):
         export_pack = load_export_pack(episode.series_id, episode.id)
 
         for sc in scenes:
-            rel_clip = _rel(sc.clip_path) if sc.clip_path and Path(sc.clip_path).is_file() else ""
+            rel_clip, ver_clip = _media_rel_and_ver(sc.clip_path)
             if rel_clip:
-                scene_clips[sc.id] = f"{rel_clip}?v={int(Path(sc.clip_path).stat().st_mtime)}"
-            rel_aud = _rel(sc.audio_path) if sc.audio_path and Path(sc.audio_path).is_file() else ""
+                scene_clips[sc.id] = f"{rel_clip}?v={ver_clip}"
+            rel_aud, ver_aud = _media_rel_and_ver(sc.audio_path)
             if rel_aud:
-                scene_audios[sc.id] = f"{rel_aud}?v={int(Path(sc.audio_path).stat().st_mtime)}"
+                scene_audios[sc.id] = f"{rel_aud}?v={ver_aud}"
             vers = list_clip_versions(episode.series_id, episode.id, sc.id)
             if vers:
                 scene_versions[sc.id] = vers
             sb_path = ep_folder / f"storyboard_scene_{sc.id}.png"
-            if sb_path.is_file():
-                rel_sb = _rel(str(sb_path))
-                if rel_sb:
-                    storyboard_images[sc.id] = f"/media/{rel_sb}?v={int(sb_path.stat().st_mtime)}"
+            rel_sb, ver_sb = _media_rel_and_ver(str(sb_path))
+            if rel_sb:
+                storyboard_images[sc.id] = f"/media/{rel_sb}?v={ver_sb}"
         # Estimate GPU render time only for approved scenes needing generation
         pending_shots = sum(
             max(1, int((max(2, s.duration_sec or 4) + 4.4) // 4.5))
@@ -3113,13 +3145,153 @@ def colab_power_route(request: Request, action: str, back: str = Form("/dashboar
 
 
 @app.get("/settings/nas", response_class=HTMLResponse)
-def nas_settings_page(request: Request):
+def nas_settings_page(
+    request: Request,
+    category: str = "all",
+    q: str = "",
+    location: str = "all",
+    page: int = 1,
+):
     db = db_session()
     try:
         user = current_user(request, db)
         if user is None:
             return go_login()
-        return render_page(request, "nas_settings.html", db)
+        catalog = nas_list_media_catalog(category=category, q=q, location=location, page=page, per_page=36)
+        series_map = {
+            s.id: s.title
+            for s in db.query(SeriesProject.id, SeriesProject.title).filter(SeriesProject.user_id == user.id).all()
+        }
+        return render_page(
+            request,
+            "nas_settings.html",
+            db,
+            catalog=catalog,
+            nas_categories=NAS_CATEGORIES,
+            active_category=category or "all",
+            active_location=location or "all",
+            q=q,
+            series_map=series_map,
+        )
+    finally:
+        db.close()
+
+
+@app.get("/api/nas/catalog")
+def nas_catalog_api(
+    request: Request,
+    category: str = "all",
+    q: str = "",
+    location: str = "all",
+    page: int = 1,
+    per_page: int = 36,
+):
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"error": "login"}, status_code=401)
+        data = nas_list_media_catalog(category=category, q=q, location=location, page=page, per_page=per_page)
+        series_map = {
+            s.id: s.title
+            for s in db.query(SeriesProject.id, SeriesProject.title).filter(SeriesProject.user_id == user.id).all()
+        }
+        for it in data["items"]:
+            sid = it.get("series_id")
+            it["series_title"] = series_map.get(sid, "") if sid else ""
+        return JSONResponse(data)
+    finally:
+        db.close()
+
+
+@app.post("/settings/nas/migrate")
+def nas_migrate_route(request: Request, only_unsynced: str = Form("0"), csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        ok, msg = nas_start_full_migration(only_unsynced=(only_unsynced == "1"))
+        flash(request, msg, "ok" if ok else "warn")
+        return RedirectResponse("/settings/nas", status_code=303)
+    finally:
+        db.close()
+
+
+@app.post("/api/nas/migrate")
+def nas_migrate_api(request: Request, only_unsynced: str = Form("0"), csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "login"}, status_code=401)
+        ok, msg = nas_start_full_migration(only_unsynced=(only_unsynced == "1"))
+        return JSONResponse({"ok": ok, "message": msg, "status": nas_migration_status()})
+    finally:
+        db.close()
+
+
+@app.get("/api/nas/migrate/status")
+def nas_migrate_status_api(request: Request):
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"error": "login"}, status_code=401)
+        return JSONResponse(nas_migration_status())
+    finally:
+        db.close()
+
+
+@app.post("/api/nas/sync-file")
+def nas_sync_single_api(request: Request, rel_path: str = Form(""), csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "login"}, status_code=401)
+        clean = rel_path.replace("\\", "/").lstrip("/")
+        root = settings.storage_path.resolve()
+        target = (root / clean).resolve()
+        if root not in target.parents or not target.is_file():
+            return JSONResponse({"ok": False, "error": "ไม่พบไฟล์ในเครื่อง"}, status_code=404)
+        ok, detail = nas_upload_file(target, clean)
+        return JSONResponse({"ok": ok, "detail": detail})
+    finally:
+        db.close()
+
+
+@app.post("/api/nas/delete-file")
+def nas_delete_single_api(request: Request, rel_path: str = Form(""), csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "login"}, status_code=401)
+        clean = rel_path.replace("\\", "/").lstrip("/")
+        if not clean or ".." in clean:
+            return JSONResponse({"ok": False, "error": "invalid_path"}, status_code=400)
+        ok = nas_delete_file(clean)
+        return JSONResponse({"ok": ok})
+    finally:
+        db.close()
+
+
+@app.post("/settings/nas/clear-thumb-cache")
+def nas_clear_thumb_cache_route(request: Request, csrf: str = Form("")):
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        count, freed_mb = nas_clear_thumb_cache()
+        flash(request, f"ล้างแคชรูป WebP Thumbnail แล้ว {count} ไฟล์ (ประหยัด {freed_mb} MB)", "ok")
+        return RedirectResponse("/settings/nas", status_code=303)
     finally:
         db.close()
 
@@ -3324,7 +3496,40 @@ def video_delete_files(request: Request, episode_id: int, csrf: str = Form("")):
 
 
 _RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
-_MEDIA_CHUNK_SIZE = 1024 * 64
+_MEDIA_CHUNK_SIZE = 1024 * 256
+_THUMB_ALLOWED_EXT = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def _webp_thumb_path(rel_path: str, width: int) -> Path:
+    import hashlib
+    key = hashlib.sha1(f"{rel_path}|w={width}".encode("utf-8")).hexdigest()[:24]
+    d = settings.storage_path / ".thumb_cache"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{key}_w{width}.webp"
+
+
+def _ensure_webp_thumbnail(source: Path, rel_path: str, width: int) -> Path | None:
+    if source.suffix.lower() not in _THUMB_ALLOWED_EXT:
+        return None
+    thumb = _webp_thumb_path(rel_path, width)
+    try:
+        if thumb.is_file() and source.is_file() and thumb.stat().st_mtime >= source.stat().st_mtime:
+            return thumb
+        from PIL import Image, ImageOps
+        with Image.open(source) as im:
+            im = ImageOps.exif_transpose(im)
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGB")
+            w0, h0 = im.size
+            if w0 > width:
+                h1 = max(1, int(round(h0 * (width / float(w0)))))
+                im = im.resize((width, h1), Image.Resampling.LANCZOS)
+            tmp = thumb.with_suffix(".tmp.webp")
+            im.save(tmp, format="WEBP", quality=82, method=4)
+            tmp.replace(thumb)
+            return thumb
+    except Exception:
+        return None
 
 
 def _range_file_response(
@@ -3347,6 +3552,9 @@ def _range_file_response(
     is_head = request.method.upper() == "HEAD"
 
     if not range_header:
+        inm = (request.headers.get("if-none-match") or "").strip()
+        if inm and (inm == etag or inm == f"W/{etag}"):
+            return Response(status_code=304, headers=base_headers)
         if is_head:
             return Response(
                 status_code=200,
@@ -3417,7 +3625,7 @@ def _range_file_response(
 
 
 @app.api_route("/media/{rel_path:path}", methods=["GET", "HEAD"])
-def media(request: Request, rel_path: str):
+def media(request: Request, rel_path: str, w: int = 0):
     db = db_session()
     try:
         user = current_user(request, db)
@@ -3438,10 +3646,27 @@ def media(request: Request, rel_path: str):
                 return JSONResponse({"error": "missing"}, status_code=404)
             if series.user_id != user.id:
                 return JSONResponse({"error": "forbidden"}, status_code=403)
+
+        cc = "private, max-age=604800, immutable" if request.query_params.get("v") else "private, max-age=3600"
+
+        # Fast-path WebP thumbnailing: serve from .thumb_cache without hitting NAS if already generated!
+        req_w = 0
+        if w and target.suffix.lower() in _THUMB_ALLOWED_EXT:
+            req_w = max(160, min(960, int(w)))
+            cached_thumb = _webp_thumb_path(rel_path, req_w)
+            if cached_thumb.is_file() and (not target.is_file() or cached_thumb.stat().st_mtime >= target.stat().st_mtime):
+                return _range_file_response(request, cached_thumb, cache_control=cc)
+
         if not target.is_file():
             if not nas_download_file(rel_path, target):
                 return JSONResponse({"error": "missing"}, status_code=404)
-        return _range_file_response(request, target, cache_control="private, max-age=3600")
+
+        if req_w:
+            thumb = _ensure_webp_thumbnail(target, rel_path, req_w)
+            if thumb is not None and thumb.is_file():
+                return _range_file_response(request, thumb, cache_control=cc)
+
+        return _range_file_response(request, target, cache_control=cc)
     finally:
         db.close()
 

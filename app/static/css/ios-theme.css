@@ -2853,3 +2853,368 @@ img[data-zoomable] {
   .ds-lb-prev { left: 8px; }
   .ds-lb-next { right: 8px; }
 }
+
+
+/* ── Modern NAS Media Hub (/settings/nas) ──────────────────────────────── */
+.nas-hub-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.nas-hub-hero-main {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+.nas-hub-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--ios-surface-2, rgba(0, 0, 0, 0.04));
+  border: 1px solid var(--ios-border);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ios-subtle);
+  margin-bottom: 8px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nas-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.nas-status-dot.is-on {
+  background: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18);
+}
+.nas-status-dot.is-off {
+  background: #d97706;
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.18);
+}
+.nas-hub-title {
+  margin: 0;
+  font-size: clamp(22px, 3vw, 28px);
+  letter-spacing: -0.02em;
+}
+.nas-hub-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.nas-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.nas-stat-card {
+  padding: 16px !important;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.nas-stat-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ios-subtle);
+  letter-spacing: 0.01em;
+}
+.nas-stat-value {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+.nas-stat-unit {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ios-subtle);
+}
+.nas-stat-sub {
+  font-size: 12px;
+  color: var(--ios-subtle);
+  line-height: 1.4;
+}
+.nas-stat-pill-row {
+  margin-top: 4px;
+}
+.nas-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ios-border);
+  overflow: hidden;
+  margin-top: 6px;
+}
+.nas-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #10b981);
+  transition: width 0.35s ease;
+}
+
+.nas-cat-tabs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+.nas-cat-pill {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--ios-border);
+  background: var(--ios-surface);
+  color: var(--ios-text);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.12s ease;
+  text-align: left;
+}
+.nas-cat-pill:hover {
+  border-color: var(--ios-text);
+}
+.nas-cat-pill.is-active {
+  background: var(--ios-text);
+  color: var(--ios-bg);
+  border-color: var(--ios-text);
+}
+.nas-cat-name {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.nas-cat-meta {
+  font-size: 11px;
+  opacity: 0.72;
+  white-space: nowrap;
+}
+
+.nas-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.nas-search-wrap {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.nas-search-wrap input {
+  width: 100%;
+}
+.nas-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.nas-toolbar-right select {
+  width: auto;
+  min-width: 150px;
+}
+.nas-view-toggle {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--ios-surface-2, rgba(0, 0, 0, 0.05));
+  border: 1px solid var(--ios-border);
+}
+.nas-view-toggle button {
+  border: 0;
+  background: transparent;
+  color: var(--ios-subtle);
+  padding: 5px 11px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.nas-view-toggle button.is-active {
+  background: var(--ios-surface);
+  color: var(--ios-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.nas-media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+.nas-media-card {
+  padding: 0 !important;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.nas-media-preview {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  background: #0d0f14;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.nas-media-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 20%;
+  cursor: zoom-in;
+  transition: transform 0.25s ease;
+}
+.nas-media-preview img:hover {
+  transform: scale(1.03);
+}
+.nas-media-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+.nas-audio-box {
+  width: 100%;
+  height: 100%;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: linear-gradient(145deg, #131620, #1f2433);
+}
+.nas-audio-box audio {
+  width: 100%;
+  height: 32px;
+}
+.nas-audio-tag {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #eab308;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(234, 179, 8, 0.35);
+  background: rgba(234, 179, 8, 0.1);
+}
+.nas-loc-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fff;
+}
+.nas-loc-badge.is-nas {
+  background: rgba(22, 163, 74, 0.88);
+}
+.nas-loc-badge.is-both {
+  background: rgba(37, 99, 235, 0.88);
+}
+.nas-loc-badge.is-local {
+  background: rgba(217, 119, 6, 0.9);
+}
+
+.nas-media-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+.nas-media-name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nas-media-path {
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--ios-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nas-media-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.nas-media-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+/* List view mode */
+.nas-media-grid.is-list {
+  grid-template-columns: 1fr;
+}
+.nas-media-grid.is-list .nas-media-card {
+  flex-direction: row;
+  align-items: center;
+}
+.nas-media-grid.is-list .nas-media-preview {
+  width: 110px;
+  min-width: 110px;
+  aspect-ratio: 1 / 1;
+}
+.nas-media-grid.is-list .nas-media-body {
+  min-width: 0;
+}
+
+.nas-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+.nas-empty-state {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 36px 16px !important;
+}
+
+@media (max-width: 960px) {
+  .nas-stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 520px) {
+  .nas-stat-grid {
+    grid-template-columns: 1fr;
+  }
+  .nas-media-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .nas-media-grid.is-list {
+    grid-template-columns: 1fr;
+  }
+  .nas-media-body {
+    padding: 9px;
+  }
+}

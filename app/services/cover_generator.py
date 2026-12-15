@@ -90,15 +90,26 @@ def episode_cover_path(series_id: int, episode_id: int, ratio: str = "9x16") -> 
 
 
 def get_series_cover_status(series_id: int) -> dict[str, Any]:
+    from app.services.nas_storage import has_nas_file
+
+    root = settings.storage_path.resolve()
     p9 = series_cover_path(series_id, "9x16")
     p16 = series_cover_path(series_id, "16x9")
-    has_9 = p9.is_file() and p9.stat().st_size > 1024
-    has_16 = p16.is_file() and p16.stat().st_size > 1024
+    rel9 = p9.resolve().relative_to(root).as_posix()
+    rel16 = p16.resolve().relative_to(root).as_posix()
+    m9 = has_nas_file(rel9)
+    m16 = has_nas_file(rel16)
+    has_9 = (p9.is_file() and p9.stat().st_size > 1024) or bool(m9)
+    has_16 = (p16.is_file() and p16.stat().st_size > 1024) or bool(m16)
     ver = 0
-    if has_9:
+    if p9.is_file():
         ver = max(ver, int(p9.stat().st_mtime))
-    if has_16:
+    elif m9:
+        ver = max(ver, int(float(m9.get("mtime") or 1)))
+    if p16.is_file():
         ver = max(ver, int(p16.stat().st_mtime))
+    elif m16:
+        ver = max(ver, int(float(m16.get("mtime") or 1)))
     return {
         "has_9x16": has_9,
         "has_16x9": has_16,
@@ -1278,6 +1289,12 @@ def generate_series_covers(
             else series_cover_path(int(series.id), norm)
         )
         _save_jpeg_atomic(canvas, dest)
+        try:
+            from app.services.nas_storage import upload_file_async
+            rel = dest.resolve().relative_to(settings.storage_path.resolve()).as_posix()
+            upload_file_async(dest, rel)
+        except Exception:
+            pass
         outputs[norm] = str(dest)
 
     font_used = _resolve_font_path("bold")

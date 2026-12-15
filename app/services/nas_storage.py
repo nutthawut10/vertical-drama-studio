@@ -1,18 +1,147 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Iterable
+from typing import Any, Iterable
 
 import httpx
 
 from app.config import settings
 from app.security import decrypt_secret, encrypt_secret
 
+# ---------------------------------------------------------------------------
+# Categorized NAS Media Architecture
+# ---------------------------------------------------------------------------
+
+NAS_CATEGORIES: dict[str, dict[str, str]] = {
+    "episodes": {
+        "key": "episodes",
+        "folder": "episodes",
+        "label_th": "วิดีโอตอน & คลิปฉาก",
+        "label_en": "Episodes & Clips",
+        "desc_th": "ไฟล์วิดีโอตอนเต็ม (9:16, 4:5, 16:9), คลิปฉาก และ Teaser",
+        "desc_en": "Rendered episodes (9:16, 4:5, 16:9), scene clips & teasers",
+    },
+    "characters": {
+        "key": "characters",
+        "folder": "characters",
+        "label_th": "คลังรูปตัวละคร",
+        "label_en": "Character Cast",
+        "desc_th": "ภาพอ้างอิงตัวละคร 26 มุม/ชุด/อารมณ์ สำหรับล็อกหน้า",
+        "desc_en": "26-slot Multi-Ref portraits, outfits & expressions",
+    },
+    "storyboards": {
+        "key": "storyboards",
+        "folder": "storyboards",
+        "label_th": "ภาพ Storyboard",
+        "label_en": "Storyboards",
+        "desc_th": "ภาพคีย์เฟรม Storyboard ประจำฉากก่อนเรนเดอร์วิดีโอ",
+        "desc_en": "Per-scene keyframe storyboards used for I2V rendering",
+    },
+    "covers": {
+        "key": "covers",
+        "folder": "covers",
+        "label_th": "ปกซีรีส์ & โลโก้",
+        "label_en": "Covers & Branding",
+        "desc_th": "ปกแนวตั้ง 9:16, ปกแนวนอน 16:9 และโลโก้ลายน้ำ",
+        "desc_en": "9:16 / 16:9 series posters and channel watermarks",
+    },
+    "audio": {
+        "key": "audio",
+        "folder": "audio",
+        "label_th": "เสียงพากย์ / SFX / BGM",
+        "label_en": "Audio, SFX & BGM",
+        "desc_th": "เสียงพากย์ตัวละคร, เสียงเอฟเฟกต์, เสียงบรรยากาศ และดนตรีประกอบ",
+        "desc_en": "Dialogue voiceovers, SFX cues, ambience beds & BGM",
+    },
+    "bundles": {
+        "key": "bundles",
+        "folder": "bundles",
+        "label_th": "แพ็กเกจสำรองซีรีส์",
+        "label_en": "Series Bundles",
+        "desc_th": "ไฟล์ส่งออก/สำรองข้อมูลซีรีส์ (.zip)",
+        "desc_en": "Exported full series backup archives (.zip)",
+    },
+}
+
+MEDIA_EXTENSIONS = {
+    ".mp4", ".mov", ".webm", ".mkv",
+    ".png", ".jpg", ".jpeg", ".webp",
+    ".mp3", ".wav", ".m4a", ".ogg", ".flac",
+    ".zip",
+}
+
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm", ".mkv"}
+AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac"}
+
+_CONFIG_LOCK = threading.Lock()
+_CONFIG_CACHE: tuple[float, dict] | None = None
+_CONFIG_TTL = 15.0
+
+_SYNO_LOCK = threading.Lock()
+_SYNO_SID: dict[str, Any] = {"sid": "", "ts": 0.0, "key": ""}
+_SYNO_SID_TTL = 1200.0  # 20 minutes
+
+_MANIFEST_LOCK = threading.Lock()
+_UPLOAD_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="nas-offload")
+
+_MIGRATION_LOCK = threading.Lock()
+_MIGRATION_STATE: dict[str, Any] = {
+    "running": False,
+    "status": "idle",
+    "total": 0,
+    "done": 0,
+    "skipped": 0,
+    "failed": 0,
+    "bytes_moved": 0,
+    "bytes_freed": 0,
+    "current_category": "",
+    "current_file": "",
+    "started_at": None,
+    "finished_at": None,
+    "last_error": "",
+    "categories_done": {},
+}
+
+_HTTP_CLIENT: httpx.Client | None = None
+_HTTP_CLIENT_LOCK = threading.Lock()
+
+
+def _get_http_client() -> httpx.Client:
+    global _HTTP_CLIENT
+    with _HTTP_CLIENT_LOCK:
+        if _HTTP_CLIENT is None or _HTTP_CLIENT.is_closed:
+            _HTTP_CLIENT = httpx.Client(
+                verify=False,
+                timeout=httpx.Timeout(connect=15.0, read=240.0, write=240.0, pool=15.0),
+                limits=httpx.Limits(max_connections=12, max_keepalive_connections=6),
+                follow_redirects=True,
+            )
+        return _HTTP_CLIENT
+
 
 def _config_file() -> Path:
     return settings.storage_path / ".nas_config.json"
+
+
+def _manifest_file() -> Path:
+    return settings.storage_path / ".nas_manifest.json"
+
+
+def _invalidate_config_cache() -> None:
+    global _CONFIG_CACHE
+    with _CONFIG_LOCK:
+        _CONFIG_CACHE = None
+    with _SYNO_LOCK:
+        _SYNO_SID["sid"] = ""
+        _SYNO_SID["ts"] = 0.0
 
 
 def _load_overrides() -> dict:
@@ -26,24 +155,48 @@ def _load_overrides() -> dict:
         return {}
 
 
+def _clean_base(base: str) -> str:
+    cleaned = "/" + "/".join(p for p in (base or "/video/drama-studio").replace("\\", "/").split("/") if p)
+    return cleaned if cleaned != "/" else "/video/drama-studio"
+
+
+def _clean_origin(raw: str, host: str) -> str:
+    r = (raw or "").strip().rstrip("/")
+    if r:
+        return r if r.startswith("http") else f"https://{r}"
+    h = (host or "nas.que-home.com").strip()
+    return h if h.startswith("http") else f"https://{h}"
+
+
 def _effective() -> dict:
+    global _CONFIG_CACHE
+    now = time.monotonic()
+    with _CONFIG_LOCK:
+        if _CONFIG_CACHE is not None and (now - _CONFIG_CACHE[0]) < _CONFIG_TTL:
+            return dict(_CONFIG_CACHE[1])
     ov = _load_overrides()
     raw_pw = ""
     if ov.get("password_enc"):
         raw_pw = decrypt_secret(str(ov["password_enc"]))
     elif settings.nas_password:
         raw_pw = settings.nas_password
-    return {
+    cfg = {
         "enabled": bool(ov["enabled"]) if "enabled" in ov else bool(settings.nas_enabled),
         "protocol": str(ov.get("protocol") or settings.nas_protocol or "synology").strip().lower(),
         "host": str(ov.get("host") or settings.nas_host or "nas.que-home.com").strip(),
-        "origin": _clean_origin(str(ov.get("webdav_url") or settings.nas_webdav_url or ""), str(ov.get("host") or settings.nas_host or "nas.que-home.com")),
+        "origin": _clean_origin(
+            str(ov.get("webdav_url") or settings.nas_webdav_url or ""),
+            str(ov.get("host") or settings.nas_host or "nas.que-home.com"),
+        ),
         "base_path": _clean_base(str(ov.get("base_path") or settings.nas_base_path or "/video/drama-studio")),
         "user": str(ov.get("user") if "user" in ov else (settings.nas_user or "")).strip(),
         "password": raw_pw,
         "mount_path": str(ov.get("mount_path") if "mount_path" in ov else (settings.nas_mount_path or "")).strip(),
         "keep_local": bool(ov["keep_local"]) if "keep_local" in ov else bool(settings.nas_keep_local_copy),
     }
+    with _CONFIG_LOCK:
+        _CONFIG_CACHE = (now, cfg)
+    return dict(cfg)
 
 
 def save_nas_config(
@@ -79,6 +232,7 @@ def save_nas_config(
     path = _config_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    _invalidate_config_cache()
 
 
 def clear_nas_password() -> None:
@@ -87,19 +241,7 @@ def clear_nas_password() -> None:
     path = _config_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def _clean_base(base: str) -> str:
-    cleaned = "/" + "/".join(p for p in (base or "/video/drama-studio").replace("\\", "/").split("/") if p)
-    return cleaned if cleaned != "/" else "/video/drama-studio"
-
-
-def _clean_origin(raw: str, host: str) -> str:
-    r = (raw or "").strip().rstrip("/")
-    if r:
-        return r if r.startswith("http") else f"https://{r}"
-    h = (host or "nas.que-home.com").strip()
-    return h if h.startswith("http") else f"https://{h}"
+    _invalidate_config_cache()
 
 
 def nas_config_summary() -> dict:
@@ -119,6 +261,172 @@ def nas_config_summary() -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# Categorization Logic (Maps local storage rel_path -> NAS category folder)
+# ---------------------------------------------------------------------------
+
+def is_media_rel_path(rel_path: str) -> bool:
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    if not clean:
+        return False
+    parts = clean.split("/")
+    if any(p.startswith(".") for p in parts):
+        return False
+    ext = Path(clean).suffix.lower()
+    return ext in MEDIA_EXTENSIONS
+
+
+def categorize_rel_path(rel_path: str) -> tuple[str, str]:
+    """Return `(category_key, categorized_nas_rel_path)` for any media `rel_path`."""
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    parts = [p for p in clean.split("/") if p]
+    if not parts:
+        return "episodes", clean
+    # Already categorized?
+    if parts[0] in NAS_CATEGORIES:
+        return parts[0], clean
+
+    ext = Path(clean).suffix.lower()
+    top = parts[0].lower()
+
+    # Global audio pools: sfx/, bgm/, ambience/
+    if top in {"sfx", "bgm", "ambience"}:
+        return "audio", f"audio/{clean}"
+
+    # Bundles / exports
+    if ext == ".zip" or top in {"bundles", "exports"}:
+        return "bundles", f"bundles/{clean}"
+
+    # Series-scoped media: series_<id>/...
+    if top.startswith("series_") and len(parts) >= 2:
+        series_seg = parts[0]
+        sub = parts[1].lower()
+        rest = "/".join(parts[2:])
+
+        # Character reference images & 26-slot multi-ref sheets
+        if sub == "characters":
+            return "characters", f"characters/{series_seg}/{rest}" if rest else f"characters/{series_seg}/{parts[-1]}"
+
+        # Covers & channel watermark/logo
+        if sub in {"covers", "branding"} or (
+            len(parts) == 2 and ("cover" in parts[1].lower() or "logo" in parts[1].lower() or "watermark" in parts[1].lower())
+        ):
+            return "covers", f"covers/{series_seg}/{parts[-1]}"
+
+        # Episode assets: videos, storyboards, voiceovers
+        if sub == "episodes":
+            ep_seg = f"ep_{parts[2]}" if len(parts) >= 3 else "ep_misc"
+            tail = "/".join(parts[3:]) if len(parts) >= 4 else parts[-1]
+            if ext in VIDEO_EXTENSIONS:
+                return "episodes", f"episodes/{series_seg}/{ep_seg}/{tail}"
+            if ext in IMAGE_EXTENSIONS:
+                return "storyboards", f"storyboards/{series_seg}/{ep_seg}/{tail}"
+            if ext in AUDIO_EXTENSIONS:
+                return "audio", f"audio/voiceovers/{series_seg}/{ep_seg}/{tail}"
+            return "episodes", f"episodes/{series_seg}/{ep_seg}/{tail}"
+
+        # Trailer / teaser clips
+        if sub in {"trailers", "teasers"}:
+            return "episodes", f"episodes/{series_seg}/{sub}/{rest}" if rest else f"episodes/{series_seg}/{parts[-1]}"
+
+    # Fallback by file extension
+    if ext in VIDEO_EXTENSIONS:
+        return "episodes", f"episodes/{clean}"
+    if ext in AUDIO_EXTENSIONS:
+        return "audio", f"audio/{clean}"
+    if ext in IMAGE_EXTENSIONS:
+        if "cover" in clean.lower() or "logo" in clean.lower():
+            return "covers", f"covers/{clean}"
+        if "char" in clean.lower():
+            return "characters", f"characters/{clean}"
+        return "storyboards", f"storyboards/{clean}"
+    return "bundles", f"bundles/{clean}"
+
+
+def media_kind_for(rel_path: str) -> str:
+    ext = Path(rel_path).suffix.lower()
+    if ext in IMAGE_EXTENSIONS:
+        return "image"
+    if ext in VIDEO_EXTENSIONS:
+        return "video"
+    if ext in AUDIO_EXTENSIONS:
+        return "audio"
+    return "file"
+
+
+# ---------------------------------------------------------------------------
+# Manifest Index (fast local index of offloaded NAS assets)
+# ---------------------------------------------------------------------------
+
+def _load_manifest() -> dict[str, dict[str, Any]]:
+    path = _manifest_file()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data.get("files", {}) if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_manifest(files_map: dict[str, dict[str, Any]]) -> None:
+    path = _manifest_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    payload = {
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "count": len(files_map),
+        "files": files_map,
+    }
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _record_manifest_entry(rel_path: str, category: str, nas_rel: str, size: int, mtime: float) -> None:
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    with _MANIFEST_LOCK:
+        m = _load_manifest()
+        m[clean] = {
+            "rel_path": clean,
+            "category": category,
+            "nas_rel": nas_rel,
+            "size": int(size),
+            "mtime": float(mtime),
+            "synced_at": datetime.now(timezone.utc).isoformat(),
+        }
+        _save_manifest(m)
+
+
+def _remove_manifest_entry(rel_path: str) -> None:
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    with _MANIFEST_LOCK:
+        m = _load_manifest()
+        if clean in m:
+            m.pop(clean, None)
+            _save_manifest(m)
+
+
+def has_nas_file(rel_path: str) -> dict[str, Any] | None:
+    """Return manifest entry if `rel_path` is archived on NAS (fast local index lookup)."""
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    return _load_manifest().get(clean)
+
+
+def ensure_local_file(rel_path: str, local_path: Path | None = None) -> Path | None:
+    """Ensure `rel_path` exists locally, fetching from NAS automatically if archived."""
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    target = local_path if local_path is not None else (settings.storage_path / clean)
+    if target.is_file():
+        return target
+    if download_file(clean, target) and target.is_file():
+        return target
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Synology File Station API (with SID caching & auto-retry)
+# ---------------------------------------------------------------------------
+
 _SYNO_ERRORS = {
     400: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง (400)",
     401: "บัญชีนี้ถูกปิดใช้งาน (401)",
@@ -132,7 +440,14 @@ _SYNO_ERRORS = {
 }
 
 
-def _syno_login(client: httpx.Client, cfg: dict) -> str:
+def _syno_login(client: httpx.Client, cfg: dict, *, force_refresh: bool = False) -> str:
+    cache_key = f"{cfg['origin']}|{cfg['user']}"
+    now = time.monotonic()
+    if not force_refresh:
+        with _SYNO_LOCK:
+            if _SYNO_SID["sid"] and _SYNO_SID["key"] == cache_key and (now - _SYNO_SID["ts"]) < _SYNO_SID_TTL:
+                return str(_SYNO_SID["sid"])
+
     r = client.post(
         f"{cfg['origin']}/webapi/auth.cgi",
         data={
@@ -155,7 +470,12 @@ def _syno_login(client: httpx.Client, cfg: dict) -> str:
         if code == 403 and "otp" in types:
             raise RuntimeError(_SYNO_ERRORS[403])
         raise RuntimeError(_SYNO_ERRORS.get(code, f"Synology auth error {code}"))
-    return str(data["data"]["sid"])
+    sid = str(data["data"]["sid"])
+    with _SYNO_LOCK:
+        _SYNO_SID["sid"] = sid
+        _SYNO_SID["ts"] = time.monotonic()
+        _SYNO_SID["key"] = cache_key
+    return sid
 
 
 def _syno_remote_path(cfg: dict, rel_path: str) -> str:
@@ -181,49 +501,61 @@ def test_connection() -> tuple[bool, str]:
     if not cfg["user"] or not cfg["password"]:
         return False, f"กรุณากรอกชื่อผู้ใช้และรหัสผ่านของ {cfg['host']} แล้วกดบันทึกก่อนทดสอบ"
     try:
-        with httpx.Client(verify=False, timeout=20) as client:
-            if cfg["protocol"] == "synology":
-                sid = _syno_login(client, cfg)
-                r = client.get(
-                    f"{cfg['origin']}/webapi/entry.cgi",
-                    params={"api": "SYNO.FileStation.Info", "version": "2", "method": "get", "_sid": sid},
-                )
-                data = r.json() if r.content else {}
-                if data.get("success"):
-                    host = (data.get("data") or {}).get("hostname") or cfg["host"]
-                    return True, f"เชื่อมต่อ Synology NAS ({host}) ผ่าน File Station API สำเร็จ"
-                return False, f"Synology File Station API ตอบ error: {data.get('error')}"
-            target = f"{cfg['origin']}{cfg['base_path']}/"
-            r = client.request("PROPFIND", target, auth=(cfg["user"], cfg["password"]), headers={"Depth": "0"})
-            if r.status_code in {200, 207, 404}:
-                return True, f"เชื่อมต่อ NAS ({cfg['host']}) ผ่าน WebDAV สำเร็จ"
-            return False, f"NAS ({cfg['host']}) ตอบ HTTP {r.status_code}"
+        client = _get_http_client()
+        if cfg["protocol"] == "synology":
+            sid = _syno_login(client, cfg, force_refresh=True)
+            r = client.get(
+                f"{cfg['origin']}/webapi/entry.cgi",
+                params={"api": "SYNO.FileStation.Info", "version": "2", "method": "get", "_sid": sid},
+                timeout=20,
+            )
+            data = r.json() if r.content else {}
+            if data.get("success"):
+                host = (data.get("data") or {}).get("hostname") or cfg["host"]
+                return True, f"เชื่อมต่อ Synology NAS ({host}) ผ่าน File Station API สำเร็จ"
+            return False, f"Synology File Station API ตอบ error: {data.get('error')}"
+        target = f"{cfg['origin']}{cfg['base_path']}/"
+        r = client.request("PROPFIND", target, auth=(cfg["user"], cfg["password"]), headers={"Depth": "0"}, timeout=20)
+        if r.status_code in {200, 207, 404}:
+            return True, f"เชื่อมต่อ NAS ({cfg['host']}) ผ่าน WebDAV สำเร็จ"
+        return False, f"NAS ({cfg['host']}) ตอบ HTTP {r.status_code}"
     except Exception as exc:
         return False, f"ติดต่อ NAS ({cfg['host']}) ไม่สำเร็จ: {exc}"
 
 
-def upload_file(local_path: Path, rel_path: str) -> tuple[bool, str]:
+def upload_file(local_path: Path, rel_path: str, *, keep_local_override: bool | None = None) -> tuple[bool, str]:
+    """Upload a local media file to its categorized folder on NAS."""
     cfg = _effective()
     if not cfg["enabled"] or not local_path.is_file():
         return False, "local"
-    mt = _mount_target(cfg, rel_path)
+
+    keep_local = cfg["keep_local"] if keep_local_override is None else bool(keep_local_override)
+    cat, nas_rel = categorize_rel_path(rel_path)
+    st = local_path.stat()
+    file_size, file_mtime = st.st_size, st.st_mtime
+
+    mt = _mount_target(cfg, nas_rel)
     if mt is not None:
         try:
             mt.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(local_path, mt)
-            if not cfg["keep_local"]:
+            _record_manifest_entry(rel_path, cat, nas_rel, file_size, file_mtime)
+            if not keep_local:
                 local_path.unlink(missing_ok=True)
             return True, f"nas:{mt}"
         except OSError as exc:
             return False, f"mount_error:{exc.__class__.__name__}"
+
     if not cfg["user"] or not cfg["password"]:
         return False, "unconfigured"
+
     try:
-        with httpx.Client(verify=False, timeout=240) as client:
-            if cfg["protocol"] == "synology":
-                sid = _syno_login(client, cfg)
-                remote_full = PurePosixPath(_syno_remote_path(cfg, rel_path))
-                remote_dir = str(remote_full.parent)
+        client = _get_http_client()
+        if cfg["protocol"] == "synology":
+            remote_full = PurePosixPath(_syno_remote_path(cfg, nas_rel))
+            remote_dir = str(remote_full.parent)
+            for attempt in range(2):
+                sid = _syno_login(client, cfg, force_refresh=(attempt == 1))
                 with local_path.open("rb") as fh:
                     r = client.post(
                         f"{cfg['origin']}/webapi/entry.cgi",
@@ -237,58 +569,118 @@ def upload_file(local_path: Path, rel_path: str) -> tuple[bool, str]:
                     )
                 data = r.json() if r.content else {}
                 if data.get("success"):
-                    if not cfg["keep_local"]:
+                    _record_manifest_entry(rel_path, cat, nas_rel, file_size, file_mtime)
+                    if not keep_local:
                         local_path.unlink(missing_ok=True)
                     return True, f"synology:{remote_full}"
+                err_code = int((data.get("error") or {}).get("code") or 0)
+                if err_code in {105, 106, 107, 119} and attempt == 0:
+                    continue
                 return False, f"syno_error:{data.get('error')}"
-            url = f"{cfg['origin']}{_syno_remote_path(cfg, rel_path)}"
-            with local_path.open("rb") as fh:
-                r = client.put(url, content=fh, auth=(cfg["user"], cfg["password"]))
-            if r.status_code in {200, 201, 204}:
-                if not cfg["keep_local"]:
-                    local_path.unlink(missing_ok=True)
-                return True, url
-            return False, f"http_{r.status_code}"
+
+        url = f"{cfg['origin']}{_syno_remote_path(cfg, nas_rel)}"
+        with local_path.open("rb") as fh:
+            r = client.put(url, content=fh, auth=(cfg["user"], cfg["password"]))
+        if r.status_code in {200, 201, 204}:
+            _record_manifest_entry(rel_path, cat, nas_rel, file_size, file_mtime)
+            if not keep_local:
+                local_path.unlink(missing_ok=True)
+            return True, url
+        return False, f"http_{r.status_code}"
     except Exception as exc:
         return False, f"err_{exc.__class__.__name__}"
+
+
+def upload_file_async(local_path: Path, rel_path: str, *, keep_local_override: bool | None = None) -> None:
+    """Schedule non-blocking NAS upload in the background worker pool."""
+    cfg = _effective()
+    if not cfg["enabled"] or not local_path.is_file():
+        return
+
+    def _job() -> None:
+        try:
+            upload_file(local_path, rel_path, keep_local_override=keep_local_override)
+        except Exception:
+            pass
+
+    _UPLOAD_POOL.submit(_job)
 
 
 def upload_many(files: Iterable[tuple[Path, str]]) -> dict[str, str]:
     return {rel_path: ("nas" if upload_file(lp, rel_path)[0] else "local") for lp, rel_path in files}
 
 
+def _candidate_remote_rels(rel_path: str) -> list[str]:
+    """Return categorized NAS rel_path first, then legacy uncategorized path as fallback."""
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    _, nas_rel = categorize_rel_path(clean)
+    if nas_rel != clean:
+        return [nas_rel, clean]
+    return [clean]
+
+
 def download_file(rel_path: str, local_path: Path) -> bool:
+    """Fetch a file from NAS (checking categorized path first, then legacy path)."""
     cfg = _effective()
     if not cfg["enabled"]:
         return False
-    mt = _mount_target(cfg, rel_path)
-    if mt is not None and mt.is_file():
-        local_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(mt, local_path)
-        return True
+
+    candidates = _candidate_remote_rels(rel_path)
+
+    for cand in candidates:
+        mt = _mount_target(cfg, cand)
+        if mt is not None and mt.is_file():
+            local_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(mt, local_path)
+            return True
+
     if not cfg["user"] or not cfg["password"]:
         return False
+
     try:
-        with httpx.Client(verify=False, timeout=180, follow_redirects=True) as client:
+        client = _get_http_client()
+        for cand in candidates:
             if cfg["protocol"] == "synology":
-                sid = _syno_login(client, cfg)
-                r = client.get(
-                    f"{cfg['origin']}/webapi/entry.cgi",
-                    params={
-                        "api": "SYNO.FileStation.Download",
-                        "version": "2",
-                        "method": "download",
-                        "path": _syno_remote_path(cfg, rel_path),
-                        "mode": "download",
-                        "_sid": sid,
-                    },
-                )
+                for attempt in range(2):
+                    sid = _syno_login(client, cfg, force_refresh=(attempt == 1))
+                    r = client.get(
+                        f"{cfg['origin']}/webapi/entry.cgi",
+                        params={
+                            "api": "SYNO.FileStation.Download",
+                            "version": "2",
+                            "method": "download",
+                            "path": _syno_remote_path(cfg, cand),
+                            "mode": "download",
+                            "_sid": sid,
+                        },
+                    )
+                    ct = (r.headers.get("content-type") or "").lower()
+                    if r.status_code == 200 and len(r.content) > 0 and "application/json" not in ct:
+                        local_path.parent.mkdir(parents=True, exist_ok=True)
+                        tmp = local_path.with_suffix(local_path.suffix + ".dl.tmp")
+                        tmp.write_bytes(r.content)
+                        os.replace(tmp, local_path)
+                        return True
+                    # Check if SID expired
+                    if "application/json" in ct and attempt == 0:
+                        try:
+                            j = r.json()
+                            if int((j.get("error") or {}).get("code") or 0) in {105, 106, 107, 119}:
+                                continue
+                        except Exception:
+                            pass
+                    break
             else:
-                r = client.get(f"{cfg['origin']}{_syno_remote_path(cfg, rel_path)}", auth=(cfg["user"], cfg["password"]))
-            if r.status_code == 200 and len(r.content) > 0:
-                local_path.parent.mkdir(parents=True, exist_ok=True)
-                local_path.write_bytes(r.content)
-                return True
+                r = client.get(
+                    f"{cfg['origin']}{_syno_remote_path(cfg, cand)}",
+                    auth=(cfg["user"], cfg["password"]),
+                )
+                if r.status_code == 200 and len(r.content) > 0:
+                    local_path.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = local_path.with_suffix(local_path.suffix + ".dl.tmp")
+                    tmp.write_bytes(r.content)
+                    os.replace(tmp, local_path)
+                    return True
     except Exception:
         pass
     return False
@@ -296,19 +688,24 @@ def download_file(rel_path: str, local_path: Path) -> bool:
 
 def delete_file(rel_path: str) -> bool:
     removed = False
-    local_target = settings.storage_path / rel_path.replace("\\", "/").lstrip("/")
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    local_target = settings.storage_path / clean
     if local_target.is_file():
         local_target.unlink(missing_ok=True)
         removed = True
+    _remove_manifest_entry(clean)
+
     cfg = _effective()
     if cfg["enabled"]:
-        mt = _mount_target(cfg, rel_path)
-        if mt is not None and mt.is_file():
-            mt.unlink(missing_ok=True)
-            removed = True
-        elif cfg["user"] and cfg["password"]:
-            try:
-                with httpx.Client(verify=False, timeout=30) as client:
+        for cand in _candidate_remote_rels(clean):
+            mt = _mount_target(cfg, cand)
+            if mt is not None and mt.is_file():
+                mt.unlink(missing_ok=True)
+                removed = True
+                continue
+            if cfg["user"] and cfg["password"]:
+                try:
+                    client = _get_http_client()
                     if cfg["protocol"] == "synology":
                         sid = _syno_login(client, cfg)
                         r = client.get(
@@ -317,19 +714,330 @@ def delete_file(rel_path: str) -> bool:
                                 "api": "SYNO.FileStation.Delete",
                                 "version": "2",
                                 "method": "start",
-                                "path": _syno_remote_path(cfg, rel_path),
+                                "path": _syno_remote_path(cfg, cand),
                                 "_sid": sid,
                             },
+                            timeout=30,
                         )
                         if r.status_code == 200:
                             removed = True
                     else:
                         r = client.delete(
-                            f"{cfg['origin']}{_syno_remote_path(cfg, rel_path)}",
+                            f"{cfg['origin']}{_syno_remote_path(cfg, cand)}",
                             auth=(cfg["user"], cfg["password"]),
+                            timeout=30,
                         )
                         if r.status_code in {200, 204, 404}:
                             removed = True
-            except Exception:
-                pass
+                except Exception:
+                    pass
     return removed
+
+
+# ---------------------------------------------------------------------------
+# Bulk Offload / Migration Engine (Move all local media to categorized NAS)
+# ---------------------------------------------------------------------------
+
+def get_migration_status() -> dict[str, Any]:
+    with _MIGRATION_LOCK:
+        return dict(_MIGRATION_STATE)
+
+
+def _iter_local_media_files() -> list[tuple[Path, str, str]]:
+    root = settings.storage_path.resolve()
+    items: list[tuple[Path, str, str]] = []
+    if not root.exists():
+        return items
+    for p in root.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(root).as_posix()
+        if not is_media_rel_path(rel):
+            continue
+        cat, _ = categorize_rel_path(rel)
+        items.append((p, rel, cat))
+    # Sort so covers/characters/storyboards/audio/episodes migrate cleanly by category
+    order = {"covers": 0, "characters": 1, "storyboards": 2, "audio": 3, "episodes": 4, "bundles": 5}
+    items.sort(key=lambda x: (order.get(x[2], 9), x[1]))
+    return items
+
+
+def run_full_migration_sync(*, keep_local_override: bool | None = None, only_unsynced: bool = False) -> dict[str, Any]:
+    """Synchronously migrate all local media files to categorized folders on NAS."""
+    cfg = _effective()
+    if not cfg["enabled"]:
+        return {"ok": False, "error": "NAS ยังไม่ได้เปิดใช้งาน"}
+
+    items = _iter_local_media_files()
+    manifest = _load_manifest()
+
+    with _MIGRATION_LOCK:
+        _MIGRATION_STATE.update({
+            "running": True,
+            "status": "migrating",
+            "total": len(items),
+            "done": 0,
+            "skipped": 0,
+            "failed": 0,
+            "bytes_moved": 0,
+            "bytes_freed": 0,
+            "current_category": "",
+            "current_file": "",
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "finished_at": None,
+            "last_error": "",
+            "categories_done": {k: 0 for k in NAS_CATEGORIES},
+        })
+
+    keep_local = cfg["keep_local"] if keep_local_override is None else bool(keep_local_override)
+    for lp, rel, cat in items:
+        try:
+            st = lp.stat()
+            size = st.st_size
+        except OSError:
+            continue
+
+        with _MIGRATION_LOCK:
+            _MIGRATION_STATE["current_category"] = cat
+            _MIGRATION_STATE["current_file"] = rel
+
+        existing = manifest.get(rel)
+        if only_unsynced and existing and int(existing.get("size") or 0) == size:
+            if not keep_local and lp.is_file():
+                lp.unlink(missing_ok=True)
+                with _MIGRATION_LOCK:
+                    _MIGRATION_STATE["bytes_freed"] += size
+            with _MIGRATION_LOCK:
+                _MIGRATION_STATE["skipped"] += 1
+                _MIGRATION_STATE["done"] += 1
+                _MIGRATION_STATE["categories_done"][cat] = _MIGRATION_STATE["categories_done"].get(cat, 0) + 1
+            continue
+
+        ok, detail = upload_file(lp, rel, keep_local_override=keep_local)
+        with _MIGRATION_LOCK:
+            if ok:
+                _MIGRATION_STATE["done"] += 1
+                _MIGRATION_STATE["bytes_moved"] += size
+                if not keep_local:
+                    _MIGRATION_STATE["bytes_freed"] += size
+                _MIGRATION_STATE["categories_done"][cat] = _MIGRATION_STATE["categories_done"].get(cat, 0) + 1
+            else:
+                _MIGRATION_STATE["failed"] += 1
+                _MIGRATION_STATE["last_error"] = f"{rel}: {detail}"
+
+    with _MIGRATION_LOCK:
+        _MIGRATION_STATE["running"] = False
+        _MIGRATION_STATE["status"] = "done" if _MIGRATION_STATE["failed"] == 0 else "done_with_errors"
+        _MIGRATION_STATE["current_file"] = ""
+        _MIGRATION_STATE["finished_at"] = datetime.now(timezone.utc).isoformat()
+        return dict(_MIGRATION_STATE)
+
+
+def start_full_migration(*, keep_local_override: bool | None = None, only_unsynced: bool = False) -> tuple[bool, str]:
+    cfg = _effective()
+    if not cfg["enabled"]:
+        return False, "กรุณาเปิดใช้งาน NAS และบันทึกการตั้งค่าก่อนย้ายไฟล์"
+    with _MIGRATION_LOCK:
+        if _MIGRATION_STATE["running"]:
+            return False, "กำลังย้ายไฟล์ขึ้น NAS อยู่แล้ว"
+    t = threading.Thread(
+        target=run_full_migration_sync,
+        kwargs={"keep_local_override": keep_local_override, "only_unsynced": only_unsynced},
+        daemon=True,
+        name="nas-bulk-migrate",
+    )
+    t.start()
+    return True, "เริ่มย้าย Media ทั้งหมดขึ้น NAS ตามหมวดหมู่แล้ว"
+
+
+# ---------------------------------------------------------------------------
+# Media Catalog & Storage Analytics (Powers the Modern NAS Media Hub UI)
+# ---------------------------------------------------------------------------
+
+def _extract_series_id(rel_path: str) -> int | None:
+    for seg in rel_path.replace("\\", "/").split("/"):
+        if seg.startswith("series_"):
+            try:
+                return int(seg.split("_", 1)[1])
+            except ValueError:
+                pass
+    return None
+
+
+def list_media_catalog(
+    *,
+    category: str = "all",
+    q: str = "",
+    location: str = "all",
+    page: int = 1,
+    per_page: int = 48,
+) -> dict[str, Any]:
+    """Return fast merged catalog of all NAS + Local media items with per-category stats."""
+    root = settings.storage_path.resolve()
+    manifest = _load_manifest()
+    merged: dict[str, dict[str, Any]] = {}
+
+    # 1. Seed from NAS manifest
+    for rel, info in manifest.items():
+        if not is_media_rel_path(rel):
+            continue
+        cat = str(info.get("category") or categorize_rel_path(rel)[0])
+        nas_rel = str(info.get("nas_rel") or categorize_rel_path(rel)[1])
+        merged[rel] = {
+            "rel_path": rel,
+            "name": Path(rel).name,
+            "category": cat,
+            "nas_rel": nas_rel,
+            "kind": media_kind_for(rel),
+            "size": int(info.get("size") or 0),
+            "mtime": float(info.get("mtime") or 0),
+            "on_nas": True,
+            "on_local": False,
+            "series_id": _extract_series_id(rel),
+        }
+
+    # 2. Overlay local files
+    if root.exists():
+        for p in root.rglob("*"):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(root).as_posix()
+            if not is_media_rel_path(rel):
+                continue
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            cat, nas_rel = categorize_rel_path(rel)
+            if rel in merged:
+                merged[rel]["on_local"] = True
+                merged[rel]["size"] = st.st_size
+                merged[rel]["mtime"] = st.st_mtime
+            else:
+                merged[rel] = {
+                    "rel_path": rel,
+                    "name": p.name,
+                    "category": cat,
+                    "nas_rel": nas_rel,
+                    "kind": media_kind_for(rel),
+                    "size": st.st_size,
+                    "mtime": st.st_mtime,
+                    "on_nas": False,
+                    "on_local": True,
+                    "series_id": _extract_series_id(rel),
+                }
+
+    # 3. Compute category & storage stats
+    cat_stats: dict[str, dict[str, Any]] = {
+        k: {**meta, "count": 0, "nas_count": 0, "local_count": 0, "bytes": 0, "size_mb": 0.0}
+        for k, meta in NAS_CATEGORIES.items()
+    }
+    total_bytes = 0
+    nas_bytes = 0
+    local_bytes = 0
+    nas_files = 0
+    local_only_files = 0
+
+    for item in merged.values():
+        c = item["category"]
+        sz = item["size"]
+        total_bytes += sz
+        if item["on_nas"]:
+            nas_bytes += sz
+            nas_files += 1
+        if item["on_local"]:
+            local_bytes += sz
+            if not item["on_nas"]:
+                local_only_files += 1
+        if c in cat_stats:
+            cat_stats[c]["count"] += 1
+            cat_stats[c]["bytes"] += sz
+            if item["on_nas"]:
+                cat_stats[c]["nas_count"] += 1
+            if item["on_local"]:
+                cat_stats[c]["local_count"] += 1
+
+    for st_obj in cat_stats.values():
+        st_obj["size_mb"] = round(st_obj["bytes"] / 1048576, 2)
+
+    # 4. Filter & paginate
+    q_low = q.strip().lower()
+    cat_filter = category.strip().lower() if category else "all"
+    loc_filter = location.strip().lower() if location else "all"
+
+    filtered: list[dict[str, Any]] = []
+    for item in merged.values():
+        if cat_filter != "all" and item["category"] != cat_filter:
+            continue
+        if loc_filter == "nas" and not item["on_nas"]:
+            continue
+        if loc_filter == "local_only" and (item["on_nas"] or not item["on_local"]):
+            continue
+        if q_low and (q_low not in item["name"].lower() and q_low not in item["rel_path"].lower() and q_low not in item["nas_rel"].lower()):
+            continue
+        filtered.append(item)
+
+    filtered.sort(key=lambda x: (-x["mtime"], x["rel_path"]))
+    total_filtered = len(filtered)
+    per_page = max(12, min(120, int(per_page)))
+    total_pages = max(1, (total_filtered + per_page - 1) // per_page)
+    page = max(1, min(total_pages, int(page)))
+    start = (page - 1) * per_page
+    page_items = filtered[start : start + per_page]
+
+    for it in page_items:
+        v = int(it["mtime"]) if it["mtime"] else 1
+        it["url"] = f"/media/{it['rel_path']}?v={v}"
+        it["thumb_url"] = f"/media/{it['rel_path']}?w=360&v={v}" if it["kind"] == "image" else it["url"]
+        it["size_kb"] = round(it["size"] / 1024, 1)
+        it["size_mb"] = round(it["size"] / 1048576, 2)
+
+    # Thumbnail cache stats
+    thumb_dir = root / ".thumb_cache"
+    thumb_count = 0
+    thumb_bytes = 0
+    if thumb_dir.is_dir():
+        for tp in thumb_dir.iterdir():
+            if tp.is_file():
+                thumb_count += 1
+                try:
+                    thumb_bytes += tp.stat().st_size
+                except OSError:
+                    pass
+
+    return {
+        "items": page_items,
+        "total_filtered": total_filtered,
+        "page": page,
+        "per_page": per_page,
+        "total_pages": total_pages,
+        "categories": list(cat_stats.values()),
+        "summary": {
+            "total_files": len(merged),
+            "nas_files": nas_files,
+            "local_only_files": local_only_files,
+            "total_mb": round(total_bytes / 1048576, 2),
+            "nas_mb": round(nas_bytes / 1048576, 2),
+            "local_mb": round(local_bytes / 1048576, 2),
+            "thumb_cache_files": thumb_count,
+            "thumb_cache_mb": round(thumb_bytes / 1048576, 2),
+            "offload_pct": round((nas_files / len(merged)) * 100, 1) if merged else 0.0,
+        },
+        "migration": get_migration_status(),
+    }
+
+
+def clear_thumb_cache() -> tuple[int, float]:
+    thumb_dir = settings.storage_path / ".thumb_cache"
+    count = 0
+    freed = 0
+    if thumb_dir.is_dir():
+        for tp in thumb_dir.iterdir():
+            if tp.is_file():
+                try:
+                    freed += tp.stat().st_size
+                    tp.unlink(missing_ok=True)
+                    count += 1
+                except OSError:
+                    pass
+    return count, round(freed / 1048576, 2)

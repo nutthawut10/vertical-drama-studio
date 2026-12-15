@@ -1,49 +1,113 @@
 {% extends "base.html" %}
-{% block title %}{{ t('nav.nas') }} — Drama Studio{% endblock %}
+{% block title %}{{ L('NAS Media Hub', 'คลังสื่อ NAS') }} — Drama Studio{% endblock %}
 {% block content %}
-<div class="studio-header">
-  <div>
-    <h1 style="margin:0">{{ t('nav.nas') }}</h1>
-    <p class="muted" style="margin:4px 0 0">{{ L('Connect Synology NAS for automatic media archiving. Credentials are Fernet-encrypted.', 'เชื่อมต่อ Synology NAS เพื่อจัดเก็บไฟล์วิดีโออัตโนมัติ (รหัสผ่านถูกเข้ารหัสด้วย Fernet)') }}</p>
+{% set sm = catalog.summary %}
+{% set mig = catalog.migration %}
+
+<div class="nas-hub-hero">
+  <div class="nas-hub-hero-main">
+    <div class="nas-hub-eyebrow">
+      <span class="nas-status-dot {% if nas_info.enabled and nas_info.configured %}is-on{% else %}is-off{% endif %}"></span>
+      <span>{{ nas_info.host }} · {{ nas_info.protocol|upper }} · {{ nas_info.base_path }}</span>
+    </div>
+    <h1 class="nas-hub-title">{{ L('NAS Media Hub', 'คลังสื่อ NAS & จัดการพื้นที่') }}</h1>
+    <p class="muted" style="margin:4px 0 0;max-width:680px">
+      {{ L('All videos, character packs, storyboards, covers and audio organized by category on Synology NAS with instant WebP thumbnails and ETag caching.', 'รวมสื่อทั้งหมดจัดหมวดหมู่อัตโนมัติบน Synology NAS พร้อม WebP Thumbnail และ ETag 304 ช่วยให้เว็บโหลดไวและประหยัดพื้นที่เซิร์ฟเวอร์') }}
+    </p>
   </div>
-  <div class="row">
-    <a class="btn-ios-quiet btn-small" href="/videos">{{ t('nav.videos') }}</a>
+  <div class="nas-hub-actions">
+    <button type="button" class="btn-ios-primary btn-small" id="btn-nas-migrate-all" data-csrf="{{ csrf }}">
+      {{ L('Offload All to NAS', 'ย้าย Media ทั้งหมดขึ้น NAS') }}
+    </button>
     <form method="post" action="/settings/nas/test" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-quiet btn-small" type="submit">{{ L('Test Connection', 'ทดสอบการเชื่อมต่อ') }}</button>
+      <button class="btn-ios-quiet btn-small" type="submit">{{ L('Test NAS', 'ทดสอบ NAS') }}</button>
     </form>
+    <button type="button" class="btn-ios-quiet btn-small" id="btn-toggle-nas-settings" aria-expanded="false" aria-controls="nas-settings-drawer">
+      {{ L('Connection Settings', 'ตั้งค่าการเชื่อมต่อ') }}
+    </button>
   </div>
 </div>
 
-<div class="status-strip mt-16">
-  <div class="row">
-    <strong>{{ L('Status', 'สถานะปัจจุบัน') }}</strong>
-    {% if nas_info.enabled and nas_info.configured %}
-      <span class="badge green">{{ L('Active', 'เปิดใช้งาน') }} · {{ nas_info.protocol|upper }} · {{ nas_info.base_path }}</span>
-    {% elif nas_info.configured %}
-      <span class="badge orange">{{ L('Saved (Disabled)', 'บันทึกข้อมูลแล้ว (ยังไม่เปิดใช้งาน)') }}</span>
-    {% else %}
-      <span class="badge gray">{{ L('Not configured', 'ยังไม่ได้ตั้งค่าบัญชี NAS') }}</span>
-    {% endif %}
-  </div>
-  {% if nas_info.has_password %}
-    <span class="tiny">{{ L('Encrypted password stored', 'มีรหัสผ่านที่เข้ารหัสไว้แล้ว') }}</span>
-  {% endif %}
-</div>
+<!-- Telemetry Strip -->
+<section class="nas-stat-grid mt-16" aria-label="Storage telemetry">
+  <article class="ios-card nas-stat-card">
+    <div class="nas-stat-label">{{ L('Archived on NAS', 'จัดเก็บบน NAS แล้ว') }}</div>
+    <div class="nas-stat-value" id="stat-nas-mb">{{ sm.nas_mb }} <span class="nas-stat-unit">MB</span></div>
+    <div class="nas-stat-sub">
+      <span id="stat-nas-files">{{ sm.nas_files }}</span> / <span id="stat-total-files">{{ sm.total_files }}</span> {{ L('files', 'ไฟล์') }}
+      (<span id="stat-offload-pct">{{ sm.offload_pct }}</span>%)
+    </div>
+    <div class="nas-progress-track"><div class="nas-progress-fill" id="stat-offload-bar" style="width:{{ sm.offload_pct }}%"></div></div>
+  </article>
 
-<div class="grid-2 mt-16 align-start">
-  <article class="ios-card">
-    <h2 style="margin-top:0">{{ L('Connection Settings', 'ข้อมูลเชื่อมต่อ') }}</h2>
+  <article class="ios-card nas-stat-card">
+    <div class="nas-stat-label">{{ L('VPS Local Media', 'พื้นที่ไฟล์บนเซิร์ฟเวอร์') }}</div>
+    <div class="nas-stat-value" id="stat-local-mb">{{ sm.local_mb }} <span class="nas-stat-unit">MB</span></div>
+    <div class="nas-stat-sub">
+      {{ L('Pending offload:', 'รอย้ายขึ้น NAS:') }} <strong id="stat-local-only">{{ sm.local_only_files }}</strong> {{ L('files', 'ไฟล์') }}
+    </div>
+    <div class="nas-stat-pill-row">
+      {% if nas_info.keep_local %}
+        <span class="badge blue">{{ L('Hybrid Cache (Local + NAS)', 'เก็บสำเนาคู่ (Local + NAS)') }}</span>
+      {% else %}
+        <span class="badge green">{{ L('NAS-First (Zero-Bloat VPS)', 'NAS-First (ประหยัดพื้นที่ VPS)') }}</span>
+      {% endif %}
+    </div>
+  </article>
+
+  <article class="ios-card nas-stat-card">
+    <div class="nas-stat-label">{{ L('WebP Fast-Thumb Cache', 'แคชรูป WebP โหลดไว') }}</div>
+    <div class="nas-stat-value">{{ sm.thumb_cache_mb }} <span class="nas-stat-unit">MB</span></div>
+    <div class="nas-stat-sub">{{ sm.thumb_cache_files }} {{ L('cached thumbnails · ETag 304', 'รูปย่อในแคช · ETag 304') }}</div>
+    <form method="post" action="/settings/nas/clear-thumb-cache" style="margin:6px 0 0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn-ios-quiet btn-small" type="submit" style="font-size:11px;padding:4px 10px">{{ L('Clear Thumb Cache', 'ล้างแคชรูปย่อ') }}</button>
+    </form>
+  </article>
+
+  <article class="ios-card nas-stat-card">
+    <div class="nas-stat-label">{{ L('NAS Folder Layout', 'โครงสร้างหมวดหมู่บน NAS') }}</div>
+    <div class="nas-stat-value" style="font-size:16px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all">{{ nas_info.base_path }}</div>
+    <div class="nas-stat-sub"><code>episodes/ · characters/ · storyboards/ · covers/ · audio/ · bundles/</code></div>
+  </article>
+</section>
+
+<!-- Live Migration Progress Banner -->
+<section class="ios-card nas-mig-card mt-16" id="nas-mig-card" {% if not mig.running and mig.status == 'idle' %}hidden{% endif %}>
+  <div class="row" style="justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <div>
+      <strong id="mig-title">{{ L('Migrating media to categorized NAS folders...', 'กำลังย้าย Media ขึ้น NAS ตามหมวดหมู่...') }}</strong>
+      <div class="tiny" id="mig-sub" style="margin-top:2px">{{ mig.current_file or '' }}</div>
+    </div>
+    <span class="badge blue" id="mig-badge">{{ mig.done }}/{{ mig.total }}</span>
+  </div>
+  <div class="nas-progress-track mt-8">
+    {% set mig_pct = ((mig.done / mig.total * 100) if mig.total else 0)|round(1) %}
+    <div class="nas-progress-fill" id="mig-bar" style="width:{{ mig_pct }}%"></div>
+  </div>
+  <div class="row tiny mt-8" style="gap:16px;flex-wrap:wrap">
+    <span>{{ L('Moved:', 'ย้ายแล้ว:') }} <strong id="mig-mb">{{ (mig.bytes_moved / 1048576)|round(2) }} MB</strong></span>
+    <span>{{ L('Freed on VPS:', 'คืนพื้นที่ VPS:') }} <strong id="mig-freed">{{ (mig.bytes_freed / 1048576)|round(2) }} MB</strong></span>
+    <span>{{ L('Failed:', 'ไม่สำเร็จ:') }} <strong id="mig-failed">{{ mig.failed }}</strong></span>
+  </div>
+</section>
+
+<!-- Collapsible Connection Settings Drawer -->
+<section class="ios-card mt-16" id="nas-settings-drawer" hidden>
+  <div class="row" style="justify-content:space-between;margin-bottom:12px">
+    <h2 style="margin:0">{{ L('NAS Connection & Offload Policy', 'ตั้งค่าการเชื่อมต่อและนโยบายจัดเก็บ NAS') }}</h2>
+    <button type="button" class="btn-ios-quiet btn-small" id="btn-close-nas-settings">{{ L('Close', 'ซ่อน') }}</button>
+  </div>
+  <div class="grid-2 align-start">
     <form method="post" action="/settings/nas">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-
       <div class="field">
         <label style="display:flex;align-items:center;gap:10px;cursor:pointer">
           <input type="checkbox" name="enabled" value="1" {% if nas_info.enabled %}checked{% endif %} style="width:auto">
-          <span>{{ L('Enable automatic NAS archiving', 'เปิดใช้งานการจัดเก็บไฟล์บน NAS อัตโนมัติ') }}</span>
+          <span>{{ L('Enable automatic NAS offloading', 'เปิดใช้งานการย้ายไฟล์ขึ้น NAS อัตโนมัติ') }}</span>
         </label>
       </div>
-
       <div class="field">
         <label for="nas-proto">{{ L('Protocol', 'โปรโตคอล') }}</label>
         <select id="nas-proto" name="protocol">
@@ -52,7 +116,6 @@
           <option value="mount" {% if nas_info.protocol == 'mount' %}selected{% endif %}>Local / CIFS Mount Path</option>
         </select>
       </div>
-
       <div class="grid-2">
         <div class="field">
           <label for="nas-host">Host</label>
@@ -63,13 +126,10 @@
           <input id="nas-url" name="webdav_url" value="{{ nas_info.origin }}" placeholder="https://nas.que-home.com">
         </div>
       </div>
-
       <div class="field">
-        <label for="nas-base">{{ L('Destination Folder', 'โฟลเดอร์ปลายทางบน NAS') }}</label>
+        <label for="nas-base">{{ L('Destination Root Folder', 'โฟลเดอร์หลักบน NAS') }}</label>
         <input id="nas-base" name="base_path" value="{{ nas_info.base_path }}" placeholder="/video/drama-studio">
-        <div class="field-hint">{{ L('Subfolders are organized as', 'ระบบสร้างโฟลเดอร์ย่อยตาม') }} <code>series_{id}/episodes/{ep}</code></div>
       </div>
-
       <div class="grid-2">
         <div class="field">
           <label for="nas-user">{{ L('Account Username', 'ชื่อผู้ใช้') }}</label>
@@ -80,39 +140,356 @@
           <input id="nas-pass" name="nas_password" type="password" autocomplete="new-password" placeholder="{% if nas_info.has_password %}{{ L('Leave blank to keep existing', 'เว้นว่างเพื่อใช้รหัสเดิม') }}{% else %}{{ L('Enter password', 'กรอกรหัสผ่าน') }}{% endif %}">
         </div>
       </div>
-
       <div class="field">
-        <label for="nas-mount">{{ L('Mount Path (Local/CIFS mode only)', 'Mount Path (เฉพาะโหมด Mount)') }}</label>
+        <label for="nas-mount">{{ L('Mount Path (Mount mode only)', 'Mount Path (เฉพาะโหมด Mount)') }}</label>
         <input id="nas-mount" name="mount_path" value="{{ nas_info.mount_path }}" placeholder="/mnt/nas">
       </div>
-
       <div class="field">
         <label style="display:flex;align-items:center;gap:10px;cursor:pointer">
           <input type="checkbox" name="keep_local" value="1" {% if nas_info.keep_local %}checked{% endif %} style="width:auto">
-          <span>{{ L('Keep local copy on server for faster playback', 'เก็บสำเนาไว้บนเซิร์ฟเวอร์ด้วย (เล่นเร็วขึ้น)') }}</span>
+          <span>{{ L('Keep local copy on VPS after upload (disable to free VPS disk)', 'เก็บสำเนาไว้บน VPS ด้วย (ปิดเพื่อประหยัดพื้นที่ดิสก์ VPS)') }}</span>
         </label>
       </div>
-
-      <div class="row mt-16">
+      <div class="row mt-12">
         <button class="btn-ios-primary" type="submit">{{ L('Save NAS Settings', 'บันทึกการตั้งค่า NAS') }}</button>
       </div>
     </form>
 
-    {% if nas_info.has_password %}
-    <form method="post" action="/settings/nas/clear-password" class="mt-12" data-confirm="{{ L('Clear stored NAS password?', 'ลบรหัสผ่าน NAS ที่บันทึกไว้หรือไม่?') }}" data-confirm-tone="danger">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-quiet btn-small" type="submit">{{ L('Clear Saved Password', 'ลบรหัสผ่านที่บันทึกไว้') }}</button>
-    </form>
-    {% endif %}
-  </article>
+    <div>
+      <h3 style="margin-top:0">{{ L('Auto-Categorized NAS Structure', 'โครงสร้างหมวดหมู่บน NAS') }}</h3>
+      <ul class="feature-list">
+        {% for cat in catalog.categories %}
+        <li><strong><code>/{{ cat.folder }}/</code></strong> — {{ cat.label_th if lang == 'th' else cat.label_en }} ({{ cat.count }} {{ L('files', 'ไฟล์') }}, {{ cat.size_mb }} MB)</li>
+        {% endfor %}
+      </ul>
+      {% if nas_info.has_password %}
+      <form method="post" action="/settings/nas/clear-password" class="mt-12" data-confirm="{{ L('Clear stored NAS password?', 'ลบรหัสผ่าน NAS ที่บันทึกไว้หรือไม่?') }}" data-confirm-tone="danger">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn-ios-quiet btn-small" type="submit">{{ L('Clear Saved Password', 'ลบรหัสผ่านที่บันทึกไว้') }}</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</section>
 
-  <article class="ios-card">
-    <h2 style="margin-top:0">{{ L('Synology Setup Guide', 'คำแนะนำสำหรับ Synology') }}</h2>
-    <ul class="feature-list">
-      <li>{{ L('Use Synology File Station API over HTTPS 443 without opening additional router ports.', 'ใช้ Synology File Station API ผ่าน HTTPS 443 ได้ทันทีโดยไม่ต้องเปิดพอร์ตเพิ่ม') }}</li>
-      <li>{{ L('Accounts with 2FA / OTP enabled return error 403 on API login.', 'บัญชีที่เปิด 2FA / OTP จะตอบกลับ error 403 เมื่อเรียก API') }}</li>
-      <li>{{ L('Create a dedicated service user (e.g. drama-bot) without 2FA and grant Read/Write access only to /video/drama-studio.', 'แนะนำสร้างบัญชีเฉพาะ เช่น drama-bot (ไม่เปิด 2FA) และให้สิทธิ์ Read/Write เฉพาะโฟลเดอร์ /video/drama-studio') }}</li>
-    </ul>
-  </article>
+<!-- Category Tabs -->
+<nav class="nas-cat-tabs mt-16" id="nas-cat-tabs" aria-label="Media categories">
+  <button type="button" class="nas-cat-pill {% if active_category == 'all' %}is-active{% endif %}" data-cat="all">
+    <span class="nas-cat-name">{{ L('All Media', 'ทั้งหมด') }}</span>
+    <span class="nas-cat-meta">{{ sm.total_files }} · {{ sm.total_mb }} MB</span>
+  </button>
+  {% for cat in catalog.categories %}
+  <button type="button" class="nas-cat-pill {% if active_category == cat.key %}is-active{% endif %}" data-cat="{{ cat.key }}">
+    <span class="nas-cat-name">{{ cat.label_th if lang == 'th' else cat.label_en }}</span>
+    <span class="nas-cat-meta">{{ cat.count }} · {{ cat.size_mb }} MB</span>
+  </button>
+  {% endfor %}
+</nav>
+
+<!-- Filter & Search Toolbar -->
+<div class="nas-toolbar mt-12">
+  <div class="nas-search-wrap">
+    <input type="search" id="nas-search-input" value="{{ q }}" placeholder="{{ L('Search filename, series, or NAS path...', 'ค้นหาชื่อไฟล์ ซีรีส์ หรือโฟลเดอร์บน NAS...') }}" autocomplete="off">
+  </div>
+  <div class="nas-toolbar-right">
+    <select id="nas-loc-select" aria-label="Storage filter">
+      <option value="all" {% if active_location == 'all' %}selected{% endif %}>{{ L('All Locations', 'ทุกตำแหน่งจัดเก็บ') }}</option>
+      <option value="nas" {% if active_location == 'nas' %}selected{% endif %}>{{ L('On NAS', 'อยู่บน NAS แล้ว') }}</option>
+      <option value="local_only" {% if active_location == 'local_only' %}selected{% endif %}>{{ L('Local Only (Pending)', 'เฉพาะใน VPS (รอย้าย)') }}</option>
+    </select>
+    <div class="nas-view-toggle" role="group" aria-label="View mode">
+      <button type="button" class="is-active" data-view="grid">{{ L('Grid', 'ตาราง') }}</button>
+      <button type="button" data-view="list">{{ L('List', 'รายการ') }}</button>
+    </div>
+  </div>
 </div>
+
+<!-- Media Browser Grid -->
+<section class="nas-media-grid mt-12" id="nas-media-grid" data-csrf="{{ csrf }}">
+  {% if catalog['items'] %}
+    {% for it in catalog['items'] %}
+    <article class="ios-card nas-media-card" data-rel="{{ it.rel_path }}">
+      <div class="nas-media-preview">
+        {% if it.kind == 'image' %}
+          <img src="{{ it.thumb_url }}" data-zoom-src="{{ it.url }}" data-zoomable alt="{{ it.name }}" loading="lazy" decoding="async">
+        {% elif it.kind == 'video' %}
+          <video controls preload="metadata" playsinline src="{{ it.url }}"></video>
+        {% elif it.kind == 'audio' %}
+          <div class="nas-audio-box">
+            <span class="nas-audio-tag">AUDIO</span>
+            <audio controls preload="none" src="{{ it.url }}"></audio>
+          </div>
+        {% else %}
+          <div class="nas-audio-box"><span class="nas-audio-tag">ARCHIVE</span></div>
+        {% endif %}
+        <span class="nas-loc-badge {% if it.on_nas and not it.on_local %}is-nas{% elif it.on_nas %}is-both{% else %}is-local{% endif %}">
+          {% if it.on_nas and not it.on_local %}NAS{% elif it.on_nas %}NAS + VPS{% else %}VPS{% endif %}
+        </span>
+      </div>
+      <div class="nas-media-body">
+        <div class="nas-media-name" title="{{ it.name }}">{{ it.name }}</div>
+        <div class="nas-media-path" title="{{ it.nas_rel }}">{{ it.nas_rel }}</div>
+        <div class="nas-media-meta">
+          <span class="badge gray">{{ (nas_categories[it.category].label_th if lang == 'th' else nas_categories[it.category].label_en) if it.category in nas_categories else it.category }}</span>
+          <span class="tiny">{% if it.size_mb >= 1 %}{{ it.size_mb }} MB{% else %}{{ it.size_kb }} KB{% endif %}</span>
+        </div>
+        <div class="nas-media-actions">
+          <a class="btn-ios-quiet btn-small" href="{{ it.url }}" target="_blank" rel="noopener">{{ L('Open', 'เปิด') }}</a>
+          {% if not it.on_nas and it.on_local %}
+          <button type="button" class="btn-ios-quiet btn-small js-nas-sync" data-rel="{{ it.rel_path }}">{{ L('Move to NAS', 'ย้ายขึ้น NAS') }}</button>
+          {% endif %}
+          <button type="button" class="btn-ios-quiet btn-small js-nas-del" data-rel="{{ it.rel_path }}" style="color:#dc2626">{{ L('Delete', 'ลบ') }}</button>
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+  {% else %}
+    <div class="ios-card nas-empty-state">
+      <strong>{{ L('No media files in this filter', 'ไม่พบไฟล์สื่อในหมวดหมู่นี้') }}</strong>
+      <p class="tiny mt-8">{{ L('Try switching categories or clearing your search query.', 'ลองเปลี่ยนหมวดหมู่หรือล้างคำค้นหา') }}</p>
+    </div>
+  {% endif %}
+</section>
+
+<!-- Pagination -->
+<div class="nas-pagination mt-16" id="nas-pagination" {% if catalog.total_pages <= 1 %}hidden{% endif %}>
+  <button type="button" class="btn-ios-quiet btn-small" id="nas-prev-page" {% if catalog.page <= 1 %}disabled{% endif %}>{{ L('Previous', 'ก่อนหน้า') }}</button>
+  <span class="tiny" id="nas-page-info">{{ L('Page', 'หน้า') }} {{ catalog.page }} / {{ catalog.total_pages }} ({{ catalog.total_filtered }} {{ L('files', 'ไฟล์') }})</span>
+  <button type="button" class="btn-ios-quiet btn-small" id="nas-next-page" {% if catalog.page >= catalog.total_pages %}disabled{% endif %}>{{ L('Next', 'ถัดไป') }}</button>
+</div>
+
+<script>
+(function(){
+  const grid = document.getElementById("nas-media-grid");
+  const csrf = grid ? grid.dataset.csrf : "";
+  const isTh = document.documentElement.lang === "th";
+  const drawer = document.getElementById("nas-settings-drawer");
+  const toggleBtn = document.getElementById("btn-toggle-nas-settings");
+  const closeBtn = document.getElementById("btn-close-nas-settings");
+  const searchInput = document.getElementById("nas-search-input");
+  const locSelect = document.getElementById("nas-loc-select");
+  const catTabs = document.getElementById("nas-cat-tabs");
+  const migBtn = document.getElementById("btn-nas-migrate-all");
+  const migCard = document.getElementById("nas-mig-card");
+
+  const state = {
+    category: {{ active_category|tojson }},
+    location: {{ active_location|tojson }},
+    q: {{ q|tojson }},
+    page: {{ catalog.page }},
+    totalPages: {{ catalog.total_pages }},
+    view: "grid",
+  };
+
+  function toggleDrawer(open) {
+    if (!drawer) return;
+    const next = typeof open === "boolean" ? open : drawer.hidden;
+    drawer.hidden = !next;
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", next ? "true" : "false");
+    if (next) drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  if (toggleBtn) toggleBtn.addEventListener("click", () => toggleDrawer());
+  if (closeBtn) closeBtn.addEventListener("click", () => toggleDrawer(false));
+
+  function esc(s) {
+    return String(s || "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+  }
+
+  function renderCatalog(data) {
+    state.page = data.page;
+    state.totalPages = data.total_pages;
+    const sm = data.summary || {};
+    const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    set("stat-nas-files", sm.nas_files ?? 0);
+    set("stat-total-files", sm.total_files ?? 0);
+    set("stat-offload-pct", sm.offload_pct ?? 0);
+    set("stat-local-only", sm.local_only_files ?? 0);
+    const bar = document.getElementById("stat-offload-bar");
+    if (bar) bar.style.width = (sm.offload_pct || 0) + "%";
+    const nasMb = document.getElementById("stat-nas-mb");
+    if (nasMb) nasMb.innerHTML = `${sm.nas_mb ?? 0} <span class="nas-stat-unit">MB</span>`;
+    const locMb = document.getElementById("stat-local-mb");
+    if (locMb) locMb.innerHTML = `${sm.local_mb ?? 0} <span class="nas-stat-unit">MB</span>`;
+
+    const catMap = {};
+    (data.categories || []).forEach((c) => { catMap[c.key] = isTh ? c.label_th : c.label_en; });
+
+    if (!data.items || !data.items.length) {
+      grid.innerHTML = `<div class="ios-card nas-empty-state"><strong>${isTh ? "ไม่พบไฟล์สื่อในหมวดหมู่นี้" : "No media files in this filter"}</strong></div>`;
+    } else {
+      grid.innerHTML = data.items.map((it) => {
+        let preview = "";
+        if (it.kind === "image") {
+          preview = `<img src="${esc(it.thumb_url)}" data-zoom-src="${esc(it.url)}" data-zoomable alt="${esc(it.name)}" loading="lazy" decoding="async">`;
+        } else if (it.kind === "video") {
+          preview = `<video controls preload="metadata" playsinline src="${esc(it.url)}"></video>`;
+        } else if (it.kind === "audio") {
+          preview = `<div class="nas-audio-box"><span class="nas-audio-tag">AUDIO</span><audio controls preload="none" src="${esc(it.url)}"></audio></div>`;
+        } else {
+          preview = `<div class="nas-audio-box"><span class="nas-audio-tag">ARCHIVE</span></div>`;
+        }
+        const locClass = it.on_nas && !it.on_local ? "is-nas" : (it.on_nas ? "is-both" : "is-local");
+        const locText = it.on_nas && !it.on_local ? "NAS" : (it.on_nas ? "NAS + VPS" : "VPS");
+        const szText = it.size_mb >= 1 ? `${it.size_mb} MB` : `${it.size_kb} KB`;
+        const syncBtn = (!it.on_nas && it.on_local)
+          ? `<button type="button" class="btn-ios-quiet btn-small js-nas-sync" data-rel="${esc(it.rel_path)}">${isTh ? "ย้ายขึ้น NAS" : "Move to NAS"}</button>`
+          : "";
+        return `
+          <article class="ios-card nas-media-card" data-rel="${esc(it.rel_path)}">
+            <div class="nas-media-preview">${preview}<span class="nas-loc-badge ${locClass}">${locText}</span></div>
+            <div class="nas-media-body">
+              <div class="nas-media-name" title="${esc(it.name)}">${esc(it.name)}</div>
+              <div class="nas-media-path" title="${esc(it.nas_rel)}">${esc(it.nas_rel)}</div>
+              <div class="nas-media-meta">
+                <span class="badge gray">${esc(catMap[it.category] || it.category)}</span>
+                <span class="tiny">${szText}</span>
+              </div>
+              <div class="nas-media-actions">
+                <a class="btn-ios-quiet btn-small" href="${esc(it.url)}" target="_blank" rel="noopener">${isTh ? "เปิด" : "Open"}</a>
+                ${syncBtn}
+                <button type="button" class="btn-ios-quiet btn-small js-nas-del" data-rel="${esc(it.rel_path)}" style="color:#dc2626">${isTh ? "ลบ" : "Delete"}</button>
+              </div>
+            </div>
+          </article>`;
+      }).join("");
+    }
+
+    const pag = document.getElementById("nas-pagination");
+    if (pag) {
+      pag.hidden = data.total_pages <= 1;
+      document.getElementById("nas-prev-page").disabled = data.page <= 1;
+      document.getElementById("nas-next-page").disabled = data.page >= data.total_pages;
+      document.getElementById("nas-page-info").textContent =
+        `${isTh ? "หน้า" : "Page"} ${data.page} / ${data.total_pages} (${data.total_filtered} ${isTh ? "ไฟล์" : "files"})`;
+    }
+  }
+
+  let fetchTimer = null;
+  async function loadCatalog(page) {
+    if (page) state.page = page;
+    const qs = new URLSearchParams({
+      category: state.category,
+      location: state.location,
+      q: state.q,
+      page: String(state.page),
+      per_page: "36",
+    });
+    const res = await fetch(`/api/nas/catalog?${qs.toString()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    renderCatalog(data);
+  }
+
+  if (catTabs) {
+    catTabs.addEventListener("click", (e) => {
+      const btn = e.target.closest(".nas-cat-pill");
+      if (!btn) return;
+      catTabs.querySelectorAll(".nas-cat-pill").forEach((b) => b.classList.remove("is-active"));
+      btn.classList.add("is-active");
+      state.category = btn.dataset.cat || "all";
+      loadCatalog(1);
+    });
+  }
+  if (searchInput) {
+    searchInput.addEventListener("input", () => {
+      state.q = searchInput.value.trim();
+      clearTimeout(fetchTimer);
+      fetchTimer = setTimeout(() => loadCatalog(1), 220);
+    });
+  }
+  if (locSelect) {
+    locSelect.addEventListener("change", () => {
+      state.location = locSelect.value;
+      loadCatalog(1);
+    });
+  }
+  document.querySelectorAll(".nas-view-toggle button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".nas-view-toggle button").forEach((b) => b.classList.remove("is-active"));
+      btn.classList.add("is-active");
+      state.view = btn.dataset.view || "grid";
+      grid.classList.toggle("is-list", state.view === "list");
+    });
+  });
+  const prevBtn = document.getElementById("nas-prev-page");
+  const nextBtn = document.getElementById("nas-next-page");
+  if (prevBtn) prevBtn.addEventListener("click", () => { if (state.page > 1) loadCatalog(state.page - 1); });
+  if (nextBtn) nextBtn.addEventListener("click", () => { if (state.page < state.totalPages) loadCatalog(state.page + 1); });
+
+  grid.addEventListener("click", async (e) => {
+    const syncBtn = e.target.closest(".js-nas-sync");
+    if (syncBtn) {
+      const rel = syncBtn.dataset.rel;
+      syncBtn.disabled = true;
+      syncBtn.textContent = isTh ? "กำลังย้าย..." : "Moving...";
+      const fd = new FormData();
+      fd.append("csrf", csrf);
+      fd.append("rel_path", rel);
+      const r = await fetch("/api/nas/sync-file", { method: "POST", body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (j.ok) loadCatalog();
+      else { syncBtn.disabled = false; syncBtn.textContent = isTh ? "ลองใหม่" : "Retry"; }
+      return;
+    }
+    const delBtn = e.target.closest(".js-nas-del");
+    if (delBtn) {
+      const rel = delBtn.dataset.rel;
+      if (!confirm(isTh ? `ลบไฟล์ ${rel} ทั้งบนเครื่องและ NAS ใช่หรือไม่?` : `Delete ${rel} from both VPS and NAS?`)) return;
+      delBtn.disabled = true;
+      const fd = new FormData();
+      fd.append("csrf", csrf);
+      fd.append("rel_path", rel);
+      const r = await fetch("/api/nas/delete-file", { method: "POST", body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (j.ok) loadCatalog();
+      else delBtn.disabled = false;
+    }
+  });
+
+  let pollTimer = null;
+  async function pollMigration() {
+    const r = await fetch("/api/nas/migrate/status");
+    if (!r.ok) return;
+    const m = await r.json();
+    if (migCard) migCard.hidden = false;
+    const pct = m.total ? Math.min(100, Math.round((m.done / m.total) * 100)) : 0;
+    const bar = document.getElementById("mig-bar");
+    if (bar) bar.style.width = pct + "%";
+    const badge = document.getElementById("mig-badge");
+    if (badge) badge.textContent = `${m.done}/${m.total} (${pct}%)`;
+    const sub = document.getElementById("mig-sub");
+    if (sub) sub.textContent = m.running ? `${m.current_category} · ${m.current_file}` : (m.last_error || (isTh ? "ย้ายไฟล์เสร็จสมบูรณ์" : "Migration completed"));
+    document.getElementById("mig-mb").textContent = `${(m.bytes_moved / 1048576).toFixed(2)} MB`;
+    document.getElementById("mig-freed").textContent = `${(m.bytes_freed / 1048576).toFixed(2)} MB`;
+    document.getElementById("mig-failed").textContent = String(m.failed || 0);
+    if (m.running) {
+      pollTimer = setTimeout(pollMigration, 1500);
+    } else {
+      if (migBtn) { migBtn.disabled = false; migBtn.textContent = isTh ? "ย้าย Media ทั้งหมดขึ้น NAS" : "Offload All to NAS"; }
+      loadCatalog();
+    }
+  }
+
+  if (migBtn) {
+    migBtn.addEventListener("click", async () => {
+      migBtn.disabled = true;
+      migBtn.textContent = isTh ? "กำลังเริ่มย้าย..." : "Starting...";
+      const fd = new FormData();
+      fd.append("csrf", csrf);
+      fd.append("only_unsynced", "0");
+      const r = await fetch("/api/nas/migrate", { method: "POST", body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (j.ok || (j.status && j.status.running)) {
+        clearTimeout(pollTimer);
+        pollMigration();
+      } else {
+        migBtn.disabled = false;
+        migBtn.textContent = isTh ? "ย้าย Media ทั้งหมดขึ้น NAS" : "Offload All to NAS";
+        alert(j.message || "Error");
+      }
+    });
+  }
+  {% if mig.running %}pollMigration();{% endif %}
+})();
+</script>
 {% endblock %}
