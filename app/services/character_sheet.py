@@ -24,6 +24,7 @@ CHARACTER_REF_SLOTS: dict[str, str] = {
     "expr_angry": "โกรธ / ตึงเครียด",
     "expr_sad": "เศร้า / อ่อนโยน",
     "expr_shocked": "ตกใจ / ช็อก",
+    "expr_romantic_gaze": "สายตาหวาน / โรแมนติกใกล้ชิด",
     "outfit_alt": "ชุดกาล่า / งานพิเศษ",
     "outfit_casual": "ชุดลำรอง / คาเฟ่-อยู่บ้าน",
     "outfit_office": "ชุดทำงาน / ประชุมบอร์ด",
@@ -39,11 +40,12 @@ CHARACTER_REF_SLOTS: dict[str, str] = {
     "outfit_traditional_lux": "ชุดไทยร่วมสมัย / งานพิธี",
     "outfit_street_chic": "ชุดสตรีทไฮเอนด์ / ช้อปปิ้ง",
     "outfit_club_vip": "ชุดปาร์ตี้ VIP / เลานจ์กลางคืน",
+    "outfit_romantic_silk": "ชุดไหมซาตินโรแมนติก / คืนหวาน",
 }
 
 WARDROBE_SLOT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
-        "มุมกล้อง & อารมณ์ (9)",
+        "มุมกล้อง & อารมณ์ (10)",
         (
             "front_neutral",
             "profile_side",
@@ -54,10 +56,11 @@ WARDROBE_SLOT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "expr_angry",
             "expr_sad",
             "expr_shocked",
+            "expr_romantic_gaze",
         ),
     ),
     (
-        "คลังเสื้อผ้าหลายวัน / Multi-Day Wardrobe (15)",
+        "คลังเสื้อผ้าหลายวัน / Multi-Day Wardrobe (16)",
         (
             "outfit_office",
             "outfit_casual",
@@ -66,6 +69,7 @@ WARDROBE_SLOT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "outfit_alt",
             "outfit_cocktail_red",
             "outfit_club_vip",
+            "outfit_romantic_silk",
             "outfit_yacht",
             "outfit_sport_lux",
             "outfit_street_chic",
@@ -111,6 +115,14 @@ SLOT_GENERATION_PROMPTS: dict[str, tuple[str, str]] = {
     "expr_shocked": (
         "High-drama emotional medium close-up portrait of the EXACT same woman from the reference image, identical face and glossy hair, wide-eyed stunned disbelief and sudden shock, lips slightly parted in dramatic realization, cinematic luxury interior lighting, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
         "High-drama emotional medium close-up portrait of the EXACT same man from the reference image, identical face and styled dark hair, stunned wide-eyed shock and sudden disbelief, tense frozen expression, cinematic luxury interior lighting, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
+    ),
+    "expr_romantic_gaze": (
+        "Intimate romantic close-up beauty portrait of the EXACT same woman from the reference image, identical face, fair luminous porcelain skin, glossy wavy dark hair, warm tender alluring gaze with softly parted glossy rose lips, soft golden candlelight and twilight reflections, luxury C-Drama romantic tension, 85mm f/1.4 dreamy bokeh, photorealistic live-action, zero text",
+        "Intimate romantic close-up portrait of the EXACT same man from the reference image, identical face, sharp sculpted jawline, deep devoted romantic gaze with gentle intensity and soft warm eyes, golden candlelight luxury penthouse atmosphere, C-Drama male lead romance, 85mm f/1.4 dreamy bokeh, photorealistic live-action, zero text",
+    ),
+    "outfit_romantic_silk": (
+        "Glamorous romantic evening portrait of the EXACT same woman from the reference image, identical face and loose glossy dark waves, curvy hourglass S-curve figure wearing an alluring fitted champagne-rose silk satin spaghetti-strap evening slip dress with delicate lace trim and draped silk shawl, warm candlelit luxury penthouse suite with soft golden city skyline bokeh, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
+        "Glamorous romantic evening portrait of the EXACT same man from the reference image, identical face and slightly tousled dark hair, tall athletic build wearing a sleek unbuttoned-collar obsidian-black silk luxury shirt with sleeves casually rolled up and luxury watch, warm candlelit luxury penthouse suite with soft golden city skyline bokeh, 85mm f/1.4 creamy bokeh, photorealistic live-action, zero text",
     ),
     "outfit_alt": (
         "Glamorous high-fashion evening gala portrait of the EXACT same woman from the reference image, identical face and hair, curvy hourglass S-curve figure wearing a fitted midnight-black silk off-shoulder evening gown with diamond necklace, warm champagne chandelier ballroom lighting, 85mm f/1.4 bokeh, photorealistic live-action, zero text",
@@ -256,6 +268,8 @@ def select_best_character_ref(
     emo = (emotion or "").lower()
     order: list[str] = []
     # 1. Context-aware Multi-Day Wardrobe matching across all 15 luxury outfits
+    if any(k in hay for k in ("love scene", "candlelit", "candlelight", "embrace", "kiss", "intimate", "romantic night", "silk slip", "เลิฟซีน", "จูบ", "โอบเอว", "ใกล้ชิด", "คืนหวาน", "แสงเทียน", "โรแมนติก")):
+        order.extend(["outfit_romantic_silk", "expr_romantic_gaze"])
     if any(k in hay for k in ("bedroom", "waking up", "wake up", "morning bed", "pajama", "robe", "ห้องนอน", "ตื่นนอน", "ลืมตาตื่น", "เตียง")):
         order.append("outfit_sleepwear")
     if any(k in hay for k in ("rooftop", "rain", "storm", "airport", "rainy", "trench coat", "overcoat", "ดาดฟ้า", "ฝนตก", "สนามบิน", "พายุ")):
