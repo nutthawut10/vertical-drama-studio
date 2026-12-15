@@ -267,27 +267,48 @@ def try_lip_sync_via_gateway(
     if pref_bk not in ("auto", "split", "colab", "vast"):
         pref_bk = "auto"
 
-    # Measure video & audio durations so lip-sync NEVER truncates a 10-12s video down to a 2-6s audio clip!
+    # Measure video & audio durations:
+    # 1) If a speaking clip is noticeably longer than its voice track (> +0.65s), trim the video
+    #    to (aud_dur + 0.35s) BEFORE lip-sync so the character NEVER keeps flapping lips with no voice!
+    # 2) Pad only the tiny remaining breath tail (<= 0.35s) using sample-accurate WAV (zero MP3 priming shift!).
     vid_dur = probe_duration(video_path)
     aud_dur = probe_duration(audio_path)
 
     send_video = video_path
     send_audio = audio_path
+    tmp_trim: Path | None = None
     tmp_slim: Path | None = None
     tmp_slim_720: Path | None = None
     tmp_pad_audio: Path | None = None
     tmp_out: Path | None = None
     try:
-        # 1. Pad audio with trailing silence to match video duration so Wav2Lip/LatentSync keeps 100% of frames.
-        if vid_dur > 0.5 and aud_dur > 0.1 and (vid_dur - aud_dur) > 0.15:
-            tmp_pad_audio = destination.with_suffix(".lipsync_aud.mp3")
+        if aud_dur >= 1.5 and vid_dur > aud_dur + 0.65:
+            trim_to = round(aud_dur + 0.35, 3)
+            tmp_trim = destination.with_suffix(".lipsync_trim.mp4")
+            try:
+                _ff_run([
+                    _ff_bin(), "-y", "-i", str(video_path),
+                    "-t", f"{trim_to:.3f}",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-an", "-movflags", "+faststart", str(tmp_trim),
+                ])
+                if tmp_trim.is_file() and tmp_trim.stat().st_size > 1000:
+                    send_video = tmp_trim
+                    vid_dur = probe_duration(tmp_trim) or trim_to
+            except Exception:
+                tmp_trim.unlink(missing_ok=True)
+                tmp_trim = None
+
+        # 1. Pad audio with trailing silence as exact sample-accurate WAV (eliminates MP3 encoder delay shift).
+        if vid_dur > 0.5 and aud_dur > 0.1 and (vid_dur - aud_dur) > 0.05:
+            tmp_pad_audio = destination.with_suffix(".lipsync_aud.wav")
             try:
                 _ff_run([
                     _ff_bin(), "-y", "-i", str(audio_path),
                     "-af", f"apad=whole_dur={vid_dur:.3f}",
                     "-t", f"{vid_dur:.3f}",
-                    "-ar", "44100", "-ac", "2",
-                    "-c:a", "libmp3lame", "-b:a", "192k",
+                    "-ar", "16000", "-ac", "1",
+                    "-c:a", "pcm_s16le",
                     str(tmp_pad_audio),
                 ])
                 if tmp_pad_audio.is_file() and tmp_pad_audio.stat().st_size > 1000:
@@ -299,18 +320,18 @@ def try_lip_sync_via_gateway(
         # 2. Resolution-preserving transport size guard:
         # First re-encode at ORIGINAL resolution (CRF 24) if > 10MB so 1080p stays 1080p!
         # Only downscale to 720p if the CRF 24 copy is still > 14MB.
-        if video_path.stat().st_size > 10 * 1024 * 1024:
+        if send_video.stat().st_size > 10 * 1024 * 1024:
             tmp_slim = destination.with_suffix(".lipsync_in.mp4")
             try:
                 _ff_run([
-                    _ff_bin(), "-y", "-i", str(video_path),
+                    _ff_bin(), "-y", "-i", str(send_video),
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p",
                     "-an", "-movflags", "+faststart", str(tmp_slim),
                 ])
                 if tmp_slim.is_file() and tmp_slim.stat().st_size > 14 * 1024 * 1024:
                     tmp_slim_720 = destination.with_suffix(".lipsync_in720.mp4")
                     _ff_run([
-                        _ff_bin(), "-y", "-i", str(video_path),
+                        _ff_bin(), "-y", "-i", str(send_video),
                         "-vf", "scale='min(720,iw)':-2:flags=lanczos",
                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
                         "-an", "-movflags", "+faststart", str(tmp_slim_720),
@@ -372,7 +393,7 @@ def try_lip_sync_via_gateway(
             last_err = str(data.get("note") or data.get("detail") or "not_applied")[:80]
         return False, "", last_err or "unavailable"
     finally:
-        for _tmp in (tmp_slim, tmp_slim_720, tmp_pad_audio, tmp_out):
+        for _tmp in (tmp_trim, tmp_slim, tmp_slim_720, tmp_pad_audio, tmp_out):
             if _tmp is not None:
                 _tmp.unlink(missing_ok=True)
 
@@ -1146,8 +1167,11 @@ def _render_scenes(job_id: int) -> None:
                 episode_tts_provider = spoken
             _check_cancel(job_id, force=True)
             audio_dur = probe_duration(audio) if voiced_ok else 0.0
-            target_dur = max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0)
-            target_dur = min(30.0, target_dur)
+            if voiced_ok and audio_dur >= 1.2:
+                # Tightly lock video duration to actual spoken audio (+0.35s natural breath) so mouth NEVER flaps silently at end!
+                target_dur = max(2.5, min(30.0, round(audio_dur + 0.35, 2)))
+            else:
+                target_dur = max(2.5, min(30.0, float(scene.duration_sec or 4)))
 
             wf_node = _wf_nodes.get(scene.id, {})
             scene_prompt, combined_appearance, loc_prompt, shot_beats, effective_ref, ref_slot_used, char_portrait_ref = _prepare_scene_keyframe_and_context(
@@ -1509,7 +1533,10 @@ def _render_scenes_split_cluster(
                                 episode_tts_provider_box[0] = spoken
                     _check_cancel(job_id, force=True)
                     audio_dur = probe_duration(audio) if voiced_ok else 0.0
-                    target_dur = min(30.0, max(float(scene.duration_sec or 4), audio_dur + 0.45 if audio_dur > 0 else 0.0))
+                    if voiced_ok and audio_dur >= 1.2:
+                        target_dur = max(2.5, min(30.0, round(audio_dur + 0.35, 2)))
+                    else:
+                        target_dur = max(2.5, min(30.0, float(scene.duration_sec or 4)))
 
                     wf_node = wf_nodes.get(scene.id, {})
                     scene_prompt, combined_appearance, loc_prompt, shot_beats, effective_ref, ref_slot_used, char_portrait_ref = _prepare_scene_keyframe_and_context(
