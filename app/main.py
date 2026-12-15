@@ -1548,11 +1548,34 @@ def _media_rel_and_ver(path_str: str | None) -> tuple[str, int]:
 
 
 def _ensure_character_sheet(character: SeriesCharacter) -> str:
+    from app.services.character_sheet import list_character_refs
+
     existing = Path(character.reference_image_path) if character.reference_image_path else None
+    existing_rel = ""
     if existing is not None:
         rel_ex, _ = _media_rel_and_ver(str(existing))
         if rel_ex:
-            return rel_ex
+            existing_rel = rel_ex
+            # If it's already a real portrait or ref photo (not the legacy white wireframe sheet), use it directly
+            if is_real_portrait(existing) or "_portrait" in rel_ex or "_refs/" in rel_ex:
+                return rel_ex
+
+    # Prefer the character's real photorealistic front portrait from the 26-slot ref pack (local or NAS!)
+    refs = list_character_refs(character.series_id, character.id)
+    if refs:
+        pick = refs.get("front") or next(iter(refs.values()))
+        rel_ref = str(pick.get("rel") or "").strip()
+        if not rel_ref and pick.get("url"):
+            u = str(pick["url"]).split("?", 1)[0]
+            if u.startswith("/media/"):
+                rel_ref = u[len("/media/"):]
+        if rel_ref:
+            character.reference_image_path = str(settings.storage_path / rel_ref)
+            return rel_ref
+
+    if existing_rel:
+        return existing_rel
+
     path = settings.storage_path / f"series_{character.series_id}" / "characters" / f"{character.id}.png"
     draw_reference_sheet(
         character.name,
@@ -1589,21 +1612,10 @@ def characters_page(request: Request, series_id: int):
         series = _own_series(db, user, series_id)
         if series is None:
             return RedirectResponse("/studio", status_code=303)
-        sheets = {c.id: _ensure_character_sheet(c) for c in series.characters}
-        portrait_flags = {
-            c.id: (
-                is_real_portrait(Path(c.reference_image_path) if c.reference_image_path else None)
-                or bool(c.reference_image_path and "_portrait" in c.reference_image_path and _media_rel_and_ver(c.reference_image_path)[0])
-            )
-            for c in series.characters
-        }
-        sheet_versions = {
-            c.id: _media_rel_and_ver(c.reference_image_path)[1]
-            for c in series.characters
-        }
         from app.services.character_sheet import CHARACTER_REF_SLOTS, list_character_refs
         from app.services.tts_engine import voice_sample_path_for, voice_sample_ref_text
 
+        sheets = {c.id: _ensure_character_sheet(c) for c in series.characters}
         voice_samples = {}
         char_refs = {}
         for c in series.characters:
@@ -1616,6 +1628,18 @@ def characters_page(request: Request, series_id: int):
                         "url": f"/media/{rel_v}?v={int(vp.stat().st_mtime)}",
                         "ref_text": voice_sample_ref_text(series.id, c.id),
                     }
+        portrait_flags = {
+            c.id: (
+                bool(char_refs.get(c.id))
+                or is_real_portrait(Path(c.reference_image_path) if c.reference_image_path else None)
+                or bool(c.reference_image_path and ("_portrait" in c.reference_image_path or "_refs/" in c.reference_image_path) and _media_rel_and_ver(c.reference_image_path)[0])
+            )
+            for c in series.characters
+        }
+        sheet_versions = {
+            c.id: _media_rel_and_ver(c.reference_image_path)[1]
+            for c in series.characters
+        }
         db.commit()
         return render_page(
             request,

@@ -99,8 +99,14 @@
     <!-- Top Compact Summary -->
     <div class="ch-card-top">
       <div class="ch-avatar-col">
-        {% if sheets.get(character.id) %}
-          <img class="ch-avatar" src="/media/{{ sheets[character.id] }}?w=360&v={{ sheet_versions.get(character.id, 0) }}" data-zoom-src="/media/{{ sheets[character.id] }}?v={{ sheet_versions.get(character.id, 0) }}" data-zoomable alt="{{ character.name }}" loading="lazy" decoding="async">
+        {% set front_ref = crefs.get('front') or (crefs.values()|list|first if crefs else None) %}
+        {% set sheet_rel = sheets.get(character.id) %}
+        {% if sheet_rel and ('_portrait' in sheet_rel or '_refs/' in sheet_rel) %}
+          <img class="ch-avatar" src="/media/{{ sheet_rel }}?w=360&v={{ sheet_versions.get(character.id, 0) }}" data-zoom-src="/media/{{ sheet_rel }}?v={{ sheet_versions.get(character.id, 0) }}" data-zoomable alt="{{ character.name }}" loading="lazy" decoding="async">
+        {% elif front_ref and front_ref.url %}
+          <img class="ch-avatar" src="{{ front_ref.url }}{{ '&w=360' if '?' in front_ref.url else '?w=360' }}" data-zoom-src="{{ front_ref.url }}" data-zoomable alt="{{ character.name }}" loading="lazy" decoding="async">
+        {% elif sheet_rel %}
+          <img class="ch-avatar" src="/media/{{ sheet_rel }}?w=360&v={{ sheet_versions.get(character.id, 0) }}" data-zoom-src="/media/{{ sheet_rel }}?v={{ sheet_versions.get(character.id, 0) }}" data-zoomable alt="{{ character.name }}" loading="lazy" decoding="async">
         {% else %}
           <div class="ch-avatar ch-avatar-empty">{{ character.name[:2] }}</div>
         {% endif %}
