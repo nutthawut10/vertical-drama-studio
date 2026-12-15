@@ -319,9 +319,9 @@ def episode_render_state(request: Request, episode_id: int):
                     gpu_util = next(
                         (
                             v for v in (
-                                _safe_float(ins.get("gpu_util")) if running_ins else None,
                                 _safe_float(online_node.get("gpu_util_pct")),
                                 _safe_float(vst.get("gpu_util_pct")),
+                                _safe_float(ins.get("gpu_util")) if running_ins else None,
                             )
                             if v is not None
                         ),
@@ -330,9 +330,9 @@ def episode_render_state(request: Request, episode_id: int):
                     gpu_temp = next(
                         (
                             v for v in (
-                                _safe_float(ins.get("gpu_temp")) if running_ins else None,
                                 _safe_float(online_node.get("gpu_temp_c")),
                                 _safe_float(vst.get("gpu_temp_c")),
+                                _safe_float(ins.get("gpu_temp")) if running_ins else None,
                             )
                             if v is not None
                         ),
