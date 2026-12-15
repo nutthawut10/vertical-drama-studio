@@ -2897,3 +2897,105 @@ def generate_character_wardrobe_pack_route(
         return RedirectResponse(f"/studio/series/{series.id}/characters", status_code=303)
     finally:
         db.close()
+
+
+@router.get("/studio/series/{series_id}/export-bundle")
+def export_series_bundle_route(request: Request, series_id: int):
+    """Export a complete portable .zip bundle of the series (manifest, cast, all Multi-Ref slots, covers, locations, scripts)."""
+    from starlette.background import BackgroundTask
+
+    from app.main import _own_series, current_user, db_session, go_login
+    from app.services.series_bundle import export_series_bundle_file, safe_bundle_slug
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+
+        tmp_zip = export_series_bundle_file(db, series)
+        slug = safe_bundle_slug(series.title)
+        download_name = f"series_{series.id}_{slug}.zip"
+        return FileResponse(
+            path=str(tmp_zip),
+            media_type="application/zip",
+            filename=download_name,
+            background=BackgroundTask(tmp_zip.unlink, missing_ok=True),
+        )
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/import-bundle")
+async def import_series_bundle_route(
+    request: Request,
+    bundle_file: UploadFile = File(...),
+    csrf: str = Form(""),
+):
+    """Import a .zip series bundle or standalone .json manifest into a brand-new series owned by the current user."""
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+    from app.services.series_bundle import MAX_BUNDLE_UPLOAD_BYTES, import_series_bundle
+
+    wants_json = _wants_json(request)
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401) if wants_json else go_login()
+
+        filename = (bundle_file.filename or "bundle.zip").strip()
+        chunks: list[bytes] = []
+        total_read = 0
+        while True:
+            chunk = await bundle_file.read(1024 * 1024)
+            if not chunk:
+                break
+            total_read += len(chunk)
+            if total_read > MAX_BUNDLE_UPLOAD_BYTES:
+                msg = "ไฟล์มีขนาดใหญ่เกินกำหนด (สูงสุด 300 MB)"
+                if wants_json:
+                    return JSONResponse({"ok": False, "error": msg}, status_code=413)
+                flash(request, msg, "warn")
+                return RedirectResponse("/studio", status_code=303)
+            chunks.append(chunk)
+        raw_bytes = b"".join(chunks)
+
+        try:
+            new_series, stats = import_series_bundle(db, user, raw_bytes, filename=filename)
+        except ValueError as exc:
+            msg = str(exc) or "ไม่สามารถนำเข้าชุดข้อมูลซีรีส์ได้"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=400)
+            flash(request, msg, "warn")
+            return RedirectResponse("/studio", status_code=303)
+        except Exception as exc:
+            msg = f"เกิดข้อผิดพลาดระหว่างนำเข้าซีรีส์ ({exc.__class__.__name__})"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=500)
+            flash(request, msg, "danger")
+            return RedirectResponse("/studio", status_code=303)
+
+        summary_msg = (
+            f'นำเข้าซีรีส์ "{new_series.title}" สำเร็จ: '
+            f'{stats["characters"]} ตัวละคร · '
+            f'{stats["episodes"]} ตอน · '
+            f'{stats["scenes"]} ฉาก · '
+            f'{stats["images_restored"]} รูปภาพ'
+        )
+        if wants_json:
+            return JSONResponse({
+                "ok": True,
+                "series_id": new_series.id,
+                "title": new_series.title,
+                "summary": stats,
+                "message": summary_msg,
+                "redirect_url": f"/studio/series/{new_series.id}",
+            })
+        flash(request, summary_msg, "ok")
+        return RedirectResponse(f"/studio/series/{new_series.id}", status_code=303)
+    finally:
+        db.close()

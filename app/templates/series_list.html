@@ -13,6 +13,23 @@
   </div>
 </div>
 
+<details class="compact-panel mt-12" id="import-series-panel">
+  <summary>{{ L('Import Series Bundle (.zip / .json)', 'Import ซีรีส์ (.zip / .json)') }}</summary>
+  <div class="panel-body">
+    <p class="tiny" style="margin:0 0 10px">
+      {{ L('Restore a full exported series bundle (.zip) including cast, Multi-Ref portraits, covers, locations, episodes, and settings, or import a standalone manifest (.json). Max 300 MB.', 'นำเข้าชุดซีรีส์ที่ Export ไว้ (.zip) ครบทั้งตัวละคร ภาพ Multi-Ref ปก สถานที่ ตอน ฉาก และการตั้งค่า หรือนำเข้าเฉพาะไฟล์ manifest (.json) สูงสุด 300 MB') }}
+    </p>
+    <form method="post" action="/studio/series/import-bundle" enctype="multipart/form-data" class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end;margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field" style="flex:1 1 220px;min-width:0;margin:0">
+        <label for="import-bundle-file" class="tiny">{{ L('Series Bundle File (.zip or .json)', 'เลือกไฟล์ชุดซีรีส์ (.zip หรือ .json)') }}</label>
+        <input id="import-bundle-file" type="file" name="bundle_file" accept=".zip,.json,application/zip,application/json" required style="max-width:100%">
+      </div>
+      <button class="btn-ios-primary btn-small" type="submit" style="flex-shrink:0">{{ L('Import Series', 'นำเข้าซีรีส์') }}</button>
+    </form>
+  </div>
+</details>
+
 <div class="grid-2 mt-16 align-start">
   <article class="ios-card">
     <h2 style="margin-bottom:4px">{{ L('New Series', 'สร้างเรื่องใหม่') }}</h2>

@@ -54,7 +54,7 @@
     <div class="char-row" style="border:0;padding-top:0;flex-wrap:wrap">
       <div style="width:96px;flex-shrink:0;text-align:center">
         {% if sheets.get(character.id) %}
-          <img class="char-thumb" src="/media/{{ sheets[character.id] }}?v={{ sheet_versions.get(character.id, 0) }}" alt="{{ character.name }}" loading="lazy" style="width:96px;height:128px;object-fit:cover">
+          <img class="char-thumb" src="/media/{{ sheets[character.id] }}?v={{ sheet_versions.get(character.id, 0) }}" alt="{{ character.name }}" loading="lazy" style="width:96px;height:128px;object-fit:cover;object-position:50% 18%">
         {% else %}
           <div class="char-thumb" style="width:96px;height:128px;display:flex;align-items:center;justify-content:center;background:var(--ios-input-bg);color:var(--ios-subtle);font-size:11px;border-radius:10px">{{ L('No photo', 'ยังไม่มีรูป') }}</div>
         {% endif %}
@@ -124,35 +124,58 @@
       <summary style="padding:8px 12px;font-size:12.5px">{{ L('Multi-Reference & Wardrobe Pack', 'คลังรูปหลายมุม / อารมณ์ / เสื้อผ้าหลายวัน') }} ({{ crefs|length }}/{{ ref_slots|length }})</summary>
       <div class="panel-body" style="padding:10px">
         <div class="row" style="justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
-          <span class="tiny">{{ L('Auto-matched to scenes (office, casual, resort, gala, bedroom, rain).', 'ระบบดึงชุดและอารมณ์ที่ตรงกับแต่ละฉากไปเจนวิดีโออัตโนมัติ (ทำงาน / ลำรอง / รีสอร์ต / ราตรี / ห้องนอน / ฝนตก)') }}</span>
+          <span class="tiny">{{ L('Auto-matched across 24 angles, emotions & luxury outfits per scene.', 'ระบบดึงมุมกล้อง อารมณ์ และชุดหรู 24 สล็อตที่ตรงกับแต่ละฉากไปเจนวิดีโออัตโนมัติ') }}</span>
           <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/gen-wardrobe" style="margin:0">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <button type="submit" class="btn-ios-quiet btn-small btn-glam">{{ L('Auto-Gen Missing Outfits', 'เจนชุด & มุมที่ขาดอัตโนมัติ') }}</button>
           </form>
         </div>
-        <div class="ref-slot-grid">
-          {% for slot_key, slot_label in ref_slots.items() %}
-          {% set sinfo = crefs.get(slot_key) %}
-          <div class="ref-slot-card">
-            <div class="ref-slot-thumb">
-              {% if sinfo %}
-                <img src="{{ sinfo.url }}" alt="{{ character.name }} - {{ slot_label }}" loading="lazy">
-                <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/refs/{{ slot_key }}/delete" class="ref-slot-del">
-                  <input type="hidden" name="csrf" value="{{ csrf }}">
-                  <button type="submit" aria-label="{{ L('Remove', 'ลบรูป') }}" title="{{ t('common.delete') }}">×</button>
-                </form>
-              {% else %}
-                <span class="tiny">{{ L('+ Add', '+ เพิ่มรูป') }}</span>
-              {% endif %}
-            </div>
-            <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/refs/{{ slot_key }}" enctype="multipart/form-data" style="margin:0">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <label for="ref-{{ character.id }}-{{ slot_key }}" class="ref-slot-btn">{{ slot_label }}</label>
-              <input id="ref-{{ character.id }}-{{ slot_key }}" type="file" name="image" accept="image/*" style="display:none" onchange="this.form.submit()">
-            </form>
+        {% set ns = namespace(angles=[], outfits=[], angles_done=0, outfits_done=0) %}
+        {% for sk, sl in ref_slots.items() %}
+          {% if sk.startswith('outfit_') %}
+            {% set _ = ns.outfits.append((sk, sl)) %}
+            {% if crefs.get(sk) %}{% set ns.outfits_done = ns.outfits_done + 1 %}{% endif %}
+          {% else %}
+            {% set _ = ns.angles.append((sk, sl)) %}
+            {% if crefs.get(sk) %}{% set ns.angles_done = ns.angles_done + 1 %}{% endif %}
+          {% endif %}
+        {% endfor %}
+        {% for group_title, group_items, group_done in [
+          (L('Angles & Expressions', 'มุมกล้อง & อารมณ์'), ns.angles, ns.angles_done),
+          (L('Multi-Day Wardrobe', 'คลังเสื้อผ้าหลายวัน'), ns.outfits, ns.outfits_done),
+        ] %}
+        {% if group_items %}
+        <div class="ref-slot-group">
+          <div class="ref-slot-group-title">
+            <span>{{ group_title }} ({{ group_items|length }})</span>
+            <span class="badge gray" style="font-size:10px">{{ group_done }}/{{ group_items|length }}</span>
           </div>
-          {% endfor %}
+          <div class="ref-slot-grid">
+            {% for slot_key, slot_label in group_items %}
+            {% set sinfo = crefs.get(slot_key) %}
+            <div class="ref-slot-card">
+              <div class="ref-slot-thumb">
+                {% if sinfo %}
+                  <img src="{{ sinfo.url }}" alt="{{ character.name }} - {{ slot_label }}" loading="lazy">
+                  <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/refs/{{ slot_key }}/delete" class="ref-slot-del">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <button type="submit" aria-label="{{ L('Remove', 'ลบรูป') }}" title="{{ t('common.delete') }}">×</button>
+                  </form>
+                {% else %}
+                  <span class="tiny">{{ L('+ Add', '+ เพิ่มรูป') }}</span>
+                {% endif %}
+              </div>
+              <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/refs/{{ slot_key }}" enctype="multipart/form-data" style="margin:0">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <label for="ref-{{ character.id }}-{{ slot_key }}" class="ref-slot-btn" title="{{ slot_label }}">{{ slot_label }}</label>
+                <input id="ref-{{ character.id }}-{{ slot_key }}" type="file" name="image" accept="image/*" style="display:none" onchange="this.form.submit()">
+              </form>
+            </div>
+            {% endfor %}
+          </div>
         </div>
+        {% endif %}
+        {% endfor %}
       </div>
     </details>
     {% endif %}

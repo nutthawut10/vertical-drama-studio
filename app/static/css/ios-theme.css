@@ -1637,18 +1637,47 @@ html[data-theme="dark"] .ios-sheet-logout { background: #2c2c2e; color: #ff453a;
 }
 
 /* ── Multi-Reference Character Grid & Visual Workflow Canvas ────────────── */
+.ref-slot-group {
+  margin-top: 12px;
+}
+.ref-slot-group:first-of-type {
+  margin-top: 4px;
+}
+.ref-slot-group-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ios-muted);
+  padding: 4px 2px 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--ios-line);
+}
 .ref-slot-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 .ref-slot-card {
-  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   gap: 4px;
   text-align: center;
 }
+.ref-slot-card form {
+  margin: 0;
+  min-width: 0;
+  width: 100%;
+}
 .ref-slot-thumb {
   position: relative;
+  width: 100%;
   aspect-ratio: 3 / 4;
   border-radius: 12px;
   background: var(--ios-input-bg);
@@ -1662,6 +1691,8 @@ html[data-theme="dark"] .ios-sheet-logout { background: #2c2c2e; color: #ff453a;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: 50% 18%;
+  display: block;
 }
 .ref-slot-del {
   position: absolute;
@@ -1683,20 +1714,27 @@ html[data-theme="dark"] .ios-sheet-logout { background: #2c2c2e; color: #ff453a;
 }
 .ref-slot-btn {
   display: block;
-  padding: 4px 6px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 5px 6px;
   border-radius: 8px;
   background: var(--ios-input-bg);
   border: 1px solid var(--ios-line);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--ios-text);
   cursor: pointer;
   margin: 0;
+  text-align: center;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .ref-slot-btn:hover { border-color: var(--ios-blue); color: var(--ios-blue); }
+@media (min-width: 1280px) {
+  .ref-slot-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 
 .wf-mode-switch {
   display: inline-flex;
@@ -1932,6 +1970,7 @@ html[data-theme="dark"] .ios-sheet-logout { background: #2c2c2e; color: #ff453a;
 @media (max-width: 520px) {
   .wf-node-wrap { flex-direction: column; width: 100%; }
   .wf-node-card { width: 100%; }
+  .ref-slot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 }
 
 .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
