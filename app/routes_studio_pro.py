@@ -328,7 +328,7 @@ def apply_episode_soundscape_route(request: Request, episode_id: int, csrf: str 
                     [s.dialogue_text or "" for s in ready_scenes] if burn_subs else [],
                     [max(1, int(round(probe_duration(Path(s.clip_path)) or (s.duration_sec or 4)))) for s in ready_scenes],
                     master,
-                    (720, 1280),
+                    (1080, 1920),
                     subtitle_style=sub_style,
                     watermark_path=wm_path if wm_path.is_file() else None,
                 )
@@ -2349,7 +2349,7 @@ def reassemble_episode_route(
                 [s.dialogue_text or "" for s in ready_scenes] if burn_subs else [],
                 [max(1, int(round(probe_duration(Path(s.clip_path)) or (s.duration_sec or 4)))) for s in ready_scenes],
                 master,
-                (720, 1280),
+                (1080, 1920),
                 subtitle_style=sub_style,
                 watermark_path=wm_path,
             )

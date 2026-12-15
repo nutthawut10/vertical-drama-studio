@@ -2091,25 +2091,25 @@ def _merge(job_id: int) -> None:
                 dialogues_for_sub,
                 durations_for_sub,
                 out_16_9,
-                (1280, 720),
+                (1920, 1080),
                 subtitle_style=sub_style,
                 watermark_path=wm_path,
                 intro_cover_path=intro_16,
                 outro_hook=ep_outro_hook,
             )
             _apply_bgm(out_16_9)
-            episode.final_video_16_9 = str(out_16_9)
+            episode.final_video_16_9 = str(out_16_9) if out_16_9.is_file() else None
             episode.final_video_9_16 = None
             episode.final_video_4_5 = None
             outputs_to_upload.append(out_16_9)
         elif aspect_mode == "both":
-            # Build BOTH native 9:16 AND native 16:9 with properly proportioned Prompt subtitles + watermark!
+            # Build BOTH native 9:16 AND native 16:9 Full HD (1080p) with properly proportioned Prompt subtitles + watermark!
             burn_master(
                 clips,
                 dialogues_for_sub,
                 durations_for_sub,
                 master,
-                (720, 1280),
+                (1080, 1920),
                 subtitle_style=sub_style,
                 watermark_path=wm_path,
                 intro_cover_path=intro_9,
@@ -2121,7 +2121,7 @@ def _merge(job_id: int) -> None:
                 dialogues_for_sub,
                 durations_for_sub,
                 out_16_9,
-                (1280, 720),
+                (1920, 1080),
                 subtitle_style=sub_style,
                 watermark_path=wm_path,
                 intro_cover_path=intro_16,
@@ -2130,9 +2130,9 @@ def _merge(job_id: int) -> None:
             _apply_bgm(out_16_9)
             # Also produce 4:5 from vertical master (skip redundant 16:9 re-encode)
             export_ratios(master, out_4_5, None)
-            episode.final_video_9_16 = str(master)
-            episode.final_video_4_5 = str(out_4_5)
-            episode.final_video_16_9 = str(out_16_9)
+            episode.final_video_9_16 = str(master) if master.is_file() else None
+            episode.final_video_4_5 = str(out_4_5) if out_4_5.is_file() else None
+            episode.final_video_16_9 = str(out_16_9) if out_16_9.is_file() else None
             outputs_to_upload.extend([master, out_4_5, out_16_9])
         else:
             burn_master(
@@ -2140,7 +2140,7 @@ def _merge(job_id: int) -> None:
                 dialogues_for_sub,
                 durations_for_sub,
                 master,
-                (720, 1280),
+                (1080, 1920),
                 subtitle_style=sub_style,
                 watermark_path=wm_path,
                 intro_cover_path=intro_9,
@@ -2148,9 +2148,9 @@ def _merge(job_id: int) -> None:
             )
             _apply_bgm(master)
             export_ratios(master, out_4_5, out_16_9)
-            episode.final_video_9_16 = str(master)
-            episode.final_video_4_5 = str(out_4_5)
-            episode.final_video_16_9 = str(out_16_9)
+            episode.final_video_9_16 = str(master) if master.is_file() else None
+            episode.final_video_4_5 = str(out_4_5) if out_4_5.is_file() else None
+            episode.final_video_16_9 = str(out_16_9) if out_16_9.is_file() else None
             outputs_to_upload.extend([master, out_4_5, out_16_9])
 
         db.commit()
