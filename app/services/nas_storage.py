@@ -313,10 +313,12 @@ def categorize_rel_path(rel_path: str) -> tuple[str, str]:
         ):
             return "covers", f"covers/{series_seg}/{parts[-1]}"
 
-        # Episode assets: videos, storyboards, voiceovers
+        # Episode assets: covers, videos, storyboards, voiceovers
         if sub == "episodes":
             ep_seg = f"ep_{parts[2]}" if len(parts) >= 3 else "ep_misc"
             tail = "/".join(parts[3:]) if len(parts) >= 4 else parts[-1]
+            if ext in IMAGE_EXTENSIONS and "cover_" in tail.lower():
+                return "covers", f"covers/{series_seg}/{ep_seg}_{tail}"
             if ext in VIDEO_EXTENSIONS:
                 return "episodes", f"episodes/{series_seg}/{ep_seg}/{tail}"
             if ext in IMAGE_EXTENSIONS:

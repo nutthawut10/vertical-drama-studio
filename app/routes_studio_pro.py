@@ -3011,3 +3011,64 @@ async def import_series_bundle_route(
         return RedirectResponse(f"/studio/series/{new_series.id}", status_code=303)
     finally:
         db.close()
+
+
+
+# ---------------------------------------------------------------------------
+# Automatic Episode Highlight Cover Routes (Single Episode & All Episodes)
+# ---------------------------------------------------------------------------
+
+@router.post("/studio/episodes/{episode_id}/generate-cover")
+def generate_episode_cover_route(request: Request, episode_id: int, csrf: str = Form("")):
+    from app.main import _own_episode, check_csrf, current_user, db_session, flash, go_login
+    from app.services.cover_generator import generate_episode_cover
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        if episode is None or episode.series is None:
+            return RedirectResponse("/studio", status_code=303)
+        res = generate_episode_cover(episode.series, episode, ratios=("9x16", "16x9"))
+        flash(
+            request,
+            f"สร้างปกตอนที่ {episode.episode_number} (9:16 + 16:9 · ฟอนต์ {res.get('font', 'Prompt')}) จากภาพ Highlight ({res.get('source', '')}) เรียบร้อยแล้ว",
+            "ok",
+        )
+        return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/studio/series/{series_id}/generate-episode-covers")
+def generate_all_episode_covers_route(request: Request, series_id: int, csrf: str = Form("")):
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+    from app.services.cover_generator import generate_episode_cover
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        count = 0
+        for ep in sorted(series.episodes, key=lambda e: e.episode_number):
+            try:
+                generate_episode_cover(series, ep, ratios=("9x16", "16x9"))
+                count += 1
+            except Exception:
+                continue
+        flash(
+            request,
+            f"สร้างภาพหน้าปกอัตโนมัติ (9:16 + 16:9 · ฟอนต์ Prompt) ครบ {count}/{len(series.episodes)} ตอนแล้ว และกำลังซิงก์ขึ้น NAS",
+            "ok",
+        )
+        return RedirectResponse(f"/studio/series/{series.id}", status_code=303)
+    finally:
+        db.close()

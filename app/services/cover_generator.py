@@ -1307,3 +1307,471 @@ def generate_series_covers(
         "ai_bg_used": ai_bg_used,
         "font": font_used.name if font_used else "default",
     }
+
+
+
+# ---------------------------------------------------------------------------
+# Automatic Episode Highlight Cover Engine (Prompt Font · 9:16 & 16:9)
+# ---------------------------------------------------------------------------
+
+_HIGHLIGHT_KEYWORDS = (
+    "ตบ", "แค้น", "ทรยศ", "หักหลัง", "ความลับ", "หักมุม", "จูบ", "กอด",
+    "ดาดฟ้า", "ประมูล", "พินัยกรรม", "ย้อนเวลา", "เซ็นซะ", "เปิดโปง", "ช็อก",
+    "ตะลึง", "เลิฟซีน", "แสงเทียน", "คำสาบาน", "พินาศ", "บัลลังก์",
+    "slap", "revenge", "betrayal", "kiss", "embrace", "cliffhanger", "rooftop",
+)
+
+
+def get_episode_cover_status(series_id: int, episode_id: int) -> dict[str, Any]:
+    """Return existence & cache-busted URLs for an episode's 9:16 and 16:9 covers (local or NAS)."""
+    from app.services.nas_storage import has_nas_file
+
+    root = settings.storage_path.resolve()
+    p9 = episode_cover_path(series_id, episode_id, "9x16")
+    p16 = episode_cover_path(series_id, episode_id, "16x9")
+    rel9 = p9.resolve().relative_to(root).as_posix()
+    rel16 = p16.resolve().relative_to(root).as_posix()
+    m9 = has_nas_file(rel9)
+    m16 = has_nas_file(rel16)
+    has_9 = (p9.is_file() and p9.stat().st_size > 1024) or bool(m9)
+    has_16 = (p16.is_file() and p16.stat().st_size > 1024) or bool(m16)
+    ver = 0
+    if p9.is_file():
+        ver = max(ver, int(p9.stat().st_mtime))
+    elif m9:
+        ver = max(ver, int(float(m9.get("mtime") or 1)))
+    if p16.is_file():
+        ver = max(ver, int(p16.stat().st_mtime))
+    elif m16:
+        ver = max(ver, int(float(m16.get("mtime") or 1)))
+    return {
+        "has_9x16": has_9,
+        "has_16x9": has_16,
+        "has_any": has_9 or has_16,
+        "version": ver or 1,
+        "url_9x16": f"/media/{rel9}?v={ver or 1}" if has_9 else "",
+        "thumb_9x16": f"/media/{rel9}?w=360&v={ver or 1}" if has_9 else "",
+        "url_16x9": f"/media/{rel16}?v={ver or 1}" if has_16 else "",
+        "thumb_16x9": f"/media/{rel16}?w=360&v={ver or 1}" if has_16 else "",
+    }
+
+
+def _score_highlight_scene(scene: Any, idx: int, total: int) -> int:
+    txt = f"{getattr(scene, 'dialogue_text', '') or ''} {getattr(scene, 'visual_prompt', '') or ''}".lower()
+    score = 0
+    for kw in _HIGHLIGHT_KEYWORDS:
+        if kw in txt:
+            score += 3
+    # Prefer climax / hook scenes (opening hook or final third)
+    if idx == 0:
+        score += 4
+    elif total > 3 and idx >= int(total * 0.65):
+        score += 5
+    if getattr(scene, "clip_path", None):
+        score += 2
+    if getattr(scene, "speaker_character_id", None):
+        score += 2
+    return score
+
+
+def _extract_video_highlight_frame(video_path: Path) -> Image.Image | None:
+    """Extract a sharp representative frame (~35% into clip) via FFmpeg."""
+    import subprocess
+    import tempfile
+    from app.services.ffmpeg_composer import ffmpeg_path, probe_duration
+
+    if not video_path.is_file():
+        return None
+    dur = max(1.0, probe_duration(video_path))
+    ts = max(0.3, min(dur - 0.3, dur * 0.35))
+    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+        tmp_jpg = Path(tf.name)
+    try:
+        cmd = [
+            ffmpeg_path(), "-y",
+            "-ss", f"{ts:.2f}",
+            "-i", str(video_path),
+            "-frames:v", "1",
+            "-q:v", "2",
+            str(tmp_jpg),
+        ]
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=False)
+        if tmp_jpg.is_file() and tmp_jpg.stat().st_size > 2048:
+            with Image.open(tmp_jpg) as im:
+                return im.convert("RGB").copy()
+    except Exception:
+        return None
+    finally:
+        tmp_jpg.unlink(missing_ok=True)
+    return None
+
+
+def _pick_episode_highlight_image(series: Any, episode: Any) -> tuple[Image.Image | None, str, Any | None]:
+    """Pick the best highlight image for an episode:
+    1) Extracted frame from the highest-drama rendered scene clip
+    2) Highest-drama generated Storyboard keyframe
+    3) Scene-matched Character Multi-Ref portrait (26-slot pack, NAS-aware)
+    Returns `(PIL.Image | None, source_tag, chosen_scene)`.
+    """
+    from app.services.character_sheet import select_best_character_ref
+    from app.services.nas_storage import ensure_local_file, has_nas_file
+
+    root = settings.storage_path.resolve()
+    series_id = int(getattr(series, "id", 0) or 0)
+    episode_id = int(getattr(episode, "id", 0) or 0)
+    scenes = sorted(list(getattr(episode, "scenes", None) or []), key=lambda s: int(getattr(s, "scene_order", 0) or 0))
+    total = len(scenes)
+    ranked = sorted(
+        [(idx, sc, _score_highlight_scene(sc, idx, total)) for idx, sc in enumerate(scenes)],
+        key=lambda t: (-t[2], t[0]),
+    )
+    ep_folder = settings.storage_path / f"series_{series_id}" / "episodes" / str(episode_id)
+
+    # Priority 1: Real rendered scene video clip frame
+    for _idx, sc, _score in ranked:
+        cp_str = getattr(sc, "clip_path", None)
+        if not cp_str:
+            continue
+        cp = Path(cp_str)
+        if not cp.is_file():
+            try:
+                rel_cp = cp.resolve().relative_to(root).as_posix()
+                if has_nas_file(rel_cp):
+                    ensure_local_file(rel_cp, cp)
+            except Exception:
+                pass
+        if cp.is_file():
+            frame = _extract_video_highlight_frame(cp)
+            if frame is not None:
+                return frame, f"clip:scene_{sc.id}", sc
+
+    # Priority 2: Generated Storyboard keyframe
+    for _idx, sc, _score in ranked:
+        sb = ep_folder / f"storyboard_scene_{sc.id}.png"
+        if not sb.is_file():
+            try:
+                rel_sb = sb.resolve().relative_to(root).as_posix()
+                if has_nas_file(rel_sb):
+                    ensure_local_file(rel_sb, sb)
+            except Exception:
+                pass
+        if sb.is_file():
+            try:
+                with Image.open(sb) as im:
+                    return im.convert("RGB").copy(), f"storyboard:scene_{sc.id}", sc
+            except Exception:
+                pass
+
+    # Priority 3: Character 26-slot Multi-Ref photo matching the highlight scene's mood & wardrobe
+    chars = list(getattr(series, "characters", None) or [])
+    chars_by_id = {int(c.id): c for c in chars if getattr(c, "id", None)}
+    for _idx, sc, _score in ranked:
+        cid = getattr(sc, "speaker_character_id", None)
+        ch = chars_by_id.get(int(cid)) if cid else (chars[0] if chars else None)
+        if ch is None:
+            continue
+        fb = Path(ch.reference_image_path) if getattr(ch, "reference_image_path", None) else None
+        best_p, slot = select_best_character_ref(
+            series_id,
+            int(ch.id),
+            visual_prompt=str(getattr(sc, "visual_prompt", "") or ""),
+            camera=str(getattr(sc, "camera_movement", "") or ""),
+            dialogue=str(getattr(sc, "dialogue_text", "") or "") if False else "",
+            fallback_path=fb,
+        )
+        if best_p is not None and best_p.is_file():
+            try:
+                with Image.open(best_p) as im:
+                    return im.convert("RGB").copy(), f"cast:{ch.name}:{slot}", sc
+            except Exception:
+                pass
+
+    # Priority 4: Any protagonist portrait
+    if chars:
+        ch = chars[0]
+        fb = Path(ch.reference_image_path) if getattr(ch, "reference_image_path", None) else None
+        best_p, slot = select_best_character_ref(series_id, int(ch.id), fallback_path=fb)
+        if best_p is not None and best_p.is_file():
+            try:
+                with Image.open(best_p) as im:
+                    return im.convert("RGB").copy(), f"cast:{ch.name}:{slot}", (scenes[0] if scenes else None)
+            except Exception:
+                pass
+
+    return None, "procedural", (scenes[0] if scenes else None)
+
+
+def _wrap_prompt_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int, max_lines: int = 2) -> list[str]:
+    clean = " ".join((text or "").replace("\n", " ").split()).strip()
+    if not clean:
+        return []
+    lines: list[str] = []
+    cur = ""
+    # Thai-safe wrapping: try space tokens first, fallback to character split when a token exceeds max_width
+    tokens = clean.split(" ")
+    for tok in tokens:
+        cand = f"{cur} {tok}".strip() if cur else tok
+        if draw.textlength(cand, font=font) <= max_width:
+            cur = cand
+        else:
+            if cur:
+                lines.append(cur)
+                if len(lines) >= max_lines:
+                    break
+                cur = ""
+            if draw.textlength(tok, font=font) <= max_width:
+                cur = tok
+            else:
+                buf = ""
+                for ch in tok:
+                    if draw.textlength(buf + ch, font=font) <= max_width:
+                        buf += ch
+                    else:
+                        if buf:
+                            lines.append(buf)
+                            if len(lines) >= max_lines:
+                                buf = ""
+                                break
+                        buf = ch
+                cur = buf
+        if len(lines) >= max_lines:
+            break
+    if cur and len(lines) < max_lines:
+        lines.append(cur)
+    # Ellipsize last line if truncated
+    joined = "".join(lines)
+    if len(joined) + 3 < len(clean.replace(" ", "")) and lines:
+        last = lines[-1]
+        while last and draw.textlength(last + "…", font=font) > max_width:
+            last = last[:-1]
+        lines[-1] = (last.rstrip() + "…") if last else "…"
+    return lines[:max_lines]
+
+
+def _render_episode_cover_canvas(
+    highlight_img: Image.Image | None,
+    *,
+    series_title: str,
+    episode_number: int,
+    episode_title: str,
+    hook_line: str,
+    genre: str,
+    ratio: str,
+    series_id: int,
+) -> Image.Image:
+    is_wide = ratio == "16x9"
+    w, h = COVER_SIZES[ratio]
+    palette = _palette_for_genre(genre)
+    accent_gold = palette[3]
+    accent_crimson = palette[4]
+
+    if highlight_img is not None:
+        bg = ImageOps.fit(
+            highlight_img.convert("RGB"),
+            (w, h),
+            method=Image.Resampling.LANCZOS,
+            centering=(0.5, 0.22),
+        )
+        # Subtle cinema grade: slightly deeper contrast & rich film warmth
+        bg = ImageEnhance.Contrast(bg).enhance(1.10)
+        bg = ImageEnhance.Color(bg).enhance(1.08)
+        bg = ImageEnhance.Sharpness(bg).enhance(1.12)
+        canvas = bg.convert("RGBA")
+    else:
+        canvas = _build_procedural_backdrop(w, h, palette, seed_key=f"ep:{series_id}:{episode_number}:{ratio}").convert("RGBA")
+
+    # Cinema scrim overlay (top vignette for EP badge + deep bottom gradient for Prompt typography)
+    scrim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(scrim)
+    top_h = int(h * (0.24 if not is_wide else 0.28))
+    for y in range(top_h):
+        a = int(175 * ((1.0 - y / max(1, top_h)) ** 1.5))
+        sd.line([(0, y), (w, y)], fill=(6, 7, 12, a))
+    bot_start = int(h * (0.48 if not is_wide else 0.44))
+    bot_span = max(1, h - bot_start)
+    for y in range(bot_start, h):
+        t = (y - bot_start) / bot_span
+        a = int(242 * (t ** 1.35))
+        sd.line([(0, y), (w, y)], fill=(6, 7, 12, a))
+    canvas = Image.alpha_composite(canvas, scrim)
+
+    draw = ImageDraw.Draw(canvas)
+    pad_x = int(w * (0.055 if not is_wide else 0.045))
+    pad_y = int(h * (0.036 if not is_wide else 0.05))
+
+    # 1. Hero Episode Number Badge ("ตอนที่ X" in Prompt-Bold gold-obsidian glass pill)
+    ep_badge_text = f"ตอนที่ {episode_number}"
+    ep_sub_text = f"EP.{episode_number:02d}"
+    f_badge_main = _load_font(int(w * (0.068 if not is_wide else 0.044)), "bold")
+    f_badge_sub = _load_font(int(w * (0.028 if not is_wide else 0.018)), "semibold")
+
+    bw_main = int(draw.textlength(ep_badge_text, font=f_badge_main))
+    bw_sub = int(draw.textlength(ep_sub_text, font=f_badge_sub))
+    pill_pad_x = int(w * (0.036 if not is_wide else 0.022))
+    pill_pad_y = int(h * (0.014 if not is_wide else 0.018))
+    pill_w = bw_main + bw_sub + pill_pad_x * 2 + int(w * 0.022)
+    pill_h = int(w * (0.095 if not is_wide else 0.062)) + pill_pad_y
+    px0, py0 = pad_x, pad_y
+    px1, py1 = px0 + pill_w, py0 + pill_h
+
+    badge_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(badge_layer)
+    bd.rounded_rectangle(
+        [px0, py0, px1, py1],
+        radius=int(pill_h * 0.28),
+        fill=(12, 13, 18, 220),
+        outline=(*accent_gold, 245),
+        width=max(3, int(w * 0.003)),
+    )
+    # Left crimson-gold accent bar inside pill
+    bar_w = max(8, int(w * 0.008))
+    bd.rounded_rectangle(
+        [px0 + 8, py0 + 10, px0 + 8 + bar_w, py1 - 10],
+        radius=4,
+        fill=(*accent_gold, 255),
+    )
+    canvas = Image.alpha_composite(canvas, badge_layer)
+    draw = ImageDraw.Draw(canvas)
+
+    tx_badge = px0 + 8 + bar_w + int(pill_pad_x * 0.65)
+    ty_badge = py0 + int((pill_h - int(w * (0.072 if not is_wide else 0.046))) * 0.34)
+    draw.text((tx_badge + 2, ty_badge + 3), ep_badge_text, font=f_badge_main, fill=(0, 0, 0, 200))
+    draw.text((tx_badge, ty_badge), ep_badge_text, font=f_badge_main, fill=(252, 224, 146, 255))
+
+    tx_sub = tx_badge + bw_main + int(w * 0.016)
+    ty_sub = py0 + int((pill_h - int(w * (0.032 if not is_wide else 0.02))) * 0.46)
+    draw.text((tx_sub, ty_sub), ep_sub_text, font=f_badge_sub, fill=(226, 232, 240, 230))
+
+    # 2. Channel / Drama Studio Watermark top-right
+    wm_file = settings.storage_path / f"series_{series_id}" / "channel_logo.png"
+    if not wm_file.is_file():
+        wm_file = Path(__file__).resolve().parent.parent / "static" / "img" / "logo-watermark.png"
+    if wm_file.is_file():
+        try:
+            with Image.open(wm_file) as wm_src:
+                wm_img = wm_src.convert("RGBA")
+                target_w = int(w * (0.22 if not is_wide else 0.14))
+                scale = target_w / max(1, wm_img.width)
+                target_h = max(1, int(wm_img.height * scale))
+                wm_resized = wm_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                canvas.alpha_composite(wm_resized, (w - target_w - pad_x, pad_y))
+                draw = ImageDraw.Draw(canvas)
+        except Exception:
+            pass
+
+    # 3. Bottom Editorial Typography (Series eyebrow + Episode Title + Highlight Hook in Prompt Font)
+    max_text_w = w - pad_x * 2
+    f_series = _load_font(int(w * (0.030 if not is_wide else 0.020)), "semibold")
+    f_title = _load_font(int(w * (0.064 if not is_wide else 0.045)), "bold")
+    f_hook = _load_font(int(w * (0.031 if not is_wide else 0.021)), "regular")
+
+    # Strip redundant "ตอนที่ X:" prefix from episode_title since we have the hero EP badge!
+    clean_ep_title = episode_title.strip()
+    import re as _re
+    clean_ep_title = _re.sub(r"^(ตอนที่\s*\d+\s*[:：\-·]?\s*|EP\.?\s*\d+\s*[:：\-·]?\s*)", "", clean_ep_title, flags=_re.IGNORECASE).strip() or episode_title.strip()
+
+    title_lines = _wrap_prompt_text(draw, clean_ep_title, f_title, max_text_w, max_lines=2)
+    hook_lines = _wrap_prompt_text(draw, hook_line, f_hook, max_text_w, max_lines=2) if hook_line else []
+
+    lh_title = int(w * (0.080 if not is_wide else 0.056))
+    lh_hook = int(w * (0.043 if not is_wide else 0.029))
+    lh_series = int(w * (0.044 if not is_wide else 0.029))
+    bottom_margin = int(h * (0.055 if not is_wide else 0.065))
+
+    block_h = lh_series + 10 + len(title_lines) * lh_title + (18 + len(hook_lines) * lh_hook if hook_lines else 0)
+    cur_y = h - bottom_margin - block_h
+
+    # Series eyebrow + gold accent line
+    series_line = _wrap_prompt_text(draw, series_title, f_series, max_text_w, max_lines=1)
+    if series_line:
+        draw.text((pad_x + 2, cur_y + 2), series_line[0], font=f_series, fill=(0, 0, 0, 210))
+        draw.text((pad_x, cur_y), series_line[0], font=f_series, fill=(*accent_gold, 255))
+    cur_y += lh_series + 6
+
+    # Gold divider accent bar
+    draw.rounded_rectangle(
+        [pad_x, cur_y, pad_x + int(w * (0.14 if not is_wide else 0.09)), cur_y + 5],
+        radius=3,
+        fill=(*accent_gold, 240),
+    )
+    cur_y += 14
+
+    # Episode Title (Prompt-Bold crisp ivory-white with cinematic drop shadow)
+    for line in title_lines:
+        draw.text((pad_x + 3, cur_y + 4), line, font=f_title, fill=(0, 0, 0, 230))
+        draw.text((pad_x, cur_y), line, font=f_title, fill=(255, 252, 244, 255))
+        cur_y += lh_title
+
+    # Highlight quote / cliffhanger hook
+    if hook_lines:
+        cur_y += 10
+        for line in hook_lines:
+            draw.text((pad_x + 2, cur_y + 2), line, font=f_hook, fill=(0, 0, 0, 220))
+            draw.text((pad_x, cur_y), line, font=f_hook, fill=(226, 232, 240, 238))
+            cur_y += lh_hook
+
+    # Subtle outer gold cinema hairline frame
+    draw.rectangle([10, 10, w - 11, h - 11], outline=(*accent_gold, 65), width=2)
+    return canvas
+
+
+def generate_episode_cover(
+    series: Any,
+    episode: Any,
+    *,
+    ratios: Sequence[str] = ("9x16", "16x9"),
+) -> dict[str, Any]:
+    """Automatically generate 9:16 and 16:9 Episode Highlight Covers using Prompt font and offload to NAS."""
+    from app.services.nas_storage import upload_file_async
+
+    series_id = int(getattr(series, "id", 0) or 0)
+    episode_id = int(getattr(episode, "id", 0) or 0)
+    ep_num = int(getattr(episode, "episode_number", 1) or 1)
+    series_title = str(getattr(series, "title", "") or "Drama Studio").strip()
+    ep_title = str(getattr(episode, "title", "") or f"ตอนที่ {ep_num}").strip()
+    genre = str(getattr(series, "genre", "drama") or "drama").strip()
+
+    highlight_img, source_tag, chosen_scene = _pick_episode_highlight_image(series, episode)
+
+    hook_line = str(getattr(episode, "cliffhanger_hook", "") or "").strip()
+    if not hook_line and chosen_scene is not None:
+        raw_dlg = str(getattr(chosen_scene, "dialogue_text", "") or "").strip()
+        import re as _re
+        raw_dlg = _re.sub(r"\[[^\]]+\]", "", raw_dlg).strip()
+        if ":" in raw_dlg:
+            raw_dlg = raw_dlg.split(":", 1)[1].strip()
+        hook_line = raw_dlg[:90]
+
+    root = settings.storage_path.resolve()
+    outputs: dict[str, str] = {}
+    for raw_ratio in ratios:
+        norm = "16x9" if str(raw_ratio).strip().lower() in ("16x9", "16:9", "landscape", "wide") else "9x16"
+        canvas = _render_episode_cover_canvas(
+            highlight_img,
+            series_title=series_title,
+            episode_number=ep_num,
+            episode_title=ep_title,
+            hook_line=hook_line,
+            genre=genre,
+            ratio=norm,
+            series_id=series_id,
+        )
+        dest = episode_cover_path(series_id, episode_id, norm)
+        _save_jpeg_atomic(canvas, dest)
+        try:
+            rel = dest.resolve().relative_to(root).as_posix()
+            upload_file_async(dest, rel)
+        except Exception:
+            pass
+        outputs[norm] = str(dest)
+
+    font_used = _resolve_font_path("bold")
+    return {
+        "ok": True,
+        "series_id": series_id,
+        "episode_id": episode_id,
+        "episode_number": ep_num,
+        "source": source_tag,
+        "files": outputs,
+        "font": font_used.name if font_used else "default",
+    }

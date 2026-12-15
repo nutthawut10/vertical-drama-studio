@@ -1429,12 +1429,15 @@ def series_detail(request: Request, series_id: int):
         channel_logo_ver = int(logo_file.stat().st_mtime) if logo_file.is_file() else 0
 
         db.commit()
+        from app.services.cover_generator import get_episode_cover_status
+        episode_covers = {ep.id: get_episode_cover_status(series.id, ep.id) for ep in episodes}
         return render_page(
             request,
             "series_detail.html",
             db,
             series=series,
             episodes=episodes,
+            episode_covers=episode_covers,
             sheets=sheets,
             sheet_versions=sheet_versions,
             role_labels=_ROLE_LABELS,
@@ -2126,11 +2129,14 @@ def workspace(request: Request, episode_id: int):
             rel_c = _rel(c.reference_image_path) if c.reference_image_path and Path(c.reference_image_path).is_file() else ""
             if rel_c:
                 char_thumbs[c.id] = f"/media/{rel_c}?v={int(Path(c.reference_image_path).stat().st_mtime)}"
+        from app.services.cover_generator import get_episode_cover_status
+        episode_cover = get_episode_cover_status(episode.series_id, episode.id)
         return render_page(
             request,
             "studio_workspace.html",
             db,
             episode=episode,
+            episode_cover=episode_cover,
             scenes=scenes,
             characters=characters,
             locations=locations,

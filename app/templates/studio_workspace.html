@@ -600,6 +600,36 @@
       </div>
     </details>
 
+    {% set ep_cov = episode_cover|default(None) %}
+    <section class="ios-card" id="episode-cover-card" aria-label="ภาพหน้าปกตอน" style="padding:12px 16px">
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div>
+          <strong style="font-size:13.5px">{{ L('Episode Highlight Cover (Prompt Font)', 'ภาพหน้าปกตอนอัตโนมัติ (Highlight · ฟอนต์ Prompt)') }}</strong>
+          <div class="tiny">{{ L('Auto-selects the best highlight frame with Episode badge (9:16 & 16:9). Regenerates automatically after render.', 'ดึงภาพ Highlight เด่นที่สุดของตอนมาออกแบบปกพร้อมเลขตอน (9:16 และ 16:9) และอัปเดตให้อัตโนมัติหลังเรนเดอร์เสร็จ') }}</div>
+        </div>
+        <form method="post" action="/studio/episodes/{{ episode.id }}/generate-cover" style="margin:0">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn-ios-primary btn-small" type="submit">{{ L('Generate Episode Cover', 'เจนปกตอนที่ ' ~ episode.episode_number) }}</button>
+        </form>
+      </div>
+      {% if ep_cov and ep_cov.has_any %}
+      <div class="row mt-12" style="gap:12px;align-items:flex-end;flex-wrap:wrap">
+        {% if ep_cov.has_9x16 %}
+        <div style="text-align:center">
+          <img src="{{ ep_cov.thumb_9x16 }}" data-zoom-src="{{ ep_cov.url_9x16 }}" data-zoomable alt="ปกตอนที่ {{ episode.episode_number }} (9:16)" loading="lazy" decoding="async" style="height:150px;aspect-ratio:9/16;border-radius:10px;object-fit:cover;cursor:zoom-in;border:1px solid var(--ios-border);display:block">
+          <a class="tiny" href="{{ ep_cov.url_9x16 }}" download="ep{{ episode.episode_number }}_cover_9x16.jpg" style="display:inline-block;margin-top:4px">ดาวน์โหลด 9:16</a>
+        </div>
+        {% endif %}
+        {% if ep_cov.has_16x9 %}
+        <div style="text-align:center">
+          <img src="{{ ep_cov.thumb_16x9 }}" data-zoom-src="{{ ep_cov.url_16x9 }}" data-zoomable alt="ปกตอนที่ {{ episode.episode_number }} (16:9)" loading="lazy" decoding="async" style="height:150px;aspect-ratio:16/9;border-radius:10px;object-fit:cover;cursor:zoom-in;border:1px solid var(--ios-border);display:block">
+          <a class="tiny" href="{{ ep_cov.url_16x9 }}" download="ep{{ episode.episode_number }}_cover_16x9.jpg" style="display:inline-block;margin-top:4px">ดาวน์โหลด 16:9</a>
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+    </section>
+
     {% set ep_pack = export_pack|default(None) %}
     <section class="ios-card" id="teaser-card" aria-label="Teaser และ Export Pack" style="padding:12px 16px">
       <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">

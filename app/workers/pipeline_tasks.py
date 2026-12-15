@@ -1879,6 +1879,13 @@ def _finish(job_id: int) -> None:
         uid = job.episode.series.user_id if job.episode and job.episode.series else None
         ep_title = job.episode.title if job.episode else f"Episode #{job.episode_id}"
         ep_num = job.episode.episode_number if job.episode else 0
+        # Automatically generate 9:16 + 16:9 Episode Highlight Cover using Prompt font & offload to NAS
+        try:
+            if job.episode is not None and job.episode.series is not None:
+                from app.services.cover_generator import generate_episode_cover
+                generate_episode_cover(job.episode.series, job.episode, ratios=("9x16", "16x9"))
+        except Exception:
+            pass
         db.commit()
         _notify_user(
             uid,
