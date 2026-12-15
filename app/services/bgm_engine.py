@@ -183,28 +183,31 @@ def mix_bgm_ducking(
 
     dur = max(1.0, probe_duration(video_path))
     vol = max(0.02, min(0.5, float(bgm_volume)))
-    fade_out_st = max(0.0, dur - 2.0)
+    fade_in_d = min(1.2, dur * 0.3)
+    fade_out_d = min(2.0, dur * 0.4)
+    fade_out_st = max(0.0, dur - fade_out_d)
     tmp = dest_path.with_suffix(".bgm.mp4")
     try:
+        bgm_chain = (
+            f"[1:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+            f"aloop=loop=-1:size=2000000000,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
+            f"volume={vol:.3f},afade=t=in:st=0:d={fade_in_d:.2f},afade=t=out:st={fade_out_st:.3f}:d={fade_out_d:.2f}"
+        )
         if has_audio(video_path) and auto_duck:
             fc = (
-                f"[1:a]aloop=loop=-1:size=2000000000,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
-                f"volume={vol:.3f},afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.3f}:d=2.0[bgm];"
-                f"[0:a]asplit=2[vo_main][vo_sc];"
+                f"{bgm_chain}[bgm];"
+                f"[0:a]aformat=sample_rates=44100:channel_layouts=stereo,asplit=2[vo_main][vo_sc];"
                 f"[bgm][vo_sc]sidechaincompress=threshold=0.04:ratio=6:attack=60:release=420[bgm_duck];"
                 f"[vo_main][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2,volume=2.0,alimiter=limit=0.95[aout]"
             )
         elif has_audio(video_path):
             fc = (
-                f"[1:a]aloop=loop=-1:size=2000000000,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
-                f"volume={vol:.3f},afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.3f}:d=2.0[bgm];"
-                f"[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2,volume=2.0,alimiter=limit=0.95[aout]"
+                f"{bgm_chain}[bgm];"
+                f"[0:a]aformat=sample_rates=44100:channel_layouts=stereo[vo_main];"
+                f"[vo_main][bgm]amix=inputs=2:duration=first:dropout_transition=2,volume=2.0,alimiter=limit=0.95[aout]"
             )
         else:
-            fc = (
-                f"[1:a]aloop=loop=-1:size=2000000000,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
-                f"volume={vol:.3f},afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.3f}:d=2.0[aout]"
-            )
+            fc = f"{bgm_chain}[aout]"
         _run(
             [
                 ffmpeg_path(), "-y",
@@ -213,7 +216,7 @@ def mix_bgm_ducking(
                 "-filter_complex", fc,
                 "-map", "0:v:0", "-map", "[aout]",
                 "-c:v", "copy",
-                "-c:a", "aac", "-b:a", "192k",
+                "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
                 "-movflags", "+faststart",
                 "-shortest",
                 str(tmp),

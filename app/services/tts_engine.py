@@ -520,8 +520,11 @@ def _google_tts(
                         time.sleep(1.2 * (attempt + 1))
                         continue
                     break
-                parts = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])
-                b64 = (parts[0].get("inlineData") or {}).get("data")
+                parts = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+                b64 = next(
+                    ((p.get("inlineData") or {}).get("data") for p in parts if isinstance(p, dict) and (p.get("inlineData") or {}).get("data")),
+                    None,
+                )
                 if not b64:
                     continue
                 pcm = destination.with_suffix(".g.pcm")

@@ -368,61 +368,66 @@
       if (cm) cm.textContent = `${c.count} · ${c.size_mb} MB`;
     });
 
-    if (!data.items || !data.items.length) {
-      grid.innerHTML = `<div class="ios-card nas-empty-state"><strong>${isTh ? "ไม่พบไฟล์สื่อในหมวดหมู่นี้" : "No media files in this filter"}</strong></div>`;
-    } else {
-      let lastSeriesKey = null;
-      grid.innerHTML = data.items.map((it) => {
-        let divider = "";
-        if (state.series_id === "all" && it.series_key !== lastSeriesKey) {
-          lastSeriesKey = it.series_key;
-          const openLink = it.series_id
-            ? `<a class="tiny" href="/studio/series/${it.series_id}">${isTh ? "เปิดหน้าซีรีส์ ->" : "Open Series ->"}</a>`
+    if (grid) {
+      if (!data.items || !data.items.length) {
+        grid.innerHTML = `<div class="ios-card nas-empty-state"><strong>${isTh ? "ไม่พบไฟล์สื่อในหมวดหมู่นี้" : "No media files in this filter"}</strong></div>`;
+      } else {
+        let lastSeriesKey = null;
+        grid.innerHTML = data.items.map((it) => {
+          let divider = "";
+          if (state.series_id === "all" && it.series_key !== lastSeriesKey) {
+            lastSeriesKey = it.series_key;
+            const openLink = it.series_id
+              ? `<a class="tiny" href="/studio/series/${it.series_id}">${isTh ? "เปิดหน้าซีรีส์ ->" : "Open Series ->"}</a>`
+              : "";
+            divider = `<div class="nas-group-divider"><strong>${esc(it.series_title || "")}</strong>${openLink}</div>`;
+          }
+          let preview = "";
+          if (it.kind === "image") {
+            preview = `<img src="${esc(it.thumb_url)}" data-zoom-src="${esc(it.url)}" data-zoomable alt="${esc(it.name)}" loading="lazy" decoding="async">`;
+          } else if (it.kind === "video") {
+            preview = `<video controls preload="metadata" playsinline src="${esc(it.url)}"></video>`;
+          } else if (it.kind === "audio") {
+            preview = `<div class="nas-audio-box"><span class="nas-audio-tag">AUDIO</span><audio controls preload="none" src="${esc(it.url)}"></audio></div>`;
+          } else {
+            preview = `<div class="nas-audio-box"><span class="nas-audio-tag">ARCHIVE</span></div>`;
+          }
+          const locClass = it.on_nas && !it.on_local ? "is-nas" : (it.on_nas ? "is-both" : "is-local");
+          const locText = it.on_nas && !it.on_local ? "NAS" : (it.on_nas ? "NAS + VPS" : "VPS");
+          const szText = it.size_mb >= 1 ? `${it.size_mb} MB` : `${it.size_kb} KB`;
+          const syncBtn = (!it.on_nas && it.on_local)
+            ? `<button type="button" class="btn-ios-quiet btn-small js-nas-sync" data-rel="${esc(it.rel_path)}">${isTh ? "ย้ายขึ้น NAS" : "Move to NAS"}</button>`
             : "";
-          divider = `<div class="nas-group-divider"><strong>${esc(it.series_title || "")}</strong>${openLink}</div>`;
-        }
-        let preview = "";
-        if (it.kind === "image") {
-          preview = `<img src="${esc(it.thumb_url)}" data-zoom-src="${esc(it.url)}" data-zoomable alt="${esc(it.name)}" loading="lazy" decoding="async">`;
-        } else if (it.kind === "video") {
-          preview = `<video controls preload="metadata" playsinline src="${esc(it.url)}"></video>`;
-        } else if (it.kind === "audio") {
-          preview = `<div class="nas-audio-box"><span class="nas-audio-tag">AUDIO</span><audio controls preload="none" src="${esc(it.url)}"></audio></div>`;
-        } else {
-          preview = `<div class="nas-audio-box"><span class="nas-audio-tag">ARCHIVE</span></div>`;
-        }
-        const locClass = it.on_nas && !it.on_local ? "is-nas" : (it.on_nas ? "is-both" : "is-local");
-        const locText = it.on_nas && !it.on_local ? "NAS" : (it.on_nas ? "NAS + VPS" : "VPS");
-        const szText = it.size_mb >= 1 ? `${it.size_mb} MB` : `${it.size_kb} KB`;
-        const syncBtn = (!it.on_nas && it.on_local)
-          ? `<button type="button" class="btn-ios-quiet btn-small js-nas-sync" data-rel="${esc(it.rel_path)}">${isTh ? "ย้ายขึ้น NAS" : "Move to NAS"}</button>`
-          : "";
-        return `${divider}
-          <article class="ios-card nas-media-card" data-rel="${esc(it.rel_path)}">
-            <div class="nas-media-preview">${preview}<span class="nas-loc-badge ${locClass}">${locText}</span></div>
-            <div class="nas-media-body">
-              <div class="nas-media-name" title="${esc(it.name)}">${esc(it.name)}</div>
-              <div class="nas-media-path" title="${esc(it.nas_rel)}">${esc(it.nas_rel)}</div>
-              <div class="nas-media-meta">
-                <span class="badge gray">${esc(catMap[it.category] || it.category)}</span>
-                <span class="tiny">${szText}</span>
+          return `${divider}
+            <article class="ios-card nas-media-card" data-rel="${esc(it.rel_path)}">
+              <div class="nas-media-preview">${preview}<span class="nas-loc-badge ${locClass}">${locText}</span></div>
+              <div class="nas-media-body">
+                <div class="nas-media-name" title="${esc(it.name)}">${esc(it.name)}</div>
+                <div class="nas-media-path" title="${esc(it.nas_rel)}">${esc(it.nas_rel)}</div>
+                <div class="nas-media-meta">
+                  <span class="badge gray">${esc(catMap[it.category] || it.category)}</span>
+                  <span class="tiny">${szText}</span>
+                </div>
+                <div class="nas-media-actions">
+                  <a class="btn-ios-quiet btn-small" href="${esc(it.url)}" target="_blank" rel="noopener">${isTh ? "เปิด" : "Open"}</a>
+                  ${syncBtn}
+                  <button type="button" class="btn-ios-quiet btn-small js-nas-del" data-rel="${esc(it.rel_path)}" style="color:#dc2626">${isTh ? "ลบ" : "Delete"}</button>
+                </div>
               </div>
-              <div class="nas-media-actions">
-                <a class="btn-ios-quiet btn-small" href="${esc(it.url)}" target="_blank" rel="noopener">${isTh ? "เปิด" : "Open"}</a>
-                ${syncBtn}
-                <button type="button" class="btn-ios-quiet btn-small js-nas-del" data-rel="${esc(it.rel_path)}" style="color:#dc2626">${isTh ? "ลบ" : "Delete"}</button>
-              </div>
-            </div>
-          </article>`;
-      }).join("");
+            </article>`;
+        }).join("");
+      }
     }
 
     const pag = document.getElementById("nas-pagination");
     if (pag) {
       pag.hidden = data.total_pages <= 1;
-      document.getElementById("nas-prev-page").disabled = data.page <= 1;
-      document.getElementById("nas-next-page").disabled = data.page >= data.total_pages;
-      document.getElementById("nas-page-info").textContent =
+      const pPrev = document.getElementById("nas-prev-page");
+      const pNext = document.getElementById("nas-next-page");
+      const pInfo = document.getElementById("nas-page-info");
+      if (pPrev) pPrev.disabled = data.page <= 1;
+      if (pNext) pNext.disabled = data.page >= data.total_pages;
+      if (pInfo) pInfo.textContent =
         `${isTh ? "หน้า" : "Page"} ${data.page} / ${data.total_pages} (${data.total_filtered} ${isTh ? "ไฟล์" : "files"})`;
     }
   }
@@ -438,15 +443,19 @@
       page: String(state.page),
       per_page: "36",
     });
-    const res = await fetch(`/api/nas/catalog?${qs.toString()}`);
-    if (!res.ok) return;
-    const data = await res.json();
-    renderCatalog(data);
+    try {
+      const res = await fetch(`/api/nas/catalog?${qs.toString()}`);
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (data && typeof data === "object") renderCatalog(data);
+    } catch (_err) {
+      // Ignore transient network errors
+    }
   }
 
   if (seriesStrip) {
     seriesStrip.addEventListener("click", (e) => {
-      const btn = e.target.closest(".nas-series-card");
+      const btn = e.target instanceof Element ? e.target.closest(".nas-series-card") : null;
       if (!btn) return;
       seriesStrip.querySelectorAll(".nas-series-card").forEach((b) => b.classList.remove("is-active"));
       btn.classList.add("is-active");
@@ -457,7 +466,7 @@
 
   if (catTabs) {
     catTabs.addEventListener("click", (e) => {
-      const btn = e.target.closest(".nas-cat-pill");
+      const btn = e.target instanceof Element ? e.target.closest(".nas-cat-pill") : null;
       if (!btn) return;
       catTabs.querySelectorAll(".nas-cat-pill").forEach((b) => b.classList.remove("is-active"));
       btn.classList.add("is-active");
@@ -483,7 +492,7 @@
       document.querySelectorAll(".nas-view-toggle button").forEach((b) => b.classList.remove("is-active"));
       btn.classList.add("is-active");
       state.view = btn.dataset.view || "grid";
-      grid.classList.toggle("is-list", state.view === "list");
+      if (grid) grid.classList.toggle("is-list", state.view === "list");
     });
   });
   const prevBtn = document.getElementById("nas-prev-page");
@@ -491,57 +500,76 @@
   if (prevBtn) prevBtn.addEventListener("click", () => { if (state.page > 1) loadCatalog(state.page - 1); });
   if (nextBtn) nextBtn.addEventListener("click", () => { if (state.page < state.totalPages) loadCatalog(state.page + 1); });
 
-  grid.addEventListener("click", async (e) => {
-    const syncBtn = e.target.closest(".js-nas-sync");
-    if (syncBtn) {
-      const rel = syncBtn.dataset.rel;
-      syncBtn.disabled = true;
-      syncBtn.textContent = isTh ? "กำลังย้าย..." : "Moving...";
-      const fd = new FormData();
-      fd.append("csrf", csrf);
-      fd.append("rel_path", rel);
-      const r = await fetch("/api/nas/sync-file", { method: "POST", body: fd });
-      const j = await r.json().catch(() => ({}));
-      if (j.ok) loadCatalog();
-      else { syncBtn.disabled = false; syncBtn.textContent = isTh ? "ลองใหม่" : "Retry"; }
-      return;
-    }
-    const delBtn = e.target.closest(".js-nas-del");
-    if (delBtn) {
-      const rel = delBtn.dataset.rel;
-      if (!confirm(isTh ? `ลบไฟล์ ${rel} ทั้งบนเครื่องและ NAS ใช่หรือไม่?` : `Delete ${rel} from both VPS and NAS?`)) return;
-      delBtn.disabled = true;
-      const fd = new FormData();
-      fd.append("csrf", csrf);
-      fd.append("rel_path", rel);
-      const r = await fetch("/api/nas/delete-file", { method: "POST", body: fd });
-      const j = await r.json().catch(() => ({}));
-      if (j.ok) loadCatalog();
-      else delBtn.disabled = false;
-    }
-  });
+  if (grid) {
+    grid.addEventListener("click", async (e) => {
+      const syncBtn = e.target instanceof Element ? e.target.closest(".js-nas-sync") : null;
+      if (syncBtn) {
+        const rel = syncBtn.dataset.rel;
+        syncBtn.disabled = true;
+        syncBtn.textContent = isTh ? "กำลังย้าย..." : "Moving...";
+        try {
+          const fd = new FormData();
+          fd.append("csrf", csrf);
+          fd.append("rel_path", rel);
+          const r = await fetch("/api/nas/sync-file", { method: "POST", body: fd });
+          const j = await r.json().catch(() => ({}));
+          if (r.ok && j.ok) loadCatalog();
+          else { syncBtn.disabled = false; syncBtn.textContent = isTh ? "ลองใหม่" : "Retry"; }
+        } catch (_err) {
+          syncBtn.disabled = false;
+          syncBtn.textContent = isTh ? "ลองใหม่" : "Retry";
+        }
+        return;
+      }
+      const delBtn = e.target instanceof Element ? e.target.closest(".js-nas-del") : null;
+      if (delBtn) {
+        const rel = delBtn.dataset.rel;
+        if (!confirm(isTh ? `ลบไฟล์ ${rel} ทั้งบนเครื่องและ NAS ใช่หรือไม่?` : `Delete ${rel} from both VPS and NAS?`)) return;
+        delBtn.disabled = true;
+        try {
+          const fd = new FormData();
+          fd.append("csrf", csrf);
+          fd.append("rel_path", rel);
+          const r = await fetch("/api/nas/delete-file", { method: "POST", body: fd });
+          const j = await r.json().catch(() => ({}));
+          if (r.ok && j.ok) loadCatalog();
+          else delBtn.disabled = false;
+        } catch (_err) {
+          delBtn.disabled = false;
+        }
+      }
+    });
+  }
 
   let pollTimer = null;
   async function pollMigration() {
-    const r = await fetch("/api/nas/migrate/status");
-    if (!r.ok) return;
-    const m = await r.json();
-    if (migCard) migCard.hidden = false;
-    const pct = m.total ? Math.min(100, Math.round((m.done / m.total) * 100)) : 0;
-    const bar = document.getElementById("mig-bar");
-    if (bar) bar.style.width = pct + "%";
-    const badge = document.getElementById("mig-badge");
-    if (badge) badge.textContent = `${m.done}/${m.total} (${pct}%)`;
-    const sub = document.getElementById("mig-sub");
-    if (sub) sub.textContent = m.running ? `${m.current_category} · ${m.current_file}` : (m.last_error || (isTh ? "ย้ายไฟล์เสร็จสมบูรณ์" : "Migration completed"));
-    document.getElementById("mig-mb").textContent = `${(m.bytes_moved / 1048576).toFixed(2)} MB`;
-    document.getElementById("mig-freed").textContent = `${(m.bytes_freed / 1048576).toFixed(2)} MB`;
-    document.getElementById("mig-failed").textContent = String(m.failed || 0);
-    if (m.running) {
-      pollTimer = setTimeout(pollMigration, 1500);
-    } else {
-      if (migBtn) { migBtn.disabled = false; migBtn.textContent = isTh ? "ย้าย Media ทั้งหมดขึ้น NAS" : "Offload All to NAS"; }
-      loadCatalog();
+    try {
+      const r = await fetch("/api/nas/migrate/status");
+      if (!r.ok) return;
+      const m = await r.json().catch(() => null);
+      if (!m || typeof m !== "object") return;
+      if (migCard) migCard.hidden = false;
+      const pct = m.total ? Math.min(100, Math.round((m.done / m.total) * 100)) : 0;
+      const bar = document.getElementById("mig-bar");
+      if (bar) bar.style.width = pct + "%";
+      const badge = document.getElementById("mig-badge");
+      if (badge) badge.textContent = `${m.done ?? 0}/${m.total ?? 0} (${pct}%)`;
+      const sub = document.getElementById("mig-sub");
+      if (sub) sub.textContent = m.running ? `${m.current_category || ""} · ${m.current_file || ""}` : (m.last_error || (isTh ? "ย้ายไฟล์เสร็จสมบูรณ์" : "Migration completed"));
+      const mbEl = document.getElementById("mig-mb");
+      if (mbEl) mbEl.textContent = `${((m.bytes_moved || 0) / 1048576).toFixed(2)} MB`;
+      const frEl = document.getElementById("mig-freed");
+      if (frEl) frEl.textContent = `${((m.bytes_freed || 0) / 1048576).toFixed(2)} MB`;
+      const flEl = document.getElementById("mig-failed");
+      if (flEl) flEl.textContent = String(m.failed || 0);
+      if (m.running) {
+        pollTimer = setTimeout(pollMigration, 1500);
+      } else {
+        if (migBtn) { migBtn.disabled = false; migBtn.textContent = isTh ? "ย้าย Media ทั้งหมดขึ้น NAS" : "Offload All to NAS"; }
+        loadCatalog();
+      }
+    } catch (_err) {
+      pollTimer = setTimeout(pollMigration, 3000);
     }
   }
 
@@ -549,18 +577,23 @@
     migBtn.addEventListener("click", async () => {
       migBtn.disabled = true;
       migBtn.textContent = isTh ? "กำลังเริ่มย้าย..." : "Starting...";
-      const fd = new FormData();
-      fd.append("csrf", csrf);
-      fd.append("only_unsynced", "0");
-      const r = await fetch("/api/nas/migrate", { method: "POST", body: fd });
-      const j = await r.json().catch(() => ({}));
-      if (j.ok || (j.status && j.status.running)) {
-        clearTimeout(pollTimer);
-        pollMigration();
-      } else {
+      try {
+        const fd = new FormData();
+        fd.append("csrf", csrf);
+        fd.append("only_unsynced", "0");
+        const r = await fetch("/api/nas/migrate", { method: "POST", body: fd });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && (j.ok || (j.status && j.status.running))) {
+          clearTimeout(pollTimer);
+          pollMigration();
+        } else {
+          migBtn.disabled = false;
+          migBtn.textContent = isTh ? "ย้าย Media ทั้งหมดขึ้น NAS" : "Offload All to NAS";
+          alert(j.message || "Error");
+        }
+      } catch (_err) {
         migBtn.disabled = false;
         migBtn.textContent = isTh ? "ย้าย Media ทั้งหมดขึ้น NAS" : "Offload All to NAS";
-        alert(j.message || "Error");
       }
     });
   }

@@ -27,6 +27,25 @@ def _safe_back(back: str, fallback: str) -> str:
     return fallback
 
 
+def _safe_float(val) -> float | None:
+    if val is None or val == "":
+        return None
+    try:
+        out = float(val)
+        return out if out == out else None  # guard NaN
+    except (TypeError, ValueError):
+        return None
+
+
+def _safe_int(val, default: int = 0) -> int:
+    if val is None or val == "":
+        return default
+    try:
+        return int(float(val))
+    except (TypeError, ValueError):
+        return default
+
+
 def _infer_gpu_tier(gpu_info: str, vram_total_mb: int) -> str:
     upper = (gpu_info or "").upper()
     if vram_total_mb >= 36000 or "A100" in upper:
@@ -38,6 +57,19 @@ def _infer_gpu_tier(gpu_info: str, vram_total_mb: int) -> str:
     if vram_total_mb > 0 or upper:
         return "GPU"
     return "CPU"
+
+
+def _infer_telemetry_tier(gpu_name: str, vram_total_gb: float) -> str:
+    upper = (gpu_name or "").upper()
+    if vram_total_gb >= 70 or ("A100" in upper and "80" in upper):
+        return "A100 80GB BF16"
+    if vram_total_gb >= 36 or "A100" in upper:
+        return "A100 40GB"
+    if vram_total_gb >= 30 and "5090" in upper:
+        return "RTX 5090 32GB"
+    if vram_total_gb >= 20 or "L4" in upper:
+        return "L4 24GB"
+    return ""
 
 
 @router.post("/studio/episodes/{episode_id}/cancel-render")
@@ -144,18 +176,22 @@ def episode_render_state(request: Request, episode_id: int):
 
         def _classify_substage(note_txt: str) -> tuple[str, int, str]:
             t = (note_txt or "").lower()
-            if any(k in t for k in ("ตัดต่อรวม", "ผสมเสียง", "master", "bgm", "subtitle", "ซับไตเติล")):
+            if any(k in t for k in ("ตัดต่อรวม", "ผสมเสียง", "master", "bgm", "subtitle", "ซับไตเติล", "ffmpeg_merge")):
                 return "mastering", 6, "ประกอบ & มิกซ์เสียง"
             if any(k in t for k in ("อัปสเกล", "upscale", "esrgan", "seedvr", "4k", "1080p")):
                 return "upscale", 5, "Upscale GPU"
             if any(k in t for k in ("lip-sync", "lipsync", "wav2lip", "latentsync", "musetalk", "codeformer", "ขยับปาก")):
                 return "lipsync", 4, "Lip-Sync + Face Restore"
-            if any(k in t for k in ("ช็อต", "shot", "wan", "tela", "ltx", "i2v", "วิดีโอ", "video", "gpu")):
+            if any(k in t for k in ("ช็อต", "shot", "wan", "tela", "ltx", "i2v", "วิดีโอ", "video")):
                 return "video_i2v", 3, "เจนวิดีโอ I2V"
             if any(k in t for k in ("storyboard", "keyframe", "เฟรม", "flux", "imagen")):
                 return "storyboard", 2, "เจน 3 เฟรม Storyboard"
-            if any(k in t for k in ("tts", "พากย์", "เสียง", "elevenlabs", "gemini")):
+            if any(k in t for k in ("tts", "พากย์", "เสียง", "elevenlabs", "gemini", "qwen3")):
                 return "tts", 1, "สังเคราะห์เสียงพากย์"
+            if step == "tts_audio":
+                return "tts", 1, "สังเคราะห์เสียงพากย์"
+            if step == "ffmpeg_merge":
+                return "mastering", 6, "ประกอบ & มิกซ์เสียง"
             return "video_i2v", 3, "กำลังประมวลผล"
 
         for s in scenes:
@@ -214,34 +250,99 @@ def episode_render_state(request: Request, episode_id: int):
                 rem_units = max(0.0, total_scenes - done_units)
                 eta_sec = int(rem_units * rate + 25)  # +25s for final mux/burn
 
-        # Pull cached live GPU telemetry (zero extra latency when cached!)
-        gpu_telemetry: dict = {}
-        try:
-            from app.services.compute_router import fetch_vast_status, parse_render_aspect_mode
-            from app.main import _get_user_secrets
+        # Pull cached live GPU telemetry (zero extra latency when cached; never crashes if offline/None!)
+        from app.services.compute_router import fetch_vast_status, parse_render_aspect_mode
 
-            secrets = _get_user_secrets(db, user.id)
-            gw_key = secrets.get("ai_gateway", "")
+        aspect_mode = parse_render_aspect_mode(job.celery_task_id if job else "")
+        gpu_telemetry: dict = {
+            "online": False,
+            "provider": "Offline",
+            "gpu_name": "",
+            "vram_total_gb": None,
+            "gpu_util_pct": None,
+            "gpu_temp_c": None,
+            "dph_usd": None,
+            "dph_thb": None,
+            "tier": "",
+            "aspect_mode": aspect_mode,
+        }
+        try:
+            gw_row = (
+                db.query(ApiKey)
+                .filter(ApiKey.user_id == user.id, ApiKey.provider == "ai_gateway")
+                .one_or_none()
+            )
+            gw_key = str(decrypt_secret(gw_row.encrypted_key) or "").strip() if gw_row is not None else ""
             if gw_key:
                 vst = fetch_vast_status(gw_key, force_refresh=False)
-                insts = vst.get("instances") or []
-                running_ins = next((i for i in insts if str(i.get("status") or "").lower() == "running"), insts[0] if insts else None)
-                vram_total = float((running_ins or {}).get("vram_gb") or 0.0)
-                gpu_name = str(vst.get("vast_gpu") or (running_ins or {}).get("gpu_name") or vst.get("colab_gpu") or "")
-                gpu_telemetry = {
-                    "online": bool(vst.get("vast_online") or vst.get("colab_online")),
-                    "provider": "Vast.ai" if vst.get("vast_online") else ("Colab Pro+" if vst.get("colab_online") else "Offline"),
-                    "gpu_name": gpu_name,
-                    "vram_total_gb": round(vram_total, 1) if vram_total else None,
-                    "gpu_util_pct": (running_ins or {}).get("gpu_util"),
-                    "gpu_temp_c": (running_ins or {}).get("gpu_temp"),
-                    "dph_usd": (running_ins or {}).get("dph_total"),
-                    "dph_thb": round(float((running_ins or {}).get("dph_total") or 0) * float(vst.get("usd_thb_rate") or 34.5), 1) if (running_ins or {}).get("dph_total") else None,
-                    "tier": "A100 80GB BF16" if vram_total >= 70 else ("A100 40GB" if vram_total >= 36 else ("L4 24GB" if vram_total >= 20 else "")),
-                    "aspect_mode": parse_render_aspect_mode(job.celery_task_id if job else ""),
-                }
+                if isinstance(vst, dict):
+                    vast_on = bool(vst.get("vast_online"))
+                    colab_on = bool(vst.get("colab_online"))
+                    insts = [i for i in (vst.get("instances") or []) if isinstance(i, dict)]
+                    running_ins = next(
+                        (i for i in insts if str(i.get("status") or "").lower() == "running"),
+                        (insts[0] if (vast_on and insts) else None),
+                    )
+                    ins = running_ins or {}
+                    online_node = next(
+                        (n for n in (vst.get("cluster_nodes") or []) if isinstance(n, dict) and n.get("online")),
+                        {},
+                    )
+                    vram_gb = _safe_float(ins.get("vram_gb"))
+                    if not vram_gb:
+                        gpu_ram_mb = _safe_float(ins.get("gpu_ram"))
+                        if gpu_ram_mb and gpu_ram_mb > 0:
+                            vram_gb = gpu_ram_mb / 1024.0
+                    if not vram_gb:
+                        n_mb = _safe_float(online_node.get("vram_total_mb")) or _safe_float(vst.get("vram_total_mb"))
+                        if n_mb and n_mb > 0:
+                            vram_gb = n_mb / 1024.0
+                    vram_total = float(vram_gb or 0.0)
+                    if vast_on:
+                        gpu_name = str(vst.get("vast_gpu") or ins.get("gpu_name") or "").strip()
+                    elif colab_on:
+                        gpu_name = str(vst.get("colab_gpu") or "").strip()
+                    else:
+                        gpu_name = str(vst.get("vast_gpu") or vst.get("colab_gpu") or ins.get("gpu_name") or "").strip()
+                    gpu_util = next(
+                        (
+                            v for v in (
+                                _safe_float(ins.get("gpu_util")) if running_ins else None,
+                                _safe_float(online_node.get("gpu_util_pct")),
+                                _safe_float(vst.get("gpu_util_pct")),
+                            )
+                            if v is not None
+                        ),
+                        None,
+                    )
+                    gpu_temp = next(
+                        (
+                            v for v in (
+                                _safe_float(ins.get("gpu_temp")) if running_ins else None,
+                                _safe_float(online_node.get("gpu_temp_c")),
+                                _safe_float(vst.get("gpu_temp_c")),
+                            )
+                            if v is not None
+                        ),
+                        None,
+                    )
+                    dph_usd = _safe_float(ins.get("dph_total")) if running_ins else None
+                    fx_rate = _safe_float(vst.get("usd_thb_rate")) or 34.5
+                    dph_thb = round(dph_usd * fx_rate, 1) if (dph_usd is not None and dph_usd > 0) else None
+                    gpu_telemetry = {
+                        "online": bool(vast_on or colab_on),
+                        "provider": "Vast.ai" if vast_on else ("Colab Pro+" if colab_on else "Offline"),
+                        "gpu_name": gpu_name,
+                        "vram_total_gb": round(vram_total, 1) if vram_total > 0 else None,
+                        "gpu_util_pct": round(gpu_util, 1) if gpu_util is not None else None,
+                        "gpu_temp_c": round(gpu_temp, 1) if gpu_temp is not None else None,
+                        "dph_usd": round(dph_usd, 3) if dph_usd is not None else None,
+                        "dph_thb": dph_thb,
+                        "tier": _infer_telemetry_tier(gpu_name, vram_total),
+                        "aspect_mode": aspect_mode,
+                    }
         except Exception:
-            gpu_telemetry = {}
+            pass
 
         # Prioritize active -> failed -> latest completed (never drown the user in pending "Fresh Render" rows!)
         prioritized_notes: list[dict] = []
@@ -336,8 +437,8 @@ def colab_live_status(request: Request):
                         body = {}
                     online = bool(body.get("online"))
                     gpu_info = str(body.get("gpu_info") or "")
-                    vram_used = int(body.get("vram_used_mb") or 0)
-                    vram_total = int(body.get("vram_total_mb") or 0)
+                    vram_used = _safe_int(body.get("vram_used_mb"), 0)
+                    vram_total = _safe_int(body.get("vram_total_mb"), 0)
                     gpu_tier = str(body.get("gpu_tier") or "").strip() or (
                         _infer_gpu_tier(gpu_info, vram_total) if online else ""
                     )
@@ -356,6 +457,8 @@ def colab_live_status(request: Request):
                 pass
             try:
                 vast = fetch_vast_status(secret)
+                if not isinstance(vast, dict):
+                    vast = {}
                 vast_online = bool(vast.get("vast_online"))
                 vast_gpu = str(vast.get("vast_gpu") or "")
                 vast_node = str(vast.get("vast_node") or "")
@@ -901,7 +1004,7 @@ def queue_retry_job(request: Request, job_id: int, csrf: str = Form("")):
             flash(request, "ตอนนี้ยังไม่มีฉากที่อนุมัติ กรุณาเข้าหน้าตอนเพื่ออนุมัติก่อน", "warn")
             return RedirectResponse("/queue", status_code=303)
         task_mode = job.celery_task_id or "colab-gpu:tela_h3_ref2va@split"
-        is_loc = task_mode == "local-preview"
+        is_loc = task_mode.startswith("local-preview")
         msg = _queue_episode(db, user, job.episode, None, local_only=is_loc, task_mode=None if is_loc else task_mode)
         if msg:
             flash(request, msg, "warn")

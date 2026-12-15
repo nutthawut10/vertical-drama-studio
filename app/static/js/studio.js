@@ -190,14 +190,29 @@
         const telWrap = document.getElementById("progress-telemetry");
         if (telWrap && state && state.gpu_telemetry) {
           const gt = state.gpu_telemetry;
-          const hasInfo = Boolean(gt.gpu_name || gt.tier || typeof state.sec_per_scene === "number");
+          const hasGpuLabel = Boolean(gt.gpu_name || gt.tier);
+          const hasInfo = Boolean(
+            hasGpuLabel ||
+            typeof state.sec_per_scene === "number" ||
+            typeof gt.gpu_util_pct === "number" ||
+            (activeNow && gt.aspect_mode)
+          );
           telWrap.hidden = !hasInfo;
           const gEl = document.getElementById("prog-tel-gpu");
-          if (gEl && (gt.gpu_name || gt.tier)) {
-            const vramTxt = gt.vram_total_gb ? ` ${gt.vram_total_gb}GB` : "";
-            const fmtTxt = gt.aspect_mode ? ` · ${gt.aspect_mode}` : "";
-            gEl.textContent = `${gt.provider || "GPU"}: ${gt.tier || gt.gpu_name}${!gt.tier ? vramTxt : ""}${fmtTxt}`;
-            gEl.classList.toggle("is-online", Boolean(gt.online));
+          if (gEl) {
+            if (hasGpuLabel) {
+              const vramTxt = gt.vram_total_gb ? ` ${gt.vram_total_gb}GB` : "";
+              const fmtTxt = gt.aspect_mode ? ` · ${gt.aspect_mode}` : "";
+              gEl.textContent = `${gt.provider || "GPU"}: ${gt.tier || gt.gpu_name}${!gt.tier ? vramTxt : ""}${fmtTxt}`;
+              gEl.classList.toggle("is-online", Boolean(gt.online));
+              gEl.hidden = false;
+            } else if (activeNow && gt.aspect_mode) {
+              gEl.textContent = `${gt.provider || "GPU"} · ${gt.aspect_mode}`;
+              gEl.classList.toggle("is-online", Boolean(gt.online));
+              gEl.hidden = false;
+            } else {
+              gEl.hidden = true;
+            }
           }
           const uWrap = document.getElementById("prog-tel-util");
           const uVal = document.getElementById("prog-tel-util-val");
@@ -873,7 +888,8 @@
 
   if (previewVideo) {
     document.addEventListener("keydown", (event) => {
-      if (modalOpen || event.ctrlKey || event.metaKey || event.altKey) return;
+      const lb = document.getElementById("ds-lightbox");
+      if (modalOpen || (lb && !lb.hidden) || event.ctrlKey || event.metaKey || event.altKey) return;
       const el = document.activeElement;
       if (
         el &&
@@ -1055,6 +1071,9 @@
   });
 
   /* ── Multi-Frame Storyboard Generator & Strip (.btn-gen-storyboard-img) ── */
+  const escHtml = (s) =>
+    String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
   function renderSbStrip(sid, frames) {
     const strip = document.getElementById(`sb-strip-${sid}`);
     if (!strip) return;
@@ -1066,18 +1085,21 @@
     const isTh = document.documentElement.lang === "th";
     strip.style.display = "grid";
     strip.innerHTML = frames.map((fr) => {
-      const lbl = isTh ? (fr.label_th || `เฟรม ${fr.slot}`) : (fr.label_en || `Frame ${fr.slot}`);
-      const heroCtrl = fr.slot > 1
-        ? `<button type="button" class="btn-ios-quiet btn-small btn-sb-primary" data-slot="${fr.slot}" style="font-size:10.5px;padding:3px 7px">${isTh ? "ตั้งเป็นหลัก" : "Set Hero"}</button>`
+      const lbl = escHtml(isTh ? (fr.label_th || `เฟรม ${fr.slot}`) : (fr.label_en || `Frame ${fr.slot}`));
+      const thumbUrl = escHtml(fr.thumb_url || fr.url || "");
+      const fullUrl = escHtml(fr.url || "");
+      const slotNum = Number(fr.slot) || 1;
+      const heroCtrl = slotNum > 1
+        ? `<button type="button" class="btn-ios-quiet btn-small btn-sb-primary" data-slot="${slotNum}" style="font-size:10.5px;padding:3px 7px">${isTh ? "ตั้งเป็นหลัก" : "Set Hero"}</button>`
         : `<span class="tiny" style="color:var(--ios-green);font-weight:600">${isTh ? "เฟรมหลัก" : "Hero"}</span>`;
       return `
         <div class="sc-sb-card">
           <div class="sc-sb-thumb-wrap">
-            <img src="${fr.thumb_url || fr.url}" data-zoom-src="${fr.url}" data-zoomable alt="${lbl}" loading="lazy" decoding="async">
+            <img src="${thumbUrl}" data-zoom-src="${fullUrl}" data-zoomable alt="${lbl}" loading="lazy" decoding="async">
             <span class="sc-sb-badge">${lbl}</span>
           </div>
           <div class="sc-sb-actions">
-            <button type="button" class="btn-ios-quiet btn-small btn-sb-regen" data-slot="${fr.slot}" style="font-size:10.5px;padding:3px 7px">${isTh ? "เจนซ้ำ" : "Regen"}</button>
+            <button type="button" class="btn-ios-quiet btn-small btn-sb-regen" data-slot="${slotNum}" style="font-size:10.5px;padding:3px 7px">${isTh ? "เจนซ้ำ" : "Regen"}</button>
             ${heroCtrl}
           </div>
         </div>`;
@@ -1165,10 +1187,14 @@
         fd.append("slot", primBtn.dataset.slot || "2");
         const res = await fetch(strip.dataset.primaryUrl, { method: "POST", body: fd, credentials: "same-origin" });
         const data = await res.json().catch(() => ({}));
-        if (data.ok && data.frames) {
+        if (res.ok && data.ok && data.frames) {
           renderSbStrip(sid, data.frames);
           if (meta) meta.textContent = "สลับเฟรมหลักแล้ว";
+        } else if (meta) {
+          meta.textContent = `ไม่สำเร็จ: ${data.error || "สลับเฟรมหลักไม่สำเร็จ"}`;
         }
+      } catch (_err) {
+        if (meta) meta.textContent = "เชื่อมต่อไม่สำเร็จ";
       } finally {
         primBtn.disabled = false;
       }

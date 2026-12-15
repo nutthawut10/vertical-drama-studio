@@ -44,6 +44,18 @@ def end(job_id: int) -> None:
         _current_job.set(None)
 
 
+def attach_thread(job_id: int) -> contextvars.Token:
+    """Bind a worker thread (e.g. ThreadPoolExecutor) to an active job so subprocesses are killable."""
+    return _current_job.set(job_id)
+
+
+def detach_thread(token: contextvars.Token) -> None:
+    try:
+        _current_job.reset(token)
+    except Exception:
+        _current_job.set(None)
+
+
 def current_job_id() -> int | None:
     return _current_job.get()
 

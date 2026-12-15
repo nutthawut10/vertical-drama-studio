@@ -491,13 +491,19 @@ def _generate_single_shot(
             detail = str((submitted.json() or {}).get("detail") or "")
         except Exception:
             pass
-        return False, f"Colab Video Node ออฟไลน์ ({detail or 'กำลังปลุกเครื่อง'})", "", True
+        bk_label = {"vast": "Vast.ai GPU Node", "colab": "Colab Video Node"}.get(
+            str(payload.get("target_backend") or ""), "GPU Video Node"
+        )
+        return False, f"{bk_label} ออฟไลน์ ({detail or 'กำลังปลุกเครื่อง'})", "", True
     if submitted.status_code in {400, 401, 403, 404}:
         return False, f"AI Gateway ปฏิเสธคำขอ ({submitted.status_code})", "", False
     if submitted.status_code >= 400:
         return False, f"AI Gateway ตอบ {submitted.status_code}", "", True
 
-    job = submitted.json() if submitted.content else {}
+    try:
+        job = submitted.json() if submitted.content else {}
+    except ValueError:
+        return False, "AI Gateway ตอบกลับรูปแบบไม่ถูกต้อง (non-JSON)", "", True
     job_id = str(job.get("id") or "")
     polling_url = str(job.get("polling_url") or "")
     if polling_url.startswith("/"):
@@ -521,7 +527,10 @@ def _generate_single_shot(
             return False, f"AI Gateway ปฏิเสธการติดตามงาน ({polled.status_code})", job_id, False
         if polled.status_code >= 400:
             continue
-        body = polled.json() if polled.content else {}
+        try:
+            body = polled.json() if polled.content else {}
+        except ValueError:
+            continue
         status = str(body.get("status") or "")
         if status in {"failed", "cancelled", "expired"}:
             err = str(body.get("error") or status)[:140]
@@ -546,11 +555,12 @@ def _generate_single_shot(
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(dl.content)
         dur = body.get("duration_s")
-        node = body.get("node_name") or "colab-video-ads"
+        node = body.get("node_name") or "gpu-video-node"
         mode_tag = "I2V" if body.get("mode") == "i2v" else "T2V"
         return True, f"{node} [{mode_tag}] ({dur or duration_sec}s)", job_id, False
 
-    return False, f"รอผลจาก Colab GPU เกินเวลา ({max_wait_sec // 60} นาที)", job_id, False
+    cancel_gateway_job(job_id, api_key=api_key, origin=origin)
+    return False, f"รอผลจาก GPU Node เกินเวลา ({max_wait_sec // 60} นาที)", job_id, False
 
 
 def _shot_manifest_hash(
@@ -631,10 +641,11 @@ def try_generate_colab_video(
     steps = int(num_steps if num_steps is not None else preset["steps"])
     # For Tela MiniMax-H3 Ref2VA (--ref <Picture 1>), prefer the clean user-prepared character portrait
     # over a multi-person Stage-1 storyboard frame so face identity stays 100% locked.
+    valid_keyframes = [p for p in (shot_keyframes or []) if p is not None and p.is_file()]
     primary_ref_path = (
         character_portrait_path
         if (quality == "tela_h3_ref2va" and character_portrait_path is not None and character_portrait_path.is_file())
-        else reference_image_path
+        else (reference_image_path if (reference_image_path is not None and reference_image_path.is_file()) else (valid_keyframes[0] if valid_keyframes else None))
     )
     ref_b64 = _encode_reference_image(primary_ref_path, aspect_ratio=aspect_ratio)
     is_i2v = bool(ref_b64)
@@ -680,6 +691,7 @@ def try_generate_colab_video(
             on_progress(f"กำลังเรนเดอร์ฉาก ({steps} steps · {'I2V' if is_i2v else 'T2V'})")
         raw_tmp = destination.with_suffix(".raw.mp4")
         ok, info, job_id, retryable = False, "", "", True
+        eff_backend = target_backend
         for attempt in range(max(1, retries)):
             ok, info, job_id, retryable = _generate_single_shot(
                 api_key=api_key,
@@ -695,7 +707,7 @@ def try_generate_colab_video(
                 poll_interval_sec=poll_interval_sec,
                 reference_image_b64=ref_b64,
                 quality=quality,
-                target_backend=target_backend,
+                target_backend=eff_backend,
                 video_model=video_model,
                 keyframe_engine=keyframe_engine,
                 lipsync_engine=lipsync_engine,
@@ -705,6 +717,8 @@ def try_generate_colab_video(
             )
             if ok or not retryable:
                 break
+            if eff_backend == "split" and "ออฟไลน์" in info:
+                eff_backend = "auto"
             if attempt + 1 < retries and _sleep_interruptible(min(30, 5 * (2 ** attempt)), cancel_check):
                 raise JobCancelled("ยกเลิกโดยผู้ใช้")
         if not ok:
@@ -732,10 +746,18 @@ def try_generate_colab_video(
     succeeded_all = False
     try:
         shot_angles = _GLAM_SHOT_ANGLES if glam_scene else _SHOT_ANGLES
+        n_shots = len(shot_durations)
+        n_kfs = len(valid_keyframes)
         for idx, dur in enumerate(shot_durations):
             if _is_cancelled(cancel_check):
                 raise JobCancelled("ยกเลิกโดยผู้ใช้")
             angle = shot_angles[idx % len(shot_angles)]
+            if aspect_ratio == "16:9":
+                angle = (
+                    angle.replace("upright level-horizon vertical 9:16", "widescreen horizontal 16:9 level-horizon")
+                    .replace("vertical 9:16", "widescreen 16:9")
+                    .replace("upright level-horizon", "widescreen horizontal 16:9 level-horizon")
+                )
             beat = str(shot_plan[idx]).strip() if (shot_plan and idx < len(shot_plan) and str(shot_plan[idx]).strip()) else ""
             frame_orient = "Widescreen 16:9 cinema framing" if aspect_ratio == "16:9" else "Upright vertical framing"
             if beat:
@@ -745,15 +767,41 @@ def try_generate_colab_video(
             shot_seed = (base_seed + idx * 17) & 0x7FFFFFFF
             shot_raw = work_dir / f"shot_{idx + 1:02d}_raw.mp4"
             shot_up = work_dir / f"shot_{idx + 1:02d}.mp4"
+
+            # Resolve dedicated Multi-Frame Storyboard keyframe BEFORE computing checkpoint hash
+            # so Frame 1 -> Shot 1, Frame 2 -> Shot 2, Frame 3 -> Shot 3 are never bypassed by stale cache!
+            shot_ref_b64 = ref_b64
+            sb_used = False
+            sb_slot_num = 0
+            if n_kfs > 0 and quality != "tela_h3_ref2va":
+                if n_shots <= n_kfs:
+                    kf_idx = idx
+                elif idx == 0:
+                    kf_idx = 0
+                elif idx == n_shots - 1:
+                    kf_idx = n_kfs - 1
+                else:
+                    # Distribute middle shots across middle keyframes without jumping back to Frame 1
+                    kf_idx = min(n_kfs - 1, max(1, int(round(idx * (n_kfs - 1) / max(1, n_shots - 1)))))
+                kf_p = valid_keyframes[kf_idx]
+                kf_b64 = _encode_reference_image(kf_p, aspect_ratio=aspect_ratio)
+                if kf_b64:
+                    shot_ref_b64 = kf_b64
+                    sb_used = True
+                    sb_slot_num = kf_idx + 1
+
+            shot_is_i2v = bool(shot_ref_b64)
+            shot_guidance = float(preset["i2v_guidance_scale"] if shot_is_i2v else preset["guidance_scale"])
+            shot_ref_sig = hashlib.sha256(shot_ref_b64[:4096].encode("ascii")).hexdigest()[:10] if shot_ref_b64 else "noref"
             sig = _shot_manifest_hash(
                 shot_prompt,
                 dur,
                 steps,
-                guidance,
+                shot_guidance,
                 shot_seed,
-                is_i2v,
+                shot_is_i2v,
                 aspect_ratio,
-                ref_sig=ref_sig,
+                ref_sig=shot_ref_sig,
                 quality=quality,
                 video_model=video_model,
             )
@@ -764,37 +812,29 @@ def try_generate_colab_video(
                 shot_paths.append(shot_up)
                 job_ids.append("cached")
                 if on_progress:
-                    on_progress(f"ใช้ช็อต {idx + 1}/{len(shot_durations)} เดิม (checkpoint)")
+                    on_progress(f"ใช้ช็อต {idx + 1}/{n_shots} เดิม (checkpoint)")
                 continue
 
-            shot_ref_b64 = ref_b64
             chained = False
-            sb_used = False
-            # If user prepared Multi-Frame Storyboards (Shot 1 / Shot 2 / Shot 3), anchor each shot
-            # to its dedicated storyboard keyframe on I2V/FL2VA models!
-            if shot_keyframes and idx < len(shot_keyframes) and quality != "tela_h3_ref2va":
-                kf_p = shot_keyframes[idx]
-                if kf_p is not None and kf_p.is_file():
-                    kf_b64 = _encode_reference_image(kf_p, aspect_ratio=aspect_ratio)
-                    if kf_b64:
-                        shot_ref_b64 = kf_b64
-                        sb_used = True
             # Anchor every shot to the crisp original Stage-1 keyframe / character ref to prevent
             # exponential I2V face/background melt across shots! Only chain frames when explicitly
             # requested on FL2VA (first-last frame video model) and no dedicated storyboard frame exists.
             allow_chain = bool(chain_frames) and quality == "tela_h3_fl2va" and not sb_used
             if allow_chain and shot_paths:
                 last_png = work_dir / f"shot_{idx:02d}_last.png"
-                anchor_luma, _ = image_luma_stats(reference_image_path)
+                anchor_luma, _ = image_luma_stats(primary_ref_path)
                 if extract_last_frame(shot_paths[-1], last_png, ref_luma=anchor_luma):
                     chained_b64 = _encode_reference_image(last_png, aspect_ratio=aspect_ratio)
                     if chained_b64:
                         shot_ref_b64 = chained_b64
+                        shot_is_i2v = True
+                        shot_guidance = float(preset["i2v_guidance_scale"])
                         chained = True
-            mode_label = f"I2V-SB{idx + 1}" if sb_used else ("I2V-chain" if chained else ("I2V" if shot_ref_b64 else "T2V"))
+            mode_label = f"I2V-SB{sb_slot_num}" if sb_used else ("I2V-chain" if chained else ("I2V" if shot_ref_b64 else "T2V"))
             if on_progress:
-                on_progress(f"กำลังเรนเดอร์ช็อต {idx + 1}/{len(shot_durations)} ({steps} steps · {mode_label})")
+                on_progress(f"กำลังเรนเดอร์ช็อต {idx + 1}/{n_shots} ({steps} steps · {mode_label})")
             ok, info, job_id, retryable = False, "", "", True
+            eff_shot_backend = target_backend
             for attempt in range(max(1, retries)):
                 ok, info, job_id, retryable = _generate_single_shot(
                     api_key=api_key,
@@ -803,7 +843,7 @@ def try_generate_colab_video(
                     destination=shot_raw,
                     aspect_ratio=aspect_ratio,
                     num_steps=steps,
-                    guidance_scale=guidance,
+                    guidance_scale=shot_guidance,
                     seed=shot_seed,
                     origin=origin,
                     max_wait_sec=max_wait_sec,
@@ -811,7 +851,7 @@ def try_generate_colab_video(
                     reference_image_b64=shot_ref_b64,
                     quality=quality,
                     cancel_check=cancel_check,
-                    target_backend=target_backend,
+                    target_backend=eff_shot_backend,
                     video_model=video_model,
                     keyframe_engine=keyframe_engine,
                     lipsync_engine=lipsync_engine,
@@ -820,6 +860,8 @@ def try_generate_colab_video(
                 )
                 if ok or not retryable:
                     break
+                if eff_shot_backend == "split" and "ออฟไลน์" in info:
+                    eff_shot_backend = "auto"
                 if attempt + 1 < retries and _sleep_interruptible(min(30, 5 * (2 ** attempt)), cancel_check):
                     raise JobCancelled("ยกเลิกโดยผู้ใช้")
             if not ok:

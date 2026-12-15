@@ -2418,6 +2418,7 @@ html, body {
   }
   .sh-quality-sel {
     width: 100% !important;
+    max-width: 100% !important;
     min-height: 36px;
     font-size: 12.5px;
   }
@@ -3583,6 +3584,7 @@ img[data-zoomable] {
   top: calc(100% + 6px);
   z-index: 40;
   min-width: 210px;
+  max-width: calc(100vw - 32px);
   padding: 6px !important;
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
 }
@@ -3932,6 +3934,11 @@ img[data-zoomable] {
 }
 
 
+/* Ensure HTML hidden attribute always wins over flex/grid display rules */
+[hidden] {
+  display: none !important;
+}
+
 /* Detailed A100 Telemetry & 6-Stage Sub-Pipeline Progress Bar */
 .prog-telemetry {
   display: flex;
@@ -3954,6 +3961,10 @@ img[data-zoomable] {
 .prog-tel-pill.is-online {
   background: rgba(34, 197, 94, 0.14);
   color: #15803d;
+}
+html[data-theme="dark"] .prog-tel-pill.is-online {
+  background: rgba(34, 197, 94, 0.2);
+  color: #4ade80;
 }
 .prog-util-bar {
   display: inline-block;
@@ -3989,8 +4000,17 @@ img[data-zoomable] {
   background: rgba(34, 197, 94, 0.14);
   color: #15803d;
 }
+html[data-theme="dark"] .prog-sub.is-done {
+  background: rgba(34, 197, 94, 0.2);
+  color: #4ade80;
+}
 .prog-sub.is-active {
   background: rgba(37, 99, 235, 0.14);
   color: #1d4ed8;
   border-color: rgba(37, 99, 235, 0.35);
+}
+html[data-theme="dark"] .prog-sub.is-active {
+  background: rgba(59, 130, 246, 0.22);
+  color: #60a5fa;
+  border-color: rgba(96, 165, 250, 0.45);
 }

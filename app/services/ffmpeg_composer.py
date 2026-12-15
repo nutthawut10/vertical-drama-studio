@@ -73,28 +73,37 @@ def render_animatic(
     title: str,
     speaker: str,
     dialogue: str,
+    aspect_ratio: str = "9:16",
 ) -> None:
     from PIL import Image, ImageDraw, ImageFont
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     card = destination.with_suffix(".png")
-    image = Image.new("RGB", (720, 1280), "#141820")
+    is_wide = str(aspect_ratio or "9:16").strip() == "16:9"
+    w, h = (1280, 720) if is_wide else (720, 1280)
+    image = Image.new("RGB", (w, h), "#141820")
     draw = ImageDraw.Draw(image)
     font_path = _primary_ttf_path()
     title_font = ImageFont.truetype(str(font_path), 28) if font_path.exists() else ImageFont.load_default()
     name_font = ImageFont.truetype(str(font_path), 36) if font_path.exists() else ImageFont.load_default()
-    body_font = ImageFont.truetype(str(font_path), 42) if font_path.exists() else ImageFont.load_default()
-    draw.rounded_rectangle((48, 220, 672, 980), radius=28, fill="#1C1C1E")
-    draw.text((64, 80), f"ฉาก {scene_order}", font=title_font, fill="#8E8E93")
-    draw.text((64, 124), (title or "Vertical Drama")[:28], font=name_font, fill="#F2F2F7")
+    body_font = ImageFont.truetype(str(font_path), 40 if is_wide else 42) if font_path.exists() else ImageFont.load_default()
+    if is_wide:
+        draw.rounded_rectangle((64, 150, w - 64, h - 64), radius=24, fill="#1C1C1E")
+        draw.text((72, 42), f"ฉาก {scene_order}", font=title_font, fill="#8E8E93")
+        draw.text((72, 82), (title or "Cinema Drama")[:46], font=name_font, fill="#F2F2F7")
+    else:
+        draw.rounded_rectangle((48, 220, 672, 980), radius=28, fill="#1C1C1E")
+        draw.text((64, 80), f"ฉาก {scene_order}", font=title_font, fill="#8E8E93")
+        draw.text((64, 124), (title or "Vertical Drama")[:28], font=name_font, fill="#F2F2F7")
     spoken = (dialogue or "").strip()
     if ":" in spoken:
         spoken = spoken.split(":", 1)[1].strip()
-    y = 280
-    for line in _wrap(draw, spoken or "…", body_font, 560):
-        draw.text((72, y), line, font=body_font, fill="#FFFFFF")
-        y += 58
-    draw.text((72, 900), speaker or "", font=name_font, fill="#007AFF")
+    y = 195 if is_wide else 280
+    wrap_w = (w - 190) if is_wide else 560
+    for line in _wrap(draw, spoken or "…", body_font, wrap_w):
+        draw.text((92 if is_wide else 72, y), line, font=body_font, fill="#FFFFFF")
+        y += 54 if is_wide else 58
+    draw.text((92 if is_wide else 72, h - 120 if is_wide else 900), speaker or "", font=name_font, fill="#007AFF")
     image.save(card, "PNG")
     try:
         _run(
@@ -767,13 +776,34 @@ def burn_master(
         for index, clip in enumerate(clips):
             out = work / f"{index + 1:02d}.mp4"
             audio_ok = has_audio(clip)
+            src_w, src_h = probe_dimensions(clip)
+            orient_mismatch = (
+                src_w > 0
+                and src_h > 0
+                and ((src_w < src_h and width > height) or (src_w > src_h and height > width))
+            )
             args = [ffmpeg_path(), "-y", "-i", str(clip)]
             if not audio_ok:
                 # every segment must carry an audio track, otherwise the concat step drops/desyncs sound
                 args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
+            if orient_mismatch:
+                # Dual-format safety: blurred cinema pillarbox/letterbox preserves full actor framing (never chops faces!)
+                fc_seg = (
+                    f"[0:v]split[bg][fg];"
+                    f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},boxblur=20:5,eq=brightness=-0.12[bgb];"
+                    f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease[fgs];"
+                    f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2,fps=30,setsar=1,{cinema_grade}[vseg]"
+                )
+                args += [
+                    "-filter_complex", fc_seg,
+                    "-map", "[vseg]", "-map", "0:a:0" if audio_ok else "1:a:0",
+                ]
+            else:
+                args += [
+                    "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,setsar=1,{cinema_grade}",
+                    "-map", "0:v:0", "-map", "0:a:0" if audio_ok else "1:a:0",
+                ]
             args += [
-                "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,setsar=1,{cinema_grade}",
-                "-map", "0:v:0", "-map", "0:a:0" if audio_ok else "1:a:0",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
             ]
@@ -929,11 +959,12 @@ def burn_master(
         shutil.rmtree(work, ignore_errors=True)
 
 
-def export_ratios(master_9_16: Path, out_4_5: Path, out_16_9: Path) -> None:
-    burn_from_existing = [
-        (out_4_5, (1080, 1350)),
-        (out_16_9, (1920, 1080)),
-    ]
+def export_ratios(master_9_16: Path, out_4_5: Path | None, out_16_9: Path | None = None) -> None:
+    burn_from_existing: list[tuple[Path, tuple[int, int]]] = []
+    if out_4_5 is not None:
+        burn_from_existing.append((out_4_5, (1080, 1350)))
+    if out_16_9 is not None:
+        burn_from_existing.append((out_16_9, (1920, 1080)))
     for dest, (width, height) in burn_from_existing:
         dest.parent.mkdir(parents=True, exist_ok=True)
         if width > height:
@@ -968,6 +999,37 @@ def export_ratios(master_9_16: Path, out_4_5: Path, out_16_9: Path) -> None:
                 str(dest),
             ]
         )
+
+
+def probe_dimensions(path: Path) -> tuple[int, int]:
+    """อ่านความกว้าง x ความสูงของวิดีโอด้วย ffprobe (คืน (0, 0) หากอ่านไม่ได้)."""
+    ffprobe = shutil.which("ffprobe") or "ffprobe"
+    try:
+        out = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "csv=s=x:p=0",
+                str(path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        raw = (out.stdout or "").strip().splitlines()[0]
+        parts = raw.split("x")
+        if len(parts) == 2:
+            return int(parts[0]), int(parts[1])
+    except Exception:
+        pass
+    return 0, 0
 
 
 def probe_duration(path: Path) -> float:

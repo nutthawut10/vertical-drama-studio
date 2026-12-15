@@ -1563,7 +1563,7 @@ def _ensure_character_sheet(character: SeriesCharacter) -> str:
     # Prefer the character's real photorealistic front portrait from the 26-slot ref pack (local or NAS!)
     refs = list_character_refs(character.series_id, character.id)
     if refs:
-        pick = refs.get("front") or next(iter(refs.values()))
+        pick = refs.get("front_neutral") or refs.get("front") or next(iter(refs.values()))
         rel_ref = str(pick.get("rel") or "").strip()
         if not rel_ref and pick.get("url"):
             u = str(pick["url"]).split("?", 1)[0]
@@ -3174,7 +3174,8 @@ def public_media(request: Request, exp: int, sig: str, rel_path: str):
     if root not in target.parents and target != root:
         return JSONResponse({"error": "path"}, status_code=404)
     if not target.is_file():
-        return JSONResponse({"error": "missing"}, status_code=404)
+        if not nas_download_file(rel_path, target):
+            return JSONResponse({"error": "missing"}, status_code=404)
     return _range_file_response(request, target, cache_control="public, max-age=3600")
 
 
@@ -3632,9 +3633,14 @@ def _ensure_webp_thumbnail(source: Path, rel_path: str, width: int) -> Path | No
             if w0 > width:
                 h1 = max(1, int(round(h0 * (width / float(w0)))))
                 im = im.resize((width, h1), Image.Resampling.LANCZOS)
-            tmp = thumb.with_suffix(".tmp.webp")
-            im.save(tmp, format="WEBP", quality=82, method=4)
-            tmp.replace(thumb)
+            import os
+            tmp = thumb.with_name(f"{thumb.stem}.{os.getpid()}.{threading.get_ident()}.tmp.webp")
+            try:
+                im.save(tmp, format="WEBP", quality=82, method=4)
+                tmp.replace(thumb)
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
             return thumb
     except Exception:
         return None
@@ -3757,20 +3763,28 @@ def media(request: Request, rel_path: str, w: int = 0):
 
         cc = "private, max-age=604800, immutable" if request.query_params.get("v") else "private, max-age=3600"
 
-        # Fast-path WebP thumbnailing: serve from .thumb_cache without hitting NAS if already generated!
+        clean_rel = target.relative_to(root).as_posix()
+        # Fast-path WebP thumbnailing: serve from .thumb_cache without hitting NAS if still fresh!
         req_w = 0
         if w and target.suffix.lower() in _THUMB_ALLOWED_EXT:
             req_w = max(160, min(960, int(w)))
-            cached_thumb = _webp_thumb_path(rel_path, req_w)
-            if cached_thumb.is_file() and (not target.is_file() or cached_thumb.stat().st_mtime >= target.stat().st_mtime):
-                return _range_file_response(request, cached_thumb, cache_control=cc)
+            cached_thumb = _webp_thumb_path(clean_rel, req_w)
+            if cached_thumb.is_file():
+                thumb_mtime = cached_thumb.stat().st_mtime
+                if target.is_file():
+                    if thumb_mtime >= target.stat().st_mtime:
+                        return _range_file_response(request, cached_thumb, cache_control=cc)
+                else:
+                    nas_entry = nas_has_file(clean_rel)
+                    if nas_entry and thumb_mtime >= float(nas_entry.get("mtime") or 0):
+                        return _range_file_response(request, cached_thumb, cache_control=cc)
 
         if not target.is_file():
-            if not nas_download_file(rel_path, target):
+            if not nas_download_file(clean_rel, target):
                 return JSONResponse({"error": "missing"}, status_code=404)
 
         if req_w:
-            thumb = _ensure_webp_thumbnail(target, rel_path, req_w)
+            thumb = _ensure_webp_thumbnail(target, clean_rel, req_w)
             if thumb is not None and thumb.is_file():
                 return _range_file_response(request, thumb, cache_control=cc)
 

@@ -39,7 +39,20 @@ def resolve_image_route(image_target: str | None) -> tuple[str, str, str, str]:
 
 
 def _encode_ref_portrait(ref_path: Path | None) -> str:
-    if ref_path is None or not ref_path.is_file():
+    if ref_path is None:
+        return ""
+    if not ref_path.is_file():
+        # Auto-fetch offloaded reference portrait/storyboard from NAS when keep_local=False
+        try:
+            from app.services.nas_storage import ensure_local_file
+
+            rel = ref_path.resolve().relative_to(settings.storage_path.resolve()).as_posix()
+            fetched = ensure_local_file(rel, ref_path)
+            if fetched is not None:
+                ref_path = fetched
+        except Exception:
+            pass
+    if not ref_path.is_file():
         return ""
     try:
         from PIL import Image, ImageOps
@@ -238,12 +251,17 @@ def generate_storyboard_image(
     glam_scene = is_luxury_glam_scene(clean_prompt)
     clean_prompt = strip_ai_gloss(clean_prompt, dark_scene=dark_scene, glam_scene=glam_scene) or clean_prompt
     low_prompt = clean_prompt.lower()
+    aspect_phrase = (
+        "widescreen horizontal 16:9 cinema"
+        if aspect_ratio == "16:9"
+        else ("square 1:1" if aspect_ratio == "1:1" else "upright vertical 9:16")
+    )
     if "zero plastic skin" not in low_prompt and "raw candid 35mm" not in low_prompt and "luminous glass-skin" not in low_prompt:
         if glam_scene and dark_scene:
             clean_prompt = (
                 f"{clean_prompt.rstrip('. ')}. High-fashion C-Drama / K-Drama luxury night editorial still, "
                 "motivated practical low-key warm amber rim lighting with clean natural shadows, luminous glass-skin "
-                "East/Southeast Asian idol-actor beauty, 85mm f/1.4 soft creamy bokeh, upright vertical 9:16, "
+                f"East/Southeast Asian idol-actor beauty, 85mm f/1.4 soft creamy bokeh, {aspect_phrase}, "
                 "zero plastic skin, no text, no watermark."
             )
         elif glam_scene:
@@ -251,7 +269,7 @@ def generate_storyboard_image(
                 f"{clean_prompt.rstrip('. ')}. High-fashion C-Drama / K-Drama luxury editorial live-action still, "
                 "warm golden-hour teakwood and marble luxury interior lighting, luminous glass-skin East/Southeast Asian "
                 "idol-actor beauty, glossy hair, 85mm f/1.4 soft creamy bokeh, subtle warm amber highlight glow, "
-                "upright vertical 9:16, zero plastic skin, no text, no watermark."
+                f"{aspect_phrase}, zero plastic skin, no text, no watermark."
             )
         elif dark_scene:
             clean_prompt = (
@@ -462,21 +480,34 @@ def list_scene_storyboard_frames(series_id: int, episode_id: int, scene_id: int)
 
 def resolve_scene_storyboard_paths(series_id: int, episode_id: int, scene_id: int) -> list[Path]:
     """Ensure available storyboard keyframes (slots 1..3) exist locally (fetching from NAS if needed) for I2V."""
-    from app.services.nas_storage import ensure_local_file, has_nas_file
+    from app.services.nas_storage import ensure_local_file, has_nas_file, pin_local_file
 
     root = settings.storage_path.resolve()
     out: list[Path] = []
     for slot in (1, 2, 3):
         p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
-        if not p.is_file():
+        try:
+            rel = p.resolve().relative_to(root).as_posix()
+        except Exception:
+            rel = ""
+        is_valid_local = False
+        try:
+            is_valid_local = p.is_file() and p.stat().st_size >= 4000
+        except OSError:
+            is_valid_local = False
+        if not is_valid_local and rel:
             try:
-                rel = p.resolve().relative_to(root).as_posix()
                 if has_nas_file(rel):
                     ensure_local_file(rel, p)
             except Exception:
                 pass
-        if p.is_file():
-            out.append(p)
+        elif is_valid_local and rel:
+            pin_local_file(rel)
+        try:
+            if p.is_file() and p.stat().st_size >= 4000:
+                out.append(p)
+        except OSError:
+            pass
     return out
 
 
@@ -498,24 +529,37 @@ def ensure_scene_3frame_storyboards(
     before video rendering, locking face/outfit/room consistency to Frame 1 & character portrait,
     and offloading to NAS automatically so Multi-Shot I2V uses all 3 frames in the final video.
     """
-    from app.services.nas_storage import ensure_local_file, has_nas_file, upload_file_async
+    from app.services.nas_storage import ensure_local_file, has_nas_file, pin_local_file, upload_file_async
 
     root = settings.storage_path.resolve()
     want_slots = tuple(range(1, max(1, min(3, int(target_frames or 3))) + 1))
     slot_paths: dict[int, Path] = {}
 
-    # 1. Fetch any existing frames from local disk or NAS
+    # 1. Fetch any existing frames from local disk or NAS (and pin local copies during render)
     for slot in want_slots:
         p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
-        if not p.is_file():
+        try:
+            rel = p.resolve().relative_to(root).as_posix()
+        except Exception:
+            rel = ""
+        is_valid_local = False
+        try:
+            is_valid_local = p.is_file() and p.stat().st_size >= 4000
+        except OSError:
+            is_valid_local = False
+        if not is_valid_local and rel:
             try:
-                rel = p.resolve().relative_to(root).as_posix()
                 if has_nas_file(rel):
                     ensure_local_file(rel, p)
             except Exception:
                 pass
-        if p.is_file() and p.stat().st_size >= 4000:
-            slot_paths[slot] = p
+        elif is_valid_local and rel:
+            pin_local_file(rel)
+        try:
+            if p.is_file() and p.stat().st_size >= 4000:
+                slot_paths[slot] = p
+        except OSError:
+            pass
 
     # Fast path: all 3 frames already exist!
     if len(slot_paths) >= len(want_slots) or not (api_key or "").strip():
@@ -557,6 +601,7 @@ def ensure_scene_3frame_storyboards(
                 slot_paths[slot] = p
                 try:
                     rel_new = p.resolve().relative_to(root).as_posix()
+                    pin_local_file(rel_new)
                     upload_file_async(p, rel_new, keep_local_override=True)
                 except Exception:
                     pass
@@ -567,13 +612,26 @@ def ensure_scene_3frame_storyboards(
     out: list[Path] = []
     for slot in want_slots:
         p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
-        if not p.is_file():
+        try:
+            rel = p.resolve().relative_to(root).as_posix()
+        except Exception:
+            rel = ""
+        is_valid_local = False
+        try:
+            is_valid_local = p.is_file() and p.stat().st_size >= 4000
+        except OSError:
+            is_valid_local = False
+        if not is_valid_local and rel:
             try:
-                rel = p.resolve().relative_to(root).as_posix()
                 if has_nas_file(rel):
                     ensure_local_file(rel, p)
             except Exception:
                 pass
-        if p.is_file() and p.stat().st_size >= 4000:
-            out.append(p)
+        elif is_valid_local and rel:
+            pin_local_file(rel)
+        try:
+            if p.is_file() and p.stat().st_size >= 4000:
+                out.append(p)
+        except OSError:
+            pass
     return out

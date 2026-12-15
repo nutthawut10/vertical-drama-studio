@@ -403,6 +403,7 @@ def fetch_vast_status(ai_gateway_key: str, *, force_refresh: bool = False) -> di
     if not force_refresh and cached and (now - cached[0]) < 15.0:
         return cached[1]
     info = dict(empty)
+    fetched_ok = False
     try:
         r = httpx.get(
             f"{settings.ai_gateway_url.rstrip('/')}/v1/vast/status",
@@ -437,9 +438,11 @@ def fetch_vast_status(ai_gateway_key: str, *, force_refresh: bool = False) -> di
                 "cheapest_offer": cheapest,
                 "instances": list(body.get("instances") or []),
             }
+            fetched_ok = True
     except Exception:
         pass
-    _VAST_CACHE[ck] = (now, info)
+    if fetched_ok:
+        _VAST_CACHE[ck] = (now, info)
     return info
 
 

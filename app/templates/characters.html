@@ -285,7 +285,7 @@
   }
   if (tabs) {
     tabs.addEventListener("click", (e) => {
-      const b = e.target.closest("button[data-role]");
+      const b = e.target instanceof Element ? e.target.closest("button[data-role]") : null;
       if (!b) return;
       tabs.querySelectorAll("button").forEach((x) => x.classList.remove("is-active"));
       b.classList.add("is-active");

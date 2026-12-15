@@ -832,7 +832,7 @@ def mix_scene_soundscape(
         inputs += ["-i", str(voice_path)]
         idx_vo = next_idx
         next_idx += 1
-    elif has_audio(video_source) and same_path:
+    elif has_audio(video_source):
         # Note: if caller didn't supply a separate voice_path, preserve existing audio stream [0:a]
         idx_vo = 0
 
@@ -864,12 +864,14 @@ def mix_scene_soundscape(
 
     # Stem 2: Continuous Stereo Ambience Bed (gently sidechain-ducked under voice so pauses breathe naturally!)
     if idx_amb is not None:
-        amb_fade_out = max(0.0, target_dur - 0.85)
+        amb_in_d = min(0.45, target_dur * 0.25)
+        amb_out_d = min(0.85, target_dur * 0.40)
+        amb_fade_out = max(0.0, target_dur - amb_out_d)
         fc_parts.append(
             f"[{idx_amb}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
             f"aloop=loop=-1:size=2000000000,atrim=0:{target_dur:.3f},asetpts=PTS-STARTPTS,"
             f"volume={max(0.02, min(0.5, ambience_volume)):.3f},"
-            f"afade=t=in:st=0:d=0.45,afade=t=out:st={amb_fade_out:.3f}:d=0.85[amb_raw]"
+            f"afade=t=in:st=0:d={amb_in_d:.2f},afade=t=out:st={amb_fade_out:.3f}:d={amb_out_d:.2f}[amb_raw]"
         )
         if idx_vo is not None:
             fc_parts.append(
@@ -884,11 +886,13 @@ def mix_scene_soundscape(
         lbl = f"sfx{cue_pos}"
         s_vol = max(0.03, min(0.6, sfx_volume * (0.88 if cue_pos > 0 else 1.0)))
         if spec.get("mode") == "loop":
-            s_fade = max(0.0, target_dur - 0.65)
+            s_in_d = min(0.25, target_dur * 0.20)
+            s_out_d = min(0.65, target_dur * 0.35)
+            s_fade = max(0.0, target_dur - s_out_d)
             fc_parts.append(
                 f"[{in_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
                 f"aloop=loop=-1:size=2000000000,atrim=0:{target_dur:.3f},asetpts=PTS-STARTPTS,"
-                f"volume={s_vol:.3f},afade=t=in:st=0:d=0.25,afade=t=out:st={s_fade:.3f}:d=0.65[{lbl}]"
+                f"volume={s_vol:.3f},afade=t=in:st=0:d={s_in_d:.2f},afade=t=out:st={s_fade:.3f}:d={s_out_d:.2f}[{lbl}]"
             )
         else:
             # Position cue 1 near opening beat (~0.35s) and cue 2 near mid-scene beat (~45% duration)

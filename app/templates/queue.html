@@ -123,8 +123,12 @@
         <td><input type="checkbox" class="queue-row-cb" value="{{ job.id }}" aria-label="Select job #{{ job.id }}" style="width:auto"></td>
         <td><strong>#{{ job.id }}</strong></td>
         <td>
+          {% if job.episode %}
           <a href="/studio/episodes/{{ job.episode_id }}" style="font-weight:600">{{ L('Ep.', 'ตอน') }} {{ job.episode.episode_number }} · {{ job.episode.title }}</a>
           {% if job.episode.series %}<div class="tiny">{{ job.episode.series.title }}</div>{% endif %}
+          {% else %}
+          <span class="muted">{{ L('Episode', 'ตอน') }} #{{ job.episode_id }}</span>
+          {% endif %}
         </td>
         <td>
           {% if jm.is_local %}
@@ -200,7 +204,12 @@
   const isTh = document.documentElement.lang === "th";
 
   function syncBulkBar() {
-    const checked = Array.from(document.querySelectorAll(".queue-row-cb:checked")).map((el) => el.value);
+    const allCbs = Array.from(document.querySelectorAll(".queue-row-cb"));
+    const checked = allCbs.filter((el) => el.checked).map((el) => el.value);
+    if (selAll) {
+      selAll.checked = allCbs.length > 0 && checked.length === allCbs.length;
+      selAll.indeterminate = checked.length > 0 && checked.length < allCbs.length;
+    }
     if (bulkIds) bulkIds.value = checked.join(",");
     if (bulkForm) bulkForm.style.display = checked.length ? "block" : "none";
     if (bulkBtn) bulkBtn.textContent = `${isTh ? "ลบที่เลือก" : "Delete Selected"} (${checked.length})`;

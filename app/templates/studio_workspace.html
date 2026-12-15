@@ -633,14 +633,14 @@
       {% if ep_cov and ep_cov.has_any %}
       <div class="row mt-12" style="gap:12px;align-items:flex-end;flex-wrap:wrap">
         {% if ep_cov.has_9x16 %}
-        <div style="text-align:center">
-          <img src="{{ ep_cov.thumb_9x16 }}" data-zoom-src="{{ ep_cov.url_9x16 }}" data-zoomable alt="ปกตอนที่ {{ episode.episode_number }} (9:16)" loading="lazy" decoding="async" style="height:150px;aspect-ratio:9/16;border-radius:10px;object-fit:cover;cursor:zoom-in;border:1px solid var(--ios-border);display:block">
+        <div style="text-align:center;max-width:100%">
+          <img src="{{ ep_cov.thumb_9x16 }}" data-zoom-src="{{ ep_cov.url_9x16 }}" data-zoomable alt="ปกตอนที่ {{ episode.episode_number }} (9:16)" loading="lazy" decoding="async" style="height:150px;max-width:100%;aspect-ratio:9/16;border-radius:10px;object-fit:cover;cursor:zoom-in;border:1px solid var(--ios-border);display:block">
           <a class="tiny" href="{{ ep_cov.url_9x16 }}" download="ep{{ episode.episode_number }}_cover_9x16.jpg" style="display:inline-block;margin-top:4px">ดาวน์โหลด 9:16</a>
         </div>
         {% endif %}
         {% if ep_cov.has_16x9 %}
-        <div style="text-align:center">
-          <img src="{{ ep_cov.thumb_16x9 }}" data-zoom-src="{{ ep_cov.url_16x9 }}" data-zoomable alt="ปกตอนที่ {{ episode.episode_number }} (16:9)" loading="lazy" decoding="async" style="height:150px;aspect-ratio:16/9;border-radius:10px;object-fit:cover;cursor:zoom-in;border:1px solid var(--ios-border);display:block">
+        <div style="text-align:center;max-width:100%">
+          <img src="{{ ep_cov.thumb_16x9 }}" data-zoom-src="{{ ep_cov.url_16x9 }}" data-zoomable alt="ปกตอนที่ {{ episode.episode_number }} (16:9)" loading="lazy" decoding="async" style="height:150px;max-width:100%;aspect-ratio:16/9;border-radius:10px;object-fit:cover;cursor:zoom-in;border:1px solid var(--ios-border);display:block">
           <a class="tiny" href="{{ ep_cov.url_16x9 }}" download="ep{{ episode.episode_number }}_cover_16x9.jpg" style="display:inline-block;margin-top:4px">ดาวน์โหลด 16:9</a>
         </div>
         {% endif %}
@@ -773,7 +773,7 @@
       <div class="sc-tools-strip">
         <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
           <button type="button" class="btn-ios-quiet btn-small btn-voice-preview" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/preview-voice" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">{{ L('Preview Voice', 'ฟังเสียงพากย์') }}</button>
-          <div class="row" style="gap:4px;flex-wrap:nowrap;align-items:center">
+          <div class="row" style="gap:4px;flex-wrap:wrap;align-items:center">
             <select id="sb-ar-{{ scene.id }}" aria-label="{{ L('Storyboard Aspect', 'สัดส่วน Storyboard') }}" style="width:auto;padding:4px 6px;font-size:11.5px;border-radius:8px">
               <option value="9:16" {% if def_sb_ar == '9:16' %}selected{% endif %}>9:16</option>
               <option value="16:9" {% if def_sb_ar == '16:9' %}selected{% endif %}>16:9</option>
@@ -1090,16 +1090,22 @@
 (function () {
   var qualitySel = document.getElementById("render-quality-select");
   var rerenderQuality = document.getElementById("rerender-quality-input");
-  if (qualitySel && rerenderQuality) {
-    var syncQuality = function () {
+  var aspectSel = document.getElementById("render-aspect-select");
+  var rerenderAspect = document.getElementById("rerender-aspect-input");
+  var syncRenderInputs = function () {
+    if (qualitySel && rerenderQuality) {
       rerenderQuality.value = qualitySel.value || "tela_h3_ref2va";
-    };
-    syncQuality();
-    qualitySel.addEventListener("change", syncQuality);
-    var rerenderForm = rerenderQuality.closest("form");
-    if (rerenderForm) {
-      rerenderForm.addEventListener("submit", syncQuality);
     }
+    if (aspectSel && rerenderAspect) {
+      rerenderAspect.value = aspectSel.value || "9:16";
+    }
+  };
+  syncRenderInputs();
+  if (qualitySel) qualitySel.addEventListener("change", syncRenderInputs);
+  if (aspectSel) aspectSel.addEventListener("change", syncRenderInputs);
+  var rerenderForm = (rerenderQuality && rerenderQuality.closest("form")) || (rerenderAspect && rerenderAspect.closest("form"));
+  if (rerenderForm) {
+    rerenderForm.addEventListener("submit", syncRenderInputs);
   }
 
   var auditionAudio = document.getElementById("studio-audition-player");

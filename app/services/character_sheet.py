@@ -261,14 +261,14 @@ def list_character_refs(series_id: int, character_id: int) -> dict[str, dict[str
         if p.is_file():
             try:
                 st = p.stat()
-                out[slot] = {"path": str(p), "url": f"/media/{rel}?v={int(st.st_mtime)}", "mtime": int(st.st_mtime)}
+                out[slot] = {"path": str(p), "rel": rel, "url": f"/media/{rel}?v={int(st.st_mtime)}", "mtime": int(st.st_mtime)}
             except Exception:
                 continue
         else:
             m = has_nas_file(rel)
             if m:
                 mt = int(float(m.get("mtime") or 1))
-                out[slot] = {"path": str(p), "url": f"/media/{rel}?v={mt}", "mtime": mt, "on_nas": True}
+                out[slot] = {"path": str(p), "rel": rel, "url": f"/media/{rel}?v={mt}", "mtime": mt, "on_nas": True}
     return out
 
 
@@ -283,17 +283,31 @@ def select_best_character_ref(
     preferred_slot: str = "",
 ) -> tuple[Path | None, str]:
     """Smart Auto-Selector: pick the best matching angle/mood image from the character's Visual Pack."""
+    from app.services.nas_storage import ensure_local_file, has_nas_file, pin_local_file
+    root = settings.storage_path.resolve()
+
     if not character_id:
-        return (fallback_path if is_real_portrait(fallback_path) else None), ""
+        if fallback_path is not None:
+            if not fallback_path.is_file():
+                try:
+                    rel_fb = fallback_path.resolve().relative_to(root).as_posix()
+                    if has_nas_file(rel_fb):
+                        ensure_local_file(rel_fb, fallback_path)
+                except Exception:
+                    pass
+            elif fallback_path.is_file():
+                try:
+                    pin_local_file(fallback_path.resolve().relative_to(root).as_posix())
+                except Exception:
+                    pass
+        return (fallback_path if (fallback_path is not None and fallback_path.is_file() and is_real_portrait(fallback_path)) else None), ""
     rdir = character_ref_dir(series_id, character_id)
+    order: list[str] = []
     if preferred_slot and preferred_slot in CHARACTER_REF_SLOTS:
-        cand = rdir / f"{preferred_slot}.png"
-        if cand.is_file():
-            return cand, preferred_slot
+        order.append(preferred_slot)
 
     hay = f"{visual_prompt} {camera}".lower()
     emo = (emotion or "").lower()
-    order: list[str] = []
     # 1. Context-aware Multi-Day Wardrobe matching across all 15 luxury outfits
     if any(k in hay for k in ("love scene", "candlelit", "candlelight", "embrace", "kiss", "intimate", "romantic night", "silk slip", "เลิฟซีน", "จูบ", "โอบเอว", "ใกล้ชิด", "คืนหวาน", "แสงเทียน", "โรแมนติก")):
         order.extend(["outfit_romantic_silk", "expr_romantic_gaze"])
@@ -348,17 +362,23 @@ def select_best_character_ref(
     order.extend([
         "front_neutral", "outfit_office", "outfit_luxury_day", "outfit_casual",
         "outfit_evening_glam", "outfit_alt", "outfit_cocktail_red", "outfit_street_chic",
-        "outfit_club_vip", "outfit_yacht", "outfit_sport_lux", "outfit_winter_chic",
+        "outfit_club_vip", "outfit_romantic_silk", "outfit_yacht", "outfit_sport_lux", "outfit_winter_chic",
         "outfit_bridal_engagement", "outfit_traditional_lux", "outfit_action_rain", "outfit_sleepwear",
         "profile_side", "full_body", "back_over_shoulder",
-        "expr_happy", "expr_smirk", "expr_angry", "expr_sad", "expr_shocked",
+        "expr_happy", "expr_romantic_gaze", "expr_smirk", "expr_angry", "expr_sad", "expr_shocked",
     ])
 
-    from app.services.nas_storage import ensure_local_file, has_nas_file
-    root = settings.storage_path.resolve()
+    seen_slots: set[str] = set()
     for slot in order:
+        if slot in seen_slots:
+            continue
+        seen_slots.add(slot)
         cand = rdir / f"{slot}.png"
         if cand.is_file():
+            try:
+                pin_local_file(cand.resolve().relative_to(root).as_posix())
+            except Exception:
+                pass
             return cand, slot
         try:
             rel = cand.resolve().relative_to(root).as_posix()
@@ -375,14 +395,30 @@ def select_best_character_ref(
                 ensure_local_file(rel_fb, fallback_path)
         except Exception:
             pass
-    if is_real_portrait(fallback_path):
+    elif fallback_path is not None and fallback_path.is_file():
+        try:
+            pin_local_file(fallback_path.resolve().relative_to(root).as_posix())
+        except Exception:
+            pass
+    if fallback_path is not None and fallback_path.is_file() and is_real_portrait(fallback_path):
         return fallback_path, "portrait"
     return None, ""
 
 
 def is_real_portrait(path: Path | None) -> bool:
     """Return True if path is a real photo/portrait (safe for I2V), False if missing or wireframe sheet."""
-    if path is None or not path.is_file():
+    if path is None:
+        return False
+    if not path.is_file():
+        # Support NAS-archived real portraits & 26-slot refs when keep_local=False
+        try:
+            from app.services.nas_storage import has_nas_file
+
+            rel = path.resolve().relative_to(settings.storage_path.resolve()).as_posix()
+            if has_nas_file(rel) and (path.name.endswith("_portrait.png") or "_refs/" in rel):
+                return True
+        except Exception:
+            pass
         return False
     if path.name.endswith("_portrait.png"):
         return True

@@ -90,7 +90,71 @@ _SYNO_SID: dict[str, Any] = {"sid": "", "ts": 0.0, "key": ""}
 _SYNO_SID_TTL = 1200.0  # 20 minutes
 
 _MANIFEST_LOCK = threading.Lock()
+_MANIFEST_CACHE: tuple[int, int, dict[str, dict[str, Any]]] | None = None
 _UPLOAD_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="nas-offload")
+
+_PATH_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS: dict[str, threading.Lock] = {}
+_LOCAL_PINS_LOCK = threading.Lock()
+_LOCAL_PINS: dict[str, float] = {}
+_DEFAULT_LOCAL_PIN_TTL = 300.0
+
+
+def _path_lock(clean_rel: str) -> threading.Lock:
+    with _PATH_LOCKS_GUARD:
+        lk = _PATH_LOCKS.get(clean_rel)
+        if lk is None:
+            if len(_PATH_LOCKS) > 4096:
+                _PATH_LOCKS.clear()
+            lk = threading.Lock()
+            _PATH_LOCKS[clean_rel] = lk
+        return lk
+
+
+def pin_local_file(rel_path: str, ttl_seconds: float = _DEFAULT_LOCAL_PIN_TTL) -> None:
+    """Protect a locally-present media file from being unlinked by async NAS offload during active use."""
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    if not clean:
+        return
+    exp = time.monotonic() + max(5.0, float(ttl_seconds))
+    with _LOCAL_PINS_LOCK:
+        now = time.monotonic()
+        if len(_LOCAL_PINS) > 2048:
+            expired = [k for k, v in _LOCAL_PINS.items() if v <= now]
+            for k in expired:
+                _LOCAL_PINS.pop(k, None)
+        cur = _LOCAL_PINS.get(clean, 0.0)
+        if exp > cur:
+            _LOCAL_PINS[clean] = exp
+
+
+def is_local_pinned(rel_path: str) -> bool:
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    if not clean:
+        return False
+    now = time.monotonic()
+    with _LOCAL_PINS_LOCK:
+        exp = _LOCAL_PINS.get(clean)
+        if exp is None:
+            return False
+        if exp <= now:
+            _LOCAL_PINS.pop(clean, None)
+            return False
+        return True
+
+
+def _safe_unlink_after_offload(local_path: Path, clean_rel: str, orig_mtime_ns: int, orig_size: int) -> None:
+    """Unlink local file after NAS offload only if not pinned and not overwritten during upload."""
+    with _path_lock(clean_rel):
+        if is_local_pinned(clean_rel):
+            return
+        try:
+            cur = local_path.stat()
+        except OSError:
+            return
+        if cur.st_mtime_ns != orig_mtime_ns or cur.st_size != orig_size:
+            return
+        local_path.unlink(missing_ok=True)
 
 _MIGRATION_LOCK = threading.Lock()
 _MIGRATION_STATE: dict[str, Any] = {
@@ -361,27 +425,48 @@ def media_kind_for(rel_path: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _load_manifest() -> dict[str, dict[str, Any]]:
+    global _MANIFEST_CACHE
     path = _manifest_file()
-    if not path.is_file():
+    try:
+        st = path.stat()
+    except OSError:
+        _MANIFEST_CACHE = None
         return {}
+    cached = _MANIFEST_CACHE
+    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return dict(cached[2])
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data.get("files", {}) if isinstance(data, dict) else {}
+        files = data.get("files", {}) if isinstance(data, dict) else {}
+        if not isinstance(files, dict):
+            files = {}
+        _MANIFEST_CACHE = (st.st_mtime_ns, st.st_size, files)
+        return dict(files)
     except Exception:
         return {}
 
 
 def _save_manifest(files_map: dict[str, dict[str, Any]]) -> None:
+    global _MANIFEST_CACHE
     path = _manifest_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_name(f".nas_manifest.{os.getpid()}.{threading.get_ident()}.tmp")
     payload = {
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "count": len(files_map),
         "files": files_map,
     }
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+        try:
+            st = path.stat()
+            _MANIFEST_CACHE = (st.st_mtime_ns, st.st_size, dict(files_map))
+        except OSError:
+            _MANIFEST_CACHE = None
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _record_manifest_entry(rel_path: str, category: str, nas_rel: str, size: int, mtime: float) -> None:
@@ -415,13 +500,23 @@ def has_nas_file(rel_path: str) -> dict[str, Any] | None:
 
 
 def ensure_local_file(rel_path: str, local_path: Path | None = None) -> Path | None:
-    """Ensure `rel_path` exists locally, fetching from NAS automatically if archived."""
+    """Ensure `rel_path` exists locally, fetching from NAS automatically if archived, and pin it against immediate offload deletion."""
     clean = rel_path.replace("\\", "/").lstrip("/")
     target = local_path if local_path is not None else (settings.storage_path / clean)
-    if target.is_file():
-        return target
-    if download_file(clean, target) and target.is_file():
-        return target
+    pin_local_file(clean)
+    with _path_lock(clean):
+        try:
+            if target.is_file() and target.stat().st_size > 0:
+                return target
+        except OSError:
+            pass
+        if download_file(clean, target):
+            try:
+                if target.is_file() and target.stat().st_size > 0:
+                    pin_local_file(clean)
+                    return target
+            except OSError:
+                pass
     return None
 
 
@@ -445,7 +540,12 @@ _SYNO_ERRORS = {
 def _syno_login(client: httpx.Client, cfg: dict, *, force_refresh: bool = False) -> str:
     cache_key = f"{cfg['origin']}|{cfg['user']}"
     now = time.monotonic()
-    if not force_refresh:
+    if force_refresh:
+        with _SYNO_LOCK:
+            if _SYNO_SID["key"] == cache_key:
+                _SYNO_SID["sid"] = ""
+                _SYNO_SID["ts"] = 0.0
+    else:
         with _SYNO_LOCK:
             if _SYNO_SID["sid"] and _SYNO_SID["key"] == cache_key and (now - _SYNO_SID["ts"]) < _SYNO_SID_TTL:
                 return str(_SYNO_SID["sid"])
@@ -532,18 +632,22 @@ def upload_file(local_path: Path, rel_path: str, *, keep_local_override: bool | 
         return False, "local"
 
     keep_local = cfg["keep_local"] if keep_local_override is None else bool(keep_local_override)
-    cat, nas_rel = categorize_rel_path(rel_path)
-    st = local_path.stat()
-    file_size, file_mtime = st.st_size, st.st_mtime
+    clean_rel = rel_path.replace("\\", "/").lstrip("/")
+    cat, nas_rel = categorize_rel_path(clean_rel)
+    try:
+        st = local_path.stat()
+    except OSError:
+        return False, "missing"
+    file_size, file_mtime, file_mtime_ns = st.st_size, st.st_mtime, st.st_mtime_ns
 
     mt = _mount_target(cfg, nas_rel)
     if mt is not None:
         try:
             mt.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(local_path, mt)
-            _record_manifest_entry(rel_path, cat, nas_rel, file_size, file_mtime)
+            _record_manifest_entry(clean_rel, cat, nas_rel, file_size, file_mtime)
             if not keep_local:
-                local_path.unlink(missing_ok=True)
+                _safe_unlink_after_offload(local_path, clean_rel, file_mtime_ns, file_size)
             return True, f"nas:{mt}"
         except OSError as exc:
             return False, f"mount_error:{exc.__class__.__name__}"
@@ -571,9 +675,9 @@ def upload_file(local_path: Path, rel_path: str, *, keep_local_override: bool | 
                     )
                 data = r.json() if r.content else {}
                 if data.get("success"):
-                    _record_manifest_entry(rel_path, cat, nas_rel, file_size, file_mtime)
+                    _record_manifest_entry(clean_rel, cat, nas_rel, file_size, file_mtime)
                     if not keep_local:
-                        local_path.unlink(missing_ok=True)
+                        _safe_unlink_after_offload(local_path, clean_rel, file_mtime_ns, file_size)
                     return True, f"synology:{remote_full}"
                 err_code = int((data.get("error") or {}).get("code") or 0)
                 if err_code in {105, 106, 107, 119} and attempt == 0:
@@ -584,9 +688,9 @@ def upload_file(local_path: Path, rel_path: str, *, keep_local_override: bool | 
         with local_path.open("rb") as fh:
             r = client.put(url, content=fh, auth=(cfg["user"], cfg["password"]))
         if r.status_code in {200, 201, 204}:
-            _record_manifest_entry(rel_path, cat, nas_rel, file_size, file_mtime)
+            _record_manifest_entry(clean_rel, cat, nas_rel, file_size, file_mtime)
             if not keep_local:
-                local_path.unlink(missing_ok=True)
+                _safe_unlink_after_offload(local_path, clean_rel, file_mtime_ns, file_size)
             return True, url
         return False, f"http_{r.status_code}"
     except Exception as exc:
@@ -621,6 +725,33 @@ def _candidate_remote_rels(rel_path: str) -> list[str]:
     return [clean]
 
 
+def _parse_syno_error_bytes(content: bytes) -> tuple[bool, int]:
+    """Detect Synology JSON error payloads even when DSM responds with text/plain Content-Type."""
+    if not content or len(content) > 4096:
+        return False, 0
+    stripped = content.lstrip()
+    if not stripped.startswith(b"{"):
+        return False, 0
+    try:
+        j = json.loads(stripped.decode("utf-8", errors="ignore"))
+        if isinstance(j, dict) and j.get("success") is False:
+            return True, int((j.get("error") or {}).get("code") or 0)
+    except Exception:
+        pass
+    return False, 0
+
+
+def _atomic_write_download(local_path: Path, data: bytes) -> None:
+    local_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = local_path.with_name(f".{local_path.name}.{os.getpid()}.{threading.get_ident()}.dl.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, local_path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def download_file(rel_path: str, local_path: Path) -> bool:
     """Fetch a file from NAS (checking categorized path first, then legacy path)."""
     cfg = _effective()
@@ -633,8 +764,13 @@ def download_file(rel_path: str, local_path: Path) -> bool:
         mt = _mount_target(cfg, cand)
         if mt is not None and mt.is_file():
             local_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(mt, local_path)
-            return True
+            tmp = local_path.with_name(f".{local_path.name}.{os.getpid()}.{threading.get_ident()}.dl.tmp")
+            try:
+                shutil.copy2(mt, tmp)
+                os.replace(tmp, local_path)
+                return True
+            except OSError:
+                tmp.unlink(missing_ok=True)
 
     if not cfg["user"] or not cfg["password"]:
         return False
@@ -657,20 +793,21 @@ def download_file(rel_path: str, local_path: Path) -> bool:
                         },
                     )
                     ct = (r.headers.get("content-type") or "").lower()
-                    if r.status_code == 200 and len(r.content) > 0 and "application/json" not in ct:
-                        local_path.parent.mkdir(parents=True, exist_ok=True)
-                        tmp = local_path.with_suffix(local_path.suffix + ".dl.tmp")
-                        tmp.write_bytes(r.content)
-                        os.replace(tmp, local_path)
+                    is_syno_err, err_code = _parse_syno_error_bytes(r.content)
+                    if r.status_code == 200 and len(r.content) > 0 and "application/json" not in ct and not is_syno_err:
+                        _atomic_write_download(local_path, r.content)
                         return True
-                    # Check if SID expired
-                    if "application/json" in ct and attempt == 0:
-                        try:
-                            j = r.json()
-                            if int((j.get("error") or {}).get("code") or 0) in {105, 106, 107, 119}:
-                                continue
-                        except Exception:
-                            pass
+                    # Check if SID expired (whether Content-Type is application/json or text/plain)
+                    if attempt == 0:
+                        if is_syno_err and err_code in {105, 106, 107, 119}:
+                            continue
+                        if "application/json" in ct:
+                            try:
+                                j = r.json()
+                                if int((j.get("error") or {}).get("code") or 0) in {105, 106, 107, 119}:
+                                    continue
+                            except Exception:
+                                pass
                     break
             else:
                 r = client.get(
@@ -678,10 +815,7 @@ def download_file(rel_path: str, local_path: Path) -> bool:
                     auth=(cfg["user"], cfg["password"]),
                 )
                 if r.status_code == 200 and len(r.content) > 0:
-                    local_path.parent.mkdir(parents=True, exist_ok=True)
-                    tmp = local_path.with_suffix(local_path.suffix + ".dl.tmp")
-                    tmp.write_bytes(r.content)
-                    os.replace(tmp, local_path)
+                    _atomic_write_download(local_path, r.content)
                     return True
     except Exception:
         pass
@@ -709,20 +843,27 @@ def delete_file(rel_path: str) -> bool:
                 try:
                     client = _get_http_client()
                     if cfg["protocol"] == "synology":
-                        sid = _syno_login(client, cfg)
-                        r = client.get(
-                            f"{cfg['origin']}/webapi/entry.cgi",
-                            params={
-                                "api": "SYNO.FileStation.Delete",
-                                "version": "2",
-                                "method": "start",
-                                "path": _syno_remote_path(cfg, cand),
-                                "_sid": sid,
-                            },
-                            timeout=30,
-                        )
-                        if r.status_code == 200:
-                            removed = True
+                        for attempt in range(2):
+                            sid = _syno_login(client, cfg, force_refresh=(attempt == 1))
+                            r = client.get(
+                                f"{cfg['origin']}/webapi/entry.cgi",
+                                params={
+                                    "api": "SYNO.FileStation.Delete",
+                                    "version": "2",
+                                    "method": "start",
+                                    "path": _syno_remote_path(cfg, cand),
+                                    "_sid": sid,
+                                },
+                                timeout=30,
+                            )
+                            data = r.json() if r.content else {}
+                            if data.get("success"):
+                                removed = True
+                                break
+                            err_code = int((data.get("error") or {}).get("code") or 0)
+                            if err_code in {105, 106, 107, 119} and attempt == 0:
+                                continue
+                            break
                     else:
                         r = client.delete(
                             f"{cfg['origin']}{_syno_remote_path(cfg, cand)}",

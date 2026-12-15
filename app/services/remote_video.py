@@ -19,6 +19,7 @@ def try_download_remote(
     prompt: str,
     duration_sec: int,
     destination: Path,
+    aspect_ratio: str = "9:16",
 ) -> tuple[bool, str]:
     """ขอคลิปจาก OpenRouter ถ้ามีคีย์. ไม่มีคีย์หรืองานไม่เสร็จในรอบนี้ ให้พรีวิวในเครื่องทำงานแทน."""
     spec = VIDEO_PROVIDERS.get(provider)
@@ -35,7 +36,7 @@ def try_download_remote(
         "model": spec.router_model,
         "prompt": prompt[:4000],
         "duration": duration,
-        "aspect_ratio": "9:16",
+        "aspect_ratio": aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1"} else "9:16",
         "resolution": "720p",
         "generate_audio": False,
     }

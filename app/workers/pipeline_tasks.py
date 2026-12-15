@@ -100,6 +100,7 @@ def _prepare_scene_keyframe_and_context(
     ai_gateway_key: str,
     prev_end_state: str = "",
     visual_style: str = "",
+    aspect_ratio: str = "9:16",
     on_note=None,
 ) -> tuple[str, str, str, list[str], Path | None, str, Path | None]:
     """Compile full Story+Location+Character+ShotPlan context AND auto-generate Stage 1 Scene Keyframe PNG for 100% locked I2V."""
@@ -211,7 +212,14 @@ def _prepare_scene_keyframe_and_context(
         + (f"Opening shot framing: {shot_beats[0]}. " if shot_beats else "")
         + kf_look
     )
-    kf_sig = hashlib.sha1(f"{kf_ver}|{kf_prompt}|{best_ref}|{ref_slot_used}".encode("utf-8")).hexdigest()[:16]
+    eff_aspect = "16:9" if str(aspect_ratio or "9:16").strip() == "16:9" else "9:16"
+    if eff_aspect == "16:9":
+        kf_prompt = (
+            kf_prompt.replace("Vertical 9:16", "Widescreen 16:9")
+            .replace("upright vertical 9:16", "widescreen horizontal 16:9 cinema")
+            .replace("vertical 9:16", "widescreen 16:9")
+        )
+    kf_sig = hashlib.sha1(f"{kf_ver}|{eff_aspect}|{kf_prompt}|{best_ref}|{ref_slot_used}".encode("utf-8")).hexdigest()[:16]
     need_kf = (not sb_path.is_file()) or (sb_path.stat().st_size < 5000) or (not sb_sig_path.is_file()) or (sb_sig_path.read_text(encoding="utf-8").strip() != kf_sig)
     if need_kf and ai_gateway_key.strip():
         try:
@@ -222,7 +230,7 @@ def _prepare_scene_keyframe_and_context(
                 api_key=ai_gateway_key,
                 prompt=kf_prompt[:1450],
                 image_target="gateway_imagen",
-                aspect_ratio="9:16",
+                aspect_ratio=eff_aspect,
                 reference_image_path=best_ref,
             )
             if kf_res.get("ok") and kf_res.get("image_bytes"):
@@ -246,6 +254,7 @@ def try_lip_sync_via_gateway(
     engine: str = "latentsync",
     target_backend: str = "auto",
     origin: str | None = None,
+    cancel_check=None,
 ) -> tuple[bool, str, str]:
     """Run neural Lip-Sync via AI Gateway with duration-preserving audio padding, resolution-safe
     transport guard, backend routing (Colab + Vast.ai), and atomic output validation.
@@ -304,12 +313,12 @@ def try_lip_sync_via_gateway(
                 tmp_trim.unlink(missing_ok=True)
                 tmp_trim = None
 
-        # 1. Pad audio with trailing silence as exact sample-accurate WAV (eliminates MP3 encoder delay shift).
+        # 1. Pad VAD-gated audio with trailing silence as exact sample-accurate WAV (eliminates MP3 encoder delay shift).
         if vid_dur > 0.5 and aud_dur > 0.1 and (vid_dur - aud_dur) > 0.05:
             tmp_pad_audio = destination.with_suffix(".lipsync_aud.wav")
             try:
                 _ff_run([
-                    _ff_bin(), "-y", "-i", str(audio_path),
+                    _ff_bin(), "-y", "-i", str(send_audio),
                     "-af", f"apad=whole_dur={vid_dur:.3f}",
                     "-t", f"{vid_dur:.3f}",
                     "-ar", "16000", "-ac", "1",
@@ -359,7 +368,7 @@ def try_lip_sync_via_gateway(
             backends_to_try = [pref_bk, "auto"]
         last_err = ""
         for bk in backends_to_try:
-            if cancel_registry.is_cancelled():
+            if cancel_registry.is_cancelled() or (callable(cancel_check) and cancel_check()):
                 raise JobCancelled(_CANCEL_NOTE)
             try:
                 resp = _hx.post(
@@ -379,7 +388,11 @@ def try_lip_sync_via_gateway(
             if resp.status_code != 200:
                 last_err = f"HTTP {resp.status_code}"
                 continue
-            data = resp.json() if resp.content else {}
+            try:
+                data = resp.json() if resp.content else {}
+            except ValueError:
+                last_err = "non_json"
+                continue
             if data.get("applied") and data.get("video_base64"):
                 tmp_out = destination.with_suffix(".lipsync_out.mp4")
                 tmp_out.write_bytes(_b64.b64decode(data["video_base64"]))
@@ -923,13 +936,13 @@ def _save_sigs(folder: Path, sigs: dict) -> None:
         pass
 
 
-def _scene_signature(scene, kind: str, quality: str, appearance: str, ref_image: Path | None, sub_lang: str) -> str:
+def _scene_signature(scene, kind: str, quality: str, appearance: str, ref_image: Path | None, sub_lang: str, aspect_ratio: str = "9:16") -> str:
     ref_stamp = ""
     if ref_image is not None and ref_image.is_file():
         st = ref_image.stat()
         ref_stamp = f"{st.st_size}:{int(st.st_mtime)}"
     raw = "|".join([
-        kind, quality, sub_lang,
+        kind, quality, sub_lang, aspect_ratio or "9:16",
         scene.visual_prompt or "", scene.dialogue_text or "", str(scene.duration_sec or 0),
         scene.video_provider or "", scene.camera_movement or "", appearance or "", ref_stamp,
     ])
@@ -1063,12 +1076,19 @@ def _render_scenes(job_id: int) -> None:
             _wf_locs_map = {}
             _wf_nodes = {}
 
-        # Determine if Split-Cluster Parallel mode (Colab + Vast.ai simultaneously) is available
+        # Determine if Split-Cluster Parallel mode (Colab + Vast.ai simultaneously) is available;
+        # when Colab is offline while Vast.ai is online, route directly to Vast.ai A100 without waiting on Colab!
         split_parallel = False
-        if effective_backend == "split" and not run_local and not job.target_scene_id and len(scenes) >= 2 and secrets.get("ai_gateway"):
+        if effective_backend == "split" and not run_local and secrets.get("ai_gateway"):
             v_st = fetch_vast_status(secrets["ai_gateway"], force_refresh=True)
-            if v_st.get("colab_online") and v_st.get("vast_online"):
+            v_on = bool(v_st.get("vast_online"))
+            c_on = bool(v_st.get("colab_online"))
+            if c_on and v_on and not job.target_scene_id and len(scenes) >= 2:
                 split_parallel = True
+            elif v_on and not c_on:
+                effective_backend = "vast"
+            elif c_on and not v_on:
+                effective_backend = "colab"
 
         if split_parallel:
             _render_scenes_split_cluster(
@@ -1100,6 +1120,7 @@ def _render_scenes(job_id: int) -> None:
                 locked_upscale_res=locked_upscale_res,
                 colab_offload_on=colab_offload_on,
                 visual_style=series.visual_style or "",
+                gen_aspect=gen_aspect,
             )
             return
 
@@ -1119,6 +1140,7 @@ def _render_scenes(job_id: int) -> None:
                 appearances.get(resolved_cid, ""),
                 ref_images.get(resolved_cid),
                 str(run_sub.get("language") or "th"),
+                aspect_ratio=gen_aspect,
             )
             # reuse a finished clip when nothing about the scene changed (saves GPU time on re-render)
             if (
@@ -1201,6 +1223,7 @@ def _render_scenes(job_id: int) -> None:
                 ai_gateway_key=secrets.get("ai_gateway", ""),
                 prev_end_state=_prev_end_state,
                 visual_style=series.visual_style or "",
+                aspect_ratio=gen_aspect,
                 on_note=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
             )
             use_chain = bool(audio_cfg.get("chain_frames", True)) and wf_node.get("transition_to_next", "last_frame_chain") == "last_frame_chain"
@@ -1276,6 +1299,7 @@ def _render_scenes(job_id: int) -> None:
                     prompt=scene_prompt,
                     duration_sec=int(round(target_dur)),
                     destination=raw,
+                    aspect_ratio=gen_aspect,
                 )
             _prev_end_state = str(wf_node.get("end_state") or "") if wf_node.get("transition_to_next") == "last_frame_chain" else ""
             _check_cancel(job_id, force=True)
@@ -1289,6 +1313,7 @@ def _render_scenes(job_id: int) -> None:
                     episode.title,
                     speaker_name,
                     scene.dialogue_text or "",
+                    aspect_ratio=gen_aspect,
                 )
                 scene.scene_cost_usd = Decimal("0")
             elif use_colab:
@@ -1316,6 +1341,7 @@ def _render_scenes(job_id: int) -> None:
                         destination=voiced,
                         engine=lip_eng,
                         target_backend=scene_backend,
+                        cancel_check=lambda _j=job_id: _cancel_requested(_j),
                     )
                     if ls_ok:
                         pic_src = voiced
@@ -1323,6 +1349,7 @@ def _render_scenes(job_id: int) -> None:
                     else:
                         note = f"{note} · lip-sync:skip({ls_err[:36]})"
                 if need_4k_upscale:
+                    _check_cancel(job_id, force=True)
                     try:
                         _ur = _hx.post(
                             f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/upscale",
@@ -1331,6 +1358,7 @@ def _render_scenes(job_id: int) -> None:
                                 "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
                                 "engine": locked_upscale,
                                 "target_res": locked_upscale_res,
+                                "target_backend": scene_backend,
                             },
                             timeout=600,
                         )
@@ -1341,9 +1369,14 @@ def _render_scenes(job_id: int) -> None:
                                 if len(_up_bytes) > 1000:
                                     _up_tmp = voiced.with_suffix(".up4k.mp4")
                                     _up_tmp.write_bytes(_up_bytes)
-                                    _up_tmp.replace(voiced)
-                                    pic_src = voiced
-                                    note = f"{note} · {locked_upscale} {locked_upscale_res}"
+                                    _src_dur = probe_duration(voiced)
+                                    _up_dur = probe_duration(_up_tmp)
+                                    if _up_dur >= max(0.5, _src_dur * 0.72):
+                                        _up_tmp.replace(voiced)
+                                        pic_src = voiced
+                                        note = f"{note} · {locked_upscale} {locked_upscale_res}"
+                                    else:
+                                        _up_tmp.unlink(missing_ok=True)
                     except Exception:
                         pass
             _check_cancel(job_id)
@@ -1444,6 +1477,7 @@ def _render_scenes_split_cluster(
     locked_upscale_res: str = "1080p",
     colab_offload_on: bool = True,
     visual_style: str = "",
+    gen_aspect: str = "9:16",
 ) -> None:
     """Vast.ai Primary (Hero/Dialogue + Lip-Sync + SeedVR2) + Colab Pro+ Helper (B-roll/Establishing Offload + Work-Stealing)."""
     from app.services.compute_router import classify_scene_server
@@ -1483,6 +1517,13 @@ def _render_scenes_split_cluster(
         return _resolve_scene_character_id(sc, chars_by_id)
 
     def _worker(pinned_backend: str) -> None:
+        tok = cancel_registry.attach_thread(job_id)
+        try:
+            _worker_inner(pinned_backend)
+        finally:
+            cancel_registry.detach_thread(tok)
+
+    def _worker_inner(pinned_backend: str) -> None:
         srv_tag = "Vast.ai" if pinned_backend == "vast" else "Colab"
         my_q = vast_q if pinned_backend == "vast" else colab_q
         other_q = colab_q if pinned_backend == "vast" else vast_q
@@ -1507,6 +1548,7 @@ def _render_scenes_split_cluster(
                     appearances.get(resolved_cid, ""),
                     ref_images.get(resolved_cid),
                     str(run_sub.get("language") or "th"),
+                    aspect_ratio=gen_aspect,
                 )
                 with state_lock:
                     cached_sig = sigs.get(str(scene.id))
@@ -1582,6 +1624,7 @@ def _render_scenes_split_cluster(
                         spoken_tag=spoken,
                         ai_gateway_key=secrets.get("ai_gateway", ""),
                         visual_style=visual_style,
+                        aspect_ratio=gen_aspect,
                         on_note=lambda msg, _sid=sid, _tag=srv_tag: _update_scene_note_by_id(_sid, f"[{_tag}] {msg}"),
                     )
                     use_chain = bool(audio_cfg.get("chain_frames", True)) and wf_node.get("transition_to_next", "last_frame_chain") == "last_frame_chain"
@@ -1628,6 +1671,34 @@ def _render_scenes_split_cluster(
                         upscale_res=locked_upscale_res,
                         visual_style=visual_style,
                     )
+                    if not ok and pinned_backend == "colab" and "ออฟไลน์" in note:
+                        _update_scene_note_by_id(sid, "[Colab->Vast.ai] Colab ออฟไลน์ กำลังสลับไปเรนเดอร์บน Vast.ai...")
+                        ok, note = try_generate_colab_video(
+                            api_key=secrets.get("ai_gateway", ""),
+                            cancel_check=lambda _j=job_id: _cancel_requested(_j),
+                            prompt=scene_prompt,
+                            duration_sec=target_dur,
+                            destination=raw,
+                            appearance_notes=combined_appearance,
+                            dialogue_context=scene.dialogue_text or "",
+                            location_context=loc_prompt,
+                            shot_plan=shot_beats,
+                            reference_image_path=effective_ref,
+                            character_portrait_path=char_portrait_ref,
+                            shot_keyframes=sb_kfs,
+                            aspect_ratio=gen_aspect,
+                            quality=run_quality,
+                            seed_key=f"s{series_id}-e{episode_id}-c{scene.id}",
+                            on_progress=lambda msg, _sid=sid: _update_scene_note_by_id(_sid, f"[Vast.ai] {msg}"),
+                            chain_frames=use_chain,
+                            target_backend="vast",
+                            video_model=eff_video_model,
+                            keyframe_engine=locked_keyframe,
+                            lipsync_engine=eff_lipsync_eng,
+                            upscale_engine=locked_upscale,
+                            upscale_res=locked_upscale_res,
+                            visual_style=visual_style,
+                        )
                     if ok and ref_slot_used:
                         used_ref_tag = (
                             f"portrait:{ref_slot_used.split('+', 1)[-1]}"
@@ -1641,7 +1712,7 @@ def _render_scenes_split_cluster(
                     if not ok:
                         spk_cid = scene.speaker_character_id or resolved_cid
                         speaker_name = voices_names.get(spk_cid, "") if spk_cid else ""
-                        render_animatic(raw, max(1, int(round(target_dur))), scene.scene_order, episode_title, speaker_name, scene.dialogue_text or "")
+                        render_animatic(raw, max(1, int(round(target_dur))), scene.scene_order, episode_title, speaker_name, scene.dialogue_text or "", aspect_ratio=gen_aspect)
                     if voiced.is_file():
                         archive_clip_version(series_id, episode_id, scene.id, voiced)
                     pic_src = raw
@@ -1662,6 +1733,7 @@ def _render_scenes_split_cluster(
                                 destination=voiced,
                                 engine=lip_eng,
                                 target_backend=pinned_backend,
+                                cancel_check=lambda _j=job_id: _cancel_requested(_j),
                             )
                             if ls_ok:
                                 pic_src = voiced
@@ -1669,6 +1741,7 @@ def _render_scenes_split_cluster(
                             else:
                                 note = f"{note} · lip-sync:skip({ls_err[:36]})"
                         if need_4k_upscale:
+                            _check_cancel(job_id, force=True)
                             try:
                                 _ur = _hx.post(
                                     f"{settings.ai_gateway_url.rstrip('/')}/v1/videos/upscale",
@@ -1677,6 +1750,7 @@ def _render_scenes_split_cluster(
                                         "video_base64": _b64.b64encode(voiced.read_bytes()).decode("ascii"),
                                         "engine": locked_upscale,
                                         "target_res": locked_upscale_res,
+                                        "target_backend": pinned_backend,
                                     },
                                     timeout=600,
                                 )
@@ -1687,9 +1761,14 @@ def _render_scenes_split_cluster(
                                         if len(_up_bytes) > 1000:
                                             _up_tmp = voiced.with_suffix(".up4k.mp4")
                                             _up_tmp.write_bytes(_up_bytes)
-                                            _up_tmp.replace(voiced)
-                                            pic_src = voiced
-                                            note = f"{note} · {locked_upscale} {locked_upscale_res}"
+                                            _src_dur = probe_duration(voiced)
+                                            _up_dur = probe_duration(_up_tmp)
+                                            if _up_dur >= max(0.5, _src_dur * 0.72):
+                                                _up_tmp.replace(voiced)
+                                                pic_src = voiced
+                                                note = f"{note} · {locked_upscale} {locked_upscale_res}"
+                                            else:
+                                                _up_tmp.unlink(missing_ok=True)
                             except Exception:
                                 pass
                     _check_cancel(job_id)
@@ -1884,10 +1963,8 @@ def _merge(job_id: int) -> None:
                 outro_hook=ep_outro_hook,
             )
             _apply_bgm(out_16_9)
-            # Also produce 4:5 from vertical master
-            tmp_16 = folder / "_tmp_ignore_16x9.mp4"
-            export_ratios(master, out_4_5, tmp_16)
-            tmp_16.unlink(missing_ok=True)
+            # Also produce 4:5 from vertical master (skip redundant 16:9 re-encode)
+            export_ratios(master, out_4_5, None)
             episode.final_video_9_16 = str(master)
             episode.final_video_4_5 = str(out_4_5)
             episode.final_video_16_9 = str(out_16_9)
