@@ -1,222 +1,148 @@
 {% extends "base.html" %}
 {% block title %}{{ series.title }} — Drama Studio{% endblock %}
 {% block content %}
-{% set c_prefs = compute_prefs|default({'video_target': 'split', 'video_model': 'ltx-2.5-22b', 'llm_model': 'gemini-3-flash-preview', 'tts_model': 'eleven_multilingual_v2', 'keyframe_engine': 'flux1-dev-pulid'}) %}
+{% set c_prefs = compute_prefs|default({'video_target': 'split', 'video_model': 'ltx-2.5-22b', 'llm_model': 'gemini-3-flash-preview', 'tts_model': 'eleven_multilingual_v2', 'keyframe_engine': 'flux1-dev-pulid', 'aspect_mode': '9:16'}) %}
 {% set c_vtarget = c_prefs.get('video_target', c_prefs.get('backend', 'split')) %}
-<p class="tiny" style="margin:0 0 4px"><a href="/studio">← {{ L('All Series', 'ซีรีส์ทั้งหมด') }}</a></p>
-<div class="studio-header">
-  <div style="min-width:0">
-    <div class="row" style="gap:8px;flex-wrap:wrap">
-      <h1 style="margin:0;word-break:break-word">{{ series.title }}</h1>
-      <span class="badge">{{ genres.get(series.genre, series.genre) }}</span>
-    </div>
-    <p class="muted" style="margin:4px 0 0;max-width:68ch">{{ series.synopsis }}</p>
-    <div class="row mt-8" style="gap:6px;flex-wrap:wrap">
-      <span class="badge green">{{ L('Video', 'วิดีโอ') }}: {{ c_prefs.get('video_model', 'ltx-2.5-22b') }}</span>
-      <span class="badge gray">{{ L('Voice', 'เสียง') }}: {{ c_prefs.get('tts_model', 'eleven_multilingual_v2') }}</span>
-      <span class="badge gray">{{ L('Image', 'ภาพ') }}: {{ c_prefs.get('keyframe_engine', 'flux1-dev-pulid') }}</span>
-      <a class="tiny" href="/settings/vault">{{ L('Change servers', 'เปลี่ยนเซิร์ฟเวอร์') }} →</a>
-    </div>
-    {% set _vs_low = (series.visual_style or '')|lower %}
-    {% set _is_glam = ('glam' in _vs_low) or ('luxury' in _vs_low) or ('ไฮแฟชั่น' in _vs_low) %}
-    {% set _is_dark = ('noir' in _vs_low) or ('dark' in _vs_low) %}
-    {% set _is_raw = (not _is_glam and not _is_dark) and (('raw' in _vs_low) or ('candid' in _vs_low) or ('35mm' in _vs_low)) %}
-    <div class="row mt-8" style="gap:6px;flex-wrap:wrap;align-items:center">
-      {% if _is_glam %}
-        <span class="badge badge-glam" title="{{ series.visual_style }}">{{ L('Style: Luxury Glam', 'โทนภาพ: Luxury Glam') }}</span>
-      {% elif _is_dark %}
-        <span class="badge gray" title="{{ series.visual_style }}">{{ L('Style: Dark Cinema', 'โทนภาพ: Dark Cinema') }}</span>
-      {% else %}
-        <span class="badge gray" title="{{ series.visual_style }}">{{ L('Style: Raw 35mm', 'โทนภาพ: Raw 35mm') }}</span>
-      {% endif %}
-      <form method="post" action="/studio/series/{{ series.id }}/visual-style" class="row" style="margin:0;gap:4px;flex-wrap:wrap" aria-label="{{ L('Switch Visual Style Preset', 'สลับโทนภาพซีรีส์') }}">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="hidden" name="back" value="/studio/series/{{ series.id }}">
-        <button type="submit" name="preset" value="luxury_glam" class="btn-ios-quiet btn-small btn-glam {% if _is_glam %}is-active{% endif %}" style="padding:3px 9px;font-size:11.5px">{{ L('Luxury Glam', 'Luxury Glam') }}</button>
-        <button type="submit" name="preset" value="raw_candid" class="btn-ios-quiet btn-small" style="padding:3px 9px;font-size:11.5px;{% if _is_raw %}border-color:var(--ios-blue);background:var(--ios-blue-soft);color:var(--ios-blue);font-weight:700{% endif %}">{{ L('Raw 35mm', 'Raw 35mm') }}</button>
-        <button type="submit" name="preset" value="dark_thriller" class="btn-ios-quiet btn-small" style="padding:3px 9px;font-size:11.5px;{% if _is_dark %}border-color:var(--ios-blue);background:var(--ios-blue-soft);color:var(--ios-blue);font-weight:700{% endif %}">{{ L('Dark Cinema', 'Dark Cinema') }}</button>
-      </form>
+{% set cur_s_aspect = c_prefs.get('aspect_mode', '9:16') %}
+{% set cover_v = request.query_params.get('cover_v', '') %}
+{% set _vs_low = (series.visual_style or '')|lower %}
+{% set _is_glam = ('glam' in _vs_low) or ('luxury' in _vs_low) or ('ไฮแฟชั่น' in _vs_low) %}
+{% set _is_dark = ('noir' in _vs_low) or ('dark' in _vs_low) %}
+{% set _is_raw = (not _is_glam and not _is_dark) and (('raw' in _vs_low) or ('candid' in _vs_low) or ('35mm' in _vs_low)) %}
+{% set ns = namespace(sec=0, ready=0) %}
+{% for ep in episodes %}
+  {% if ep.status in ['ready', 'published'] %}{% set ns.ready = ns.ready + 1 %}{% endif %}
+  {% for sc in ep.scenes %}{% set ns.sec = ns.sec + (sc.duration_sec or 0) %}{% endfor %}
+{% endfor %}
+
+<div class="row" style="justify-content:space-between;margin-bottom:8px;gap:8px;flex-wrap:wrap">
+  <a class="tiny" href="/studio" style="text-decoration:none">← {{ L('All Series', 'ซีรีส์ทั้งหมด') }}</a>
+  <div class="row tiny" style="gap:8px">
+    <span>{{ c_prefs.get('video_model', 'ltx-2.5-22b') }} · {{ c_prefs.get('tts_model', 'eleven_multilingual_v2') }}</span>
+    <a href="/settings/vault">{{ L('Compute Settings ->', 'ตั้งค่าเซิร์ฟเวอร์ ->') }}</a>
+  </div>
+</div>
+
+<!-- Compact Modern Series Hero -->
+<section class="ios-card sd-hero" aria-label="Series header">
+  <div class="sd-hero-top">
+    <img src="/studio/series/{{ series.id }}/cover/9x16?auto=1{% if cover_v %}&v={{ cover_v }}{% endif %}" data-zoom-src="/studio/series/{{ series.id }}/cover/9x16{% if cover_v %}?v={{ cover_v }}{% endif %}" data-zoomable alt="{{ series.title }}" class="sd-hero-poster" loading="lazy" onerror="this.style.display='none'">
+    <div class="sd-hero-info">
+      <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+        <span class="badge">{{ genres.get(series.genre, series.genre) }}</span>
+        <span class="badge gray">{{ episodes|length }} {{ L('ep', 'ตอน') }} · ~{{ (ns.sec / 60)|round(1) }} {{ L('min', 'นาที') }}</span>
+        <span class="badge {% if ns.ready %}green{% else %}gray{% endif %}">{{ ns.ready }}/{{ episodes|length }} {{ L('ready', 'พร้อม') }}</span>
+      </div>
+      <h1 class="sd-hero-title">{{ series.title }}</h1>
+      <p class="tiny sd-hero-syn" title="{{ series.synopsis }}">{{ series.synopsis }}</p>
+
+      <!-- Compact Style Preset Row -->
+      <div class="row mt-8" style="gap:6px;flex-wrap:wrap;align-items:center">
+        <span class="tiny" style="font-weight:600">{{ L('Visual Style:', 'โทนภาพ:') }}</span>
+        <form method="post" action="/studio/series/{{ series.id }}/visual-style" class="row" style="margin:0;gap:4px;flex-wrap:wrap">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="back" value="/studio/series/{{ series.id }}">
+          <button type="submit" name="preset" value="luxury_glam" class="btn-ios-quiet btn-small btn-glam {% if _is_glam %}is-active{% endif %}" style="padding:3px 9px;font-size:11px">Luxury Glam</button>
+          <button type="submit" name="preset" value="raw_candid" class="btn-ios-quiet btn-small" style="padding:3px 9px;font-size:11px;{% if _is_raw %}border-color:var(--ios-blue);background:var(--ios-blue-soft);color:var(--ios-blue);font-weight:700{% endif %}">Raw 35mm</button>
+          <button type="submit" name="preset" value="dark_thriller" class="btn-ios-quiet btn-small" style="padding:3px 9px;font-size:11px;{% if _is_dark %}border-color:var(--ios-blue);background:var(--ios-blue-soft);color:var(--ios-blue);font-weight:700{% endif %}">Dark Cinema</button>
+        </form>
+      </div>
     </div>
   </div>
-  <div class="row" style="gap:6px;flex-wrap:wrap;min-width:0">
-    <form method="post" action="/studio/series/{{ series.id }}/rewrite-all" style="margin:0" data-confirm="{{ L('Rewrite all episodes continuously using ' ~ c_prefs.get('llm_model', 'gemini-3-flash-preview') ~ ' on ai.nutthawut.dev?', 'ให้ LLM (' ~ c_prefs.get('llm_model', 'gemini-3-flash-preview') ~ ') เขียนบทใหม่ต่อเนื่องทั้งซีรีส์หรือไม่?') }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-quiet btn-small" type="submit">{{ L('Rewrite All with LLM', 'เขียนบททั้งซีรีส์ด้วย LLM') }}</button>
-    </form>
-    <form method="post" action="/studio/series/{{ series.id }}/render-all" class="row" style="margin:0;gap:4px;flex-wrap:wrap" data-confirm="{{ L('Queue all approved episodes to render on the selected GPU server(s)?', 'ส่งทุกตอนที่อนุมัติแล้วเข้าคิวเรนเดอร์บนเซิร์ฟเวอร์ที่เลือกหรือไม่?') }}">
+
+  <!-- Compact Unified Action Bar -->
+  <div class="sd-action-bar">
+    <form method="post" action="/studio/series/{{ series.id }}/render-all" class="row" style="margin:0;gap:5px;flex-wrap:wrap;align-items:center" data-confirm="{{ L('Queue all approved episodes to render on the selected GPU server(s)?', 'ส่งทุกตอนที่อนุมัติแล้วเข้าคิวเรนเดอร์บนเซิร์ฟเวอร์ที่เลือกหรือไม่?') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="quality" value="tela_h3_ref2va">
-      {% set cur_s_aspect = (compute_prefs.get('aspect_mode', '9:16') if compute_prefs else '9:16') %}
-      <select name="aspect_mode" aria-label="{{ L('Video Format', 'รูปแบบวิดีโอ') }}" style="width:auto;max-width:100%;min-width:0;padding:5px 8px;font-size:12px">
+      <select name="aspect_mode" aria-label="{{ L('Video Format', 'รูปแบบวิดีโอ') }}" style="width:auto;padding:5px 8px;font-size:12px">
         <option value="9:16" {% if cur_s_aspect == '9:16' %}selected{% endif %}>{{ L('Vertical 9:16', 'แนวตั้ง 9:16') }}</option>
         <option value="16:9" {% if cur_s_aspect == '16:9' %}selected{% endif %}>{{ L('Landscape 16:9', 'แนวนอน 16:9') }}</option>
         <option value="both" {% if cur_s_aspect == 'both' %}selected{% endif %}>{{ L('Both 9:16 + 16:9', 'ทั้งสองแนว 9:16+16:9') }}</option>
       </select>
-      <select name="server_target" aria-label="{{ L('Target Render Server', 'เลือกเซิร์ฟเวอร์เรนเดอร์') }}" style="width:auto;max-width:100%;min-width:0;padding:5px 8px;font-size:12px">
-        <option value="split" {% if c_vtarget == 'split' %}selected{% endif %}>{{ L('Vast.ai + Colab Offload', 'Vast หลัก + Colab ช่วย') }}</option>
-        <option value="balance">{{ L('Split Episodes 2x (Vast / Colab)', 'แบ่งตอนรัน 2 เครื่องพร้อมกัน') }}</option>
-        <option value="vast" {% if c_vtarget == 'vast' %}selected{% endif %}>{{ L('Vast.ai A100/5090 Only', 'Vast.ai A100/5090 ล้วน') }}</option>
-        <option value="colab" {% if c_vtarget == 'colab' %}selected{% endif %}>{{ L('Colab Pro+ (A100 / L4) Only', 'Colab Pro+ (A100 / L4) ล้วน') }}</option>
+      <select name="server_target" aria-label="{{ L('Target Render Server', 'เลือกเซิร์ฟเวอร์เรนเดอร์') }}" style="width:auto;padding:5px 8px;font-size:12px">
+        <option value="split" {% if c_vtarget == 'split' %}selected{% endif %}>{{ L('Vast + Colab', 'Vast หลัก + Colab ช่วย') }}</option>
+        <option value="balance">{{ L('Split 2x Parallel', 'แบ่งตอนรัน 2 เครื่อง') }}</option>
+        <option value="vast" {% if c_vtarget == 'vast' %}selected{% endif %}>Vast.ai A100</option>
+        <option value="colab" {% if c_vtarget == 'colab' %}selected{% endif %}>Colab Pro+ (L4/A100)</option>
       </select>
-      <button class="btn-ios-primary btn-small" type="submit">{{ L('Render Season (LTX-2.5)', 'เรนเดอร์ทั้งซีรีส์ (LTX-2.5)') }}</button>
+      <button class="btn-ios-primary btn-small" type="submit">{{ L('Render Season', 'เรนเดอร์ทั้งซีรีส์') }}</button>
     </form>
-    {% if episodes|selectattr('status', 'in', ['queued', 'rendering'])|list %}
-    <form method="post" action="/studio/series/{{ series.id }}/cancel-all" style="margin:0" data-confirm="{{ L('Stop rendering all episodes in this series?', 'หยุดการเรนเดอร์ทุกตอนของซีรีส์นี้?') }}" data-confirm-tone="danger">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-danger btn-small" type="submit">{{ L('Stop All Renders', 'หยุดเรนเดอร์ทั้งซีรีส์') }}</button>
-    </form>
-    {% endif %}
-    <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/trailer">{{ L('Trailer Studio', 'เทรลเลอร์') }}</a>
-    <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/bible.md" download>{{ L('Export Script', 'ดาวน์โหลดบท .md') }}</a>
-    <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/export-bundle" download>{{ L('Export Full Series (.zip)', 'Export ซีรีส์ทั้งหมด (.zip)') }}</a>
-    <form method="post" action="/studio/series/{{ series.id }}/episodes" style="margin:0">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-primary btn-small" type="submit">{{ L('New Episode', '+ เพิ่มตอนใหม่') }}</button>
-    </form>
-    <form method="post" action="/studio/series/{{ series.id }}/delete" style="margin:0" data-confirm="{{ L('Delete this entire series including all episodes, characters, and video files?', 'ลบทั้งซีรีส์รวมทุกตอน ตัวละคร และไฟล์วิดีโอทั้งหมดหรือไม่?') }}" data-confirm-tone="danger">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-danger btn-small" type="submit">{{ L('Delete Series', 'ลบทั้งซีรีส์') }}</button>
-    </form>
-  </div>
-</div>
 
-<div class="grid-2 mt-16 align-start">
-  <section style="display:grid;gap:12px">
-    {% set cover_v = request.query_params.get('cover_v', '') %}
-    <article class="ios-card" id="series-cover-card" aria-label="Series Cover Poster">
-      <style>
-        .cover-preview-grid { display:grid; grid-template-columns:minmax(108px, 148px) minmax(0, 1fr); gap:12px; align-items:end; margin-bottom:12px; }
-        .cover-frame { position:relative; border-radius:10px; overflow:hidden; background:#0b0c12; border:1px solid var(--ios-line); box-shadow:0 6px 18px rgba(0,0,0,0.14); }
-        .cover-frame-9x16 { aspect-ratio:9 / 16; }
-        .cover-frame-16x9 { aspect-ratio:16 / 9; }
-        .cover-frame img { width:100%; height:100%; object-fit:cover; display:block; }
-        .cover-ratio-tag { position:absolute; top:6px; left:6px; padding:2px 7px; border-radius:999px; font-size:10.5px; font-weight:600; background:rgba(10,11,16,0.78); color:#f4e4bc; border:1px solid rgba(224,176,88,0.45); letter-spacing:0.02em; }
-        .cover-empty-box { padding:16px 14px; border-radius:10px; background:var(--ios-input-bg); border:1px dashed var(--ios-line-strong); margin-bottom:12px; }
-        @media (max-width: 520px) {
-          .cover-preview-grid { grid-template-columns:1fr; }
-          .cover-frame-9x16 { max-width:190px; }
-        }
-      </style>
-      <div class="row" style="justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
-        <h2 style="margin:0">{{ L('Series Cover / Poster', 'ปกซีรีส์อัตโนมัติ (Poster)') }}</h2>
-        <span class="badge gray" id="cover-status-badge">{{ series.characters|length }} {{ L('cast included', 'นักแสดงครบทุกคน') }}</span>
-      </div>
-      <p class="tiny" style="margin:0 0 10px">
-        {{ L('Auto-composed 9:16 vertical cinema poster and 16:9 widescreen cover featuring all cast portraits and bold Prompt typography.', 'จัดองค์ประกอบโปสเตอร์หนัง 9:16 และปกแนวนอน 16:9 อัตโนมัติ รวมหน้านักแสดงจริงครบทุกคนพร้อมชื่อเรื่องเด่นชัดด้วยฟอนต์ Prompt') }}
-      </p>
-
-      <div id="cover-preview-grid" class="cover-preview-grid">
-        <a class="cover-frame cover-frame-9x16" href="/studio/series/{{ series.id }}/cover/9x16{% if cover_v %}?v={{ cover_v }}{% endif %}" target="_blank" rel="noopener" title="{{ L('Open 9:16 Poster', 'เปิดดูปก 9:16 ขนาดเต็ม') }}">
-          <span class="cover-ratio-tag">9:16</span>
-          <img id="cover-img-9x16" src="/studio/series/{{ series.id }}/cover/9x16?auto=1{% if cover_v %}&v={{ cover_v }}{% endif %}" alt="{{ series.title }} 9:16 Poster" loading="lazy">
-        </a>
-        <a class="cover-frame cover-frame-16x9" href="/studio/series/{{ series.id }}/cover/16x9{% if cover_v %}?v={{ cover_v }}{% endif %}" target="_blank" rel="noopener" title="{{ L('Open 16:9 Cover', 'เปิดดูปก 16:9 ขนาดเต็ม') }}">
-          <span class="cover-ratio-tag">16:9</span>
-          <img id="cover-img-16x9" src="/studio/series/{{ series.id }}/cover/16x9?auto=1{% if cover_v %}&v={{ cover_v }}{% endif %}" alt="{{ series.title }} 16:9 Cover" loading="lazy">
-        </a>
-      </div>
-
-      <div id="cover-empty-box" class="cover-empty-box" style="display:none">
-        <p class="tiny" style="margin:0">{{ L('No cover generated yet. Click Auto Generate Cover below to compose 9:16 and 16:9 posters with your full cast.', 'ยังไม่ได้สร้างปกซีรีส์ กดปุ่มด้านล่างเพื่อสร้างปก 9:16 และ 16:9 อัตโนมัติพร้อมนักแสดงครบทุกคน') }}</p>
-      </div>
-
-      <form method="post" action="/studio/series/{{ series.id }}/generate-cover" style="margin:0">
+    <div class="row" style="gap:5px;flex-wrap:wrap;align-items:center">
+      {% if episodes|selectattr('status', 'in', ['queued', 'rendering'])|list %}
+      <form method="post" action="/studio/series/{{ series.id }}/cancel-all" style="margin:0" data-confirm="{{ L('Stop rendering all episodes?', 'หยุดการเรนเดอร์ทุกตอนของซีรีส์นี้?') }}" data-confirm-tone="danger">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
-          <button class="btn-ios-primary btn-small" type="submit">{{ L('Auto Generate Cover', 'สร้างปกซีรีส์อัตโนมัติ (ครบทุกตัวละคร)') }}</button>
-          <a id="cover-dl-9x16" class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/cover/9x16?download=1" download style="display:none">{{ L('Download 9:16', 'ดาวน์โหลด 9:16') }}</a>
-          <a id="cover-dl-16x9" class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/cover/16x9?download=1" download style="display:none">{{ L('Download 16:9', 'ดาวน์โหลด 16:9') }}</a>
-        </div>
-        <label class="tiny" style="display:flex;align-items:flex-start;gap:6px;margin-top:8px;cursor:pointer">
-          <input type="checkbox" name="use_ai_bg" value="1" style="width:auto;margin:2px 0 0;flex-shrink:0">
-          <span>{{ L('Generate AI cinema backdrop via AI Gateway (optional)', 'สร้างพื้นหลังภาพยนตร์ด้วย AI Gateway (ไม่บังคับ — มีฉากหลัง Cinema อัตโนมัติอยู่แล้ว)') }}</span>
-        </label>
+        <button class="btn-ios-danger btn-small" type="submit">{{ L('Stop All', 'หยุดเรนเดอร์ทั้งหมด') }}</button>
       </form>
-
-      <script>
-        (function () {
-          var img9 = document.getElementById('cover-img-9x16');
-          var img16 = document.getElementById('cover-img-16x9');
-          var grid = document.getElementById('cover-preview-grid');
-          var emptyBox = document.getElementById('cover-empty-box');
-          var dl9 = document.getElementById('cover-dl-9x16');
-          var dl16 = document.getElementById('cover-dl-16x9');
-          var failed = 0;
-          function onReady(dl) {
-            if (dl) dl.style.display = 'inline-flex';
-            if (grid) grid.style.display = 'grid';
-            if (emptyBox) emptyBox.style.display = 'none';
-          }
-          function onFail() {
-            failed += 1;
-            if (failed >= 2) {
-              if (grid) grid.style.display = 'none';
-              if (emptyBox) emptyBox.style.display = 'block';
-            }
-          }
-          if (img9) {
-            img9.addEventListener('load', function () { onReady(dl9); });
-            img9.addEventListener('error', onFail);
-            if (img9.complete) {
-              if (img9.naturalWidth > 0) onReady(dl9);
-              else onFail();
-            }
-          }
-          if (img16) {
-            img16.addEventListener('load', function () { onReady(dl16); });
-            img16.addEventListener('error', onFail);
-            if (img16.complete) {
-              if (img16.naturalWidth > 0) onReady(dl16);
-              else onFail();
-            }
-          }
-        })();
-      </script>
-    </article>
-
-    <article class="ios-card">
-      <div class="row" style="justify-content:space-between;margin-bottom:6px">
-        <h2 style="margin:0">{{ L('Cast', 'ตัวละคร') }} ({{ series.characters|length }})</h2>
-        <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/characters">{{ L('Manage Cast', 'จัดการตัวละคร') }}</a>
-      </div>
-      {% for character in series.characters %}
-        <div class="char-row" style="flex-wrap:wrap">
-          {% if sheets.get(character.id) %}
-            <img class="char-thumb" src="/media/{{ sheets[character.id] }}?v={{ (sheet_versions|default({})).get(character.id, 1) }}" alt="{{ character.name }}" loading="lazy">
-          {% endif %}
-          <div style="flex:1 1 160px;min-width:0">
-            <div class="row" style="justify-content:space-between">
-              <strong>{{ character.name }}</strong>
-              <span class="badge gray">{{ role_labels.get(character.role_type, character.role_type) }}</span>
-            </div>
-            <p class="tiny" style="margin:4px 0 6px">{{ character.appearance_prompt }}</p>
-            <form method="post" action="/studio/series/{{ series.id }}/characters/{{ character.id }}/delete" style="margin:0" data-confirm="{{ L('Delete character?', 'ลบตัวละครนี้หรือไม่?') }}" data-confirm-tone="danger">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <button class="btn-ios-quiet btn-small" type="submit">{{ t('common.delete') }}</button>
-            </form>
-          </div>
+      {% endif %}
+      <form method="post" action="/studio/series/{{ series.id }}/episodes" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn-ios-quiet btn-small" type="submit">{{ L('+ Episode', '+ เพิ่มตอนใหม่') }}</button>
+      </form>
+      <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/trailer">{{ L('Trailer', 'เทรลเลอร์') }}</a>
+      <details class="sd-more-menu">
+        <summary class="btn-ios-quiet btn-small">{{ L('More ▾', 'เพิ่มเติม ▾') }}</summary>
+        <div class="sd-more-pop ios-card">
+          <form method="post" action="/studio/series/{{ series.id }}/rewrite-all" style="margin:0" data-confirm="{{ L('Rewrite all episodes continuously using LLM?', 'ให้ LLM เขียนบทใหม่ต่อเนื่องทั้งซีรีส์หรือไม่?') }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button type="submit" class="sd-menu-item">{{ L('Rewrite All with LLM', 'เขียนบททั้งซีรีส์ด้วย LLM') }}</button>
+          </form>
+          <a class="sd-menu-item" href="/studio/series/{{ series.id }}/bible.md" download>{{ L('Download Script (.md)', 'ดาวน์โหลดบท (.md)') }}</a>
+          <a class="sd-menu-item" href="/studio/series/{{ series.id }}/export-bundle" download>{{ L('Export Full Series (.zip)', 'Export ซีรีส์ทั้งหมด (.zip)') }}</a>
+          <div style="border-top:1px solid var(--ios-border);margin:4px 0"></div>
+          <form method="post" action="/studio/series/{{ series.id }}/delete" style="margin:0" data-confirm="{{ L('Delete this entire series including all episodes, characters, and files?', 'ลบทั้งซีรีส์รวมทุกตอน ตัวละคร และไฟล์ทั้งหมดหรือไม่?') }}" data-confirm-tone="danger">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button type="submit" class="sd-menu-item" style="color:#dc2626">{{ L('Delete Entire Series', 'ลบทั้งซีรีส์') }}</button>
+          </form>
         </div>
-      {% else %}
-        <p class="tiny">{{ L('No characters added yet.', 'ยังไม่มีตัวละคร') }}</p>
-      {% endfor %}
-    </article>
+      </details>
+    </div>
+  </div>
+</section>
 
-    <details class="compact-panel">
-      <summary>{{ L('+ Add Character', '+ เพิ่มตัวละครใหม่') }}</summary>
-      <div class="panel-body">
-        <form method="post" action="/studio/series/{{ series.id }}/characters">
+<!-- 2-Column Balanced Workspace -->
+<div class="sd-layout mt-16">
+  <!-- Left Compact Assets Column -->
+  <aside class="sd-side-col">
+    <!-- Cast Compact Avatar Grid -->
+    <article class="ios-card" style="padding:14px 16px">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <strong style="font-size:14px">{{ L('Cast', 'ตัวละคร') }} ({{ series.characters|length }})</strong>
+        <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/characters" style="font-size:11.5px">{{ L('Manage 26 Slots ->', 'จัดการคลังรูป ->') }}</a>
+      </div>
+      {% if series.characters %}
+      <div class="sd-cast-grid">
+        {% for character in series.characters %}
+        <div class="sd-cast-item">
+          {% if sheets.get(character.id) %}
+            <img class="sd-cast-img" src="/media/{{ sheets[character.id] }}?w=360&v={{ (sheet_versions|default({})).get(character.id, 1) }}" data-zoom-src="/media/{{ sheets[character.id] }}?v={{ (sheet_versions|default({})).get(character.id, 1) }}" data-zoomable alt="{{ character.name }}" loading="lazy" decoding="async">
+          {% else %}
+            <div class="sd-cast-img sd-cast-empty">{{ character.name[:2] }}</div>
+          {% endif %}
+          <div class="sd-cast-name" title="{{ character.name }}">{{ character.name }}</div>
+          <div class="tiny" style="font-size:10px">{{ role_labels.get(character.role_type, character.role_type) }}</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+        <p class="tiny" style="margin:0">{{ L('No characters added yet.', 'ยังไม่มีตัวละคร') }}</p>
+      {% endif %}
+      <details class="mt-12">
+        <summary class="tiny" style="cursor:pointer;font-weight:600;color:var(--ios-blue)">{{ L('+ Add New Character', '+ เพิ่มตัวละครใหม่') }}</summary>
+        <form method="post" action="/studio/series/{{ series.id }}/characters" class="mt-8">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <div class="grid-2">
-            <div class="field"><label for="c-name">{{ L('Name', 'ชื่อตัวละคร') }}</label><input id="c-name" name="name" required></div>
+            <div class="field"><label for="c-name">{{ L('Name', 'ชื่อ') }}</label><input id="c-name" name="name" required></div>
             <div class="field"><label for="c-role">{{ L('Role', 'บทบาท') }}</label>
               <select id="c-role" name="role_type">
-                <option value="supporting">{{ L('Supporting', 'สมทบ') }}</option>
                 <option value="protagonist">{{ L('Lead', 'หลัก') }}</option>
                 <option value="antagonist">{{ L('Antagonist', 'ตัวร้าย') }}</option>
+                <option value="supporting">{{ L('Supporting', 'สมทบ') }}</option>
               </select>
             </div>
           </div>
-          <div class="field"><label for="c-app">{{ L('Appearance & Wardrobe', 'ลักษณะใบหน้าและชุด') }}</label><textarea id="c-app" name="appearance" required style="min-height:64px"></textarea></div>
+          <div class="field"><label for="c-app">{{ L('Appearance', 'ลักษณะใบหน้าและชุด') }}</label><textarea id="c-app" name="appearance" required style="min-height:54px"></textarea></div>
           <div class="field"><label for="c-voice">{{ L('Voice', 'เสียงพากย์') }}</label>
             <select id="c-voice" name="voice_id">
               {% for vid, vlabel, _vlang in voice_options|default([]) %}
@@ -229,157 +155,184 @@
           </div>
           <button class="btn-ios-primary btn-small" type="submit">{{ L('Add Character', 'เพิ่มตัวละคร') }}</button>
         </form>
-      </div>
-    </details>
-
-    {% if trailer_readiness %}
-    <article class="ios-card trailer-gate-card" aria-label="Trailer readiness">
-      <div class="row" style="justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
-        <h2 style="margin:0">{{ L('Movie & Series Trailer', 'เทรลเลอร์หนัง / ซีรีส์') }}</h2>
-        <span class="badge {% if trailer_readiness.ready %}green{% else %}orange{% endif %}">
-          {% if trailer_readiness.ready %}{{ L('Ready', 'พร้อมสร้าง') }} ({{ trailer_readiness.score_pct }}%){% else %}{{ trailer_readiness.passed_count }}/{{ trailer_readiness.total_count }} {{ L('complete', 'ข้อครบแล้ว') }}{% endif %}
-        </span>
-      </div>
-      <div class="trailer-progress-bar" aria-hidden="true"><span style="width:{{ trailer_readiness.score_pct }}%"></span></div>
-      <ul class="trailer-check-list">
-        {% for chk in trailer_readiness.checks %}
-          <li class="{% if chk.ok %}is-ok{% else %}is-miss{% endif %}">
-            <span>{{ '✓' if chk.ok else '—' }} {{ chk.label }}</span>
-            {% if not chk.ok %}<a class="tiny" href="{{ chk.fix_url }}">{{ chk.fix_label }} →</a>{% endif %}
-          </li>
-        {% endfor %}
-      </ul>
-      <div class="row mt-12" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
-        {% if trailer_meta %}
-          <span class="tiny">{{ trailer_meta.trailer_label }} ({{ trailer_meta.duration_s }}s)</span>
-        {% elif not trailer_readiness.ready %}
-          <span class="tiny">{{ L('Complete all requirements above to unlock trailer generation.', 'กรอกข้อมูลให้ครบทั้ง 5 ข้อเพื่อปลดล็อก') }}</span>
-        {% else %}
-          <span class="tiny">{{ L('Unlocked for both Movie Trailer and Series Trailer.', 'ปลดล็อกแล้ว สร้างได้ทั้งเทรลเลอร์หนังและซีรีส์') }}</span>
-        {% endif %}
-        <a class="btn-ios-primary btn-small" href="/studio/series/{{ series.id }}/trailer">
-          {% if trailer_meta %}{{ L('Open Trailer Studio', 'เปิดดู / สร้างใหม่') }}{% elif trailer_readiness.ready %}{{ L('Open Trailer Studio', 'เปิด Trailer Studio') }}{% else %}{{ L('View Requirements', 'ดูรายการที่ขาด') }}{% endif %}
-        </a>
-      </div>
-    </article>
-    {% endif %}
-
-    {% set locs = locations|default([]) %}
-    <article class="ios-card" id="locations-card" aria-label="Location Bible">
-      <div class="row" style="justify-content:space-between;gap:6px;margin-bottom:8px">
-        <h2 style="margin:0">{{ L('Locations', 'คลังสถานที่ประจำเรื่อง') }}</h2>
-        <span class="badge gray">{{ locs|length }}</span>
-      </div>
-      {% for loc in locs %}
-        <div class="char-row" style="flex-wrap:wrap">
-          {% if loc.ref_image_rel %}
-            <img class="char-thumb" src="/media/{{ loc.ref_image_rel }}" alt="{{ loc.name }}" loading="lazy" style="width:76px;height:76px;object-fit:cover">
-          {% endif %}
-          <div style="flex:1 1 160px;min-width:0">
-            <div class="row" style="justify-content:space-between;gap:6px">
-              <strong style="word-break:break-word">{{ loc.name }}</strong>
-              {% if loc.mood %}<span class="badge gray">{{ loc.mood }}</span>{% endif %}
-            </div>
-            <p class="tiny" style="margin:4px 0 6px;word-break:break-word">{{ loc.prompt }}</p>
-            <form method="post" action="/studio/series/{{ series.id }}/locations/{{ loc.id }}/delete" style="margin:0" data-confirm="{{ L('Delete location?', 'ลบสถานที่นี้หรือไม่?') }}" data-confirm-tone="danger">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <button class="btn-ios-danger btn-small" type="submit">{{ t('common.delete') }}</button>
-            </form>
-          </div>
-        </div>
-      {% else %}
-        <p class="tiny" style="margin:0 0 8px">{{ L('No recurring locations saved yet.', 'ยังไม่มีสถานที่ประจำเรื่อง เพิ่มฉากหลักเพื่อให้แสงและบรรยากาศต่อเนื่องทุกตอน') }}</p>
-      {% endfor %}
-      <details class="compact-panel mt-12" style="box-shadow:none">
-        <summary style="padding:8px 10px;font-size:12.5px">{{ L('+ Add Location', '+ เพิ่มสถานที่ประจำเรื่อง') }}</summary>
-        <div class="panel-body" style="padding:10px">
-          <form method="post" action="/studio/series/{{ series.id }}/locations" enctype="multipart/form-data">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <div class="grid-2">
-              <div class="field"><label for="loc-name">{{ L('Location Name', 'ชื่อสถานที่') }}</label><input id="loc-name" name="name" required maxlength="120" placeholder="{{ L('e.g. Riverside Cafe', 'เช่น คาเฟ่ริมแม่น้ำ') }}"></div>
-              <div class="field"><label for="loc-mood">{{ L('Lighting / Mood', 'อารมณ์/แสง') }}</label><input id="loc-mood" name="mood" maxlength="80" placeholder="{{ L('e.g. Warm golden hour', 'เช่น อบอุ่น แสงเย็น') }}"></div>
-            </div>
-            <div class="field"><label for="loc-prompt">{{ L('Location Prompt', 'พรอมป์ล็อกฉาก') }}</label><textarea id="loc-prompt" name="prompt" required style="min-height:60px" placeholder="{{ L('Architecture, color palette, lighting, props...', 'รายละเอียดสถาปัตยกรรม โทนสี แสง อุปกรณ์ประกอบฉาก') }}"></textarea></div>
-            <div class="field"><label for="loc-img">{{ L('Reference Image (optional)', 'ภาพอ้างอิงสถานที่ (ไม่บังคับ)') }}</label><input id="loc-img" type="file" name="image" accept="image/*"></div>
-            <button class="btn-ios-primary btn-small" type="submit">{{ L('Save Location', 'บันทึกสถานที่') }}</button>
-          </form>
-        </div>
       </details>
     </article>
 
-    <article class="ios-card" id="channel-logo-card" aria-label="Channel Logo Watermark">
-      <div class="row" style="justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
-        <h2 style="margin:0">{{ L('Channel Logo Watermark', 'โลโก้ช่องประจำซีรีส์ (Watermark)') }}</h2>
-        <span class="badge {% if channel_logo_rel %}green{% else %}gray{% endif %}">
-          {% if channel_logo_rel %}{{ L('Active · Top-Right', 'เปิดใช้งาน · มุมขวาบน') }}{% else %}{{ L('Not set', 'ยังไม่ได้ตั้งค่า') }}{% endif %}
-        </span>
+    <!-- Series Poster Card (Compact) -->
+    <article class="ios-card" id="series-cover-card" style="padding:14px 16px">
+      <div class="row" style="justify-content:space-between;gap:6px;margin-bottom:8px">
+        <strong style="font-size:14px">{{ L('Series Poster (9:16 & 16:9)', 'ปกซีรีส์อัตโนมัติ') }}</strong>
+        <span class="badge gray" style="font-size:10.5px">{{ series.characters|length }} {{ L('cast', 'คน') }}</span>
       </div>
-      <p class="tiny" style="margin:0 0 10px">
-        {{ L('Transparent PNG or WebP (auto-scaled to max 220px width). Automatically overlaid in the top-right corner of every rendered episode.', 'รองรับไฟล์ PNG หรือ WebP พื้นหลังโปร่งใส (ปรับความกว้างไม่เกิน 220px อัตโนมัติ) ระบบจะซ้อนโลโก้มุมขวาบนให้ทุกตอนเมื่อเรนเดอร์หรือประกอบวิดีโอ') }}
-      </p>
-      {% if channel_logo_rel %}
-      <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px;padding:10px 12px;border-radius:10px;background:#111318;border:1px solid var(--ios-line)">
-        <img src="/media/{{ channel_logo_rel }}?v={{ channel_logo_ver|default(1) }}" alt="{{ series.title }} Channel Logo" style="max-width:132px;max-height:56px;width:auto;height:auto;object-fit:contain;display:block">
-        <div style="flex:1 1 140px;min-width:0">
-          <div class="tiny" style="color:#d1d5db">{{ L('Top-right broadcast overlay (88% opacity)', 'ซ้อนมุมขวาบนสไตล์ช่องละครทีวี (ความโปร่ง 88%)') }}</div>
+      <div class="sd-poster-grid">
+        <div class="sd-poster-box sd-poster-9">
+          <span class="sd-poster-tag">9:16</span>
+          <img id="cover-img-9x16" src="/studio/series/{{ series.id }}/cover/9x16?auto=1{% if cover_v %}&v={{ cover_v }}{% endif %}" data-zoom-src="/studio/series/{{ series.id }}/cover/9x16{% if cover_v %}?v={{ cover_v }}{% endif %}" data-zoomable alt="{{ series.title }} 9:16" loading="lazy">
         </div>
-        <form method="post" action="/studio/series/{{ series.id }}/delete-logo" style="margin:0" data-confirm="{{ L('Remove channel watermark logo from this series?', 'ลบโลโก้ช่องออกจากซีรีส์นี้หรือไม่?') }}" data-confirm-tone="danger">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="btn-ios-danger btn-small" type="submit">{{ L('Remove Logo', 'ลบโลโก้') }}</button>
-        </form>
+        <div class="sd-poster-box sd-poster-16">
+          <span class="sd-poster-tag">16:9</span>
+          <img id="cover-img-16x9" src="/studio/series/{{ series.id }}/cover/16x9?auto=1{% if cover_v %}&v={{ cover_v }}{% endif %}" data-zoom-src="/studio/series/{{ series.id }}/cover/16x9{% if cover_v %}?v={{ cover_v }}{% endif %}" data-zoomable alt="{{ series.title }} 16:9" loading="lazy">
+        </div>
       </div>
-      {% endif %}
-      <form method="post" action="/studio/series/{{ series.id }}/upload-logo" enctype="multipart/form-data" class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+      <form method="post" action="/studio/series/{{ series.id }}/generate-cover" class="mt-8">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="file" name="logo_file" accept="image/png,image/webp" required aria-label="{{ L('Choose transparent PNG or WebP logo', 'เลือกไฟล์โลโก้ PNG หรือ WebP พื้นหลังโปร่งใส') }}" style="flex:1 1 180px;min-width:0;max-width:100%;font-size:12px;padding:5px 8px">
-        <button class="btn-ios-primary btn-small" type="submit">{{ L('Upload Logo', 'อัปโหลดโลโก้') }}</button>
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <button class="btn-ios-primary btn-small" type="submit" style="font-size:11.5px">{{ L('Regenerate Poster', 'สร้างปกใหม่') }}</button>
+          <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/cover/9x16?download=1" download style="font-size:11.5px">9:16</a>
+          <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/cover/16x9?download=1" download style="font-size:11.5px">16:9</a>
+        </div>
+        <label class="tiny" style="display:flex;align-items:center;gap:6px;margin-top:6px;cursor:pointer">
+          <input type="checkbox" name="use_ai_bg" value="1" style="width:auto">
+          <span>{{ L('AI Gateway cinema backdrop', 'ใช้พื้นหลัง AI Gateway') }}</span>
+        </label>
       </form>
     </article>
-  </section>
 
-  <article class="ios-card">
-    {% set ns = namespace(sec=0) %}
-    {% for ep in episodes %}{% for sc in ep.scenes %}{% set ns.sec = ns.sec + (sc.duration_sec or 0) %}{% endfor %}{% endfor %}
+    <!-- Collapsible Locations Bible -->
+    {% set locs = locations|default([]) %}
+    <details class="compact-panel" id="locations-card">
+      <summary>{{ L('Locations Bible', 'คลังสถานที่ประจำเรื่อง') }} ({{ locs|length }})</summary>
+      <div class="panel-body" style="padding:12px">
+        <div style="display:grid;gap:8px;max-height:300px;overflow-y:auto;padding-right:4px">
+          {% for loc in locs %}
+          <div class="row" style="justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--ios-border)">
+            <div style="min-width:0;flex:1">
+              <strong style="font-size:12.5px">{{ loc.name }}</strong>
+              {% if loc.mood %}<span class="badge gray" style="font-size:10px;margin-left:4px">{{ loc.mood }}</span>{% endif %}
+              <div class="tiny" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{ loc.prompt }}">{{ loc.prompt }}</div>
+            </div>
+            <form method="post" action="/studio/series/{{ series.id }}/locations/{{ loc.id }}/delete" style="margin:0" data-confirm="{{ L('Delete location?', 'ลบสถานที่นี้?') }}" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button class="btn-ios-quiet btn-small" type="submit" style="color:#dc2626;padding:3px 7px;font-size:11px">{{ t('common.delete') }}</button>
+            </form>
+          </div>
+          {% else %}
+            <p class="tiny" style="margin:0">{{ L('No recurring locations yet.', 'ยังไม่มีสถานที่ประจำเรื่อง') }}</p>
+          {% endfor %}
+        </div>
+        <details class="mt-8">
+          <summary class="tiny" style="cursor:pointer;font-weight:600;color:var(--ios-blue)">{{ L('+ Add Location', '+ เพิ่มสถานที่ใหม่') }}</summary>
+          <form method="post" action="/studio/series/{{ series.id }}/locations" enctype="multipart/form-data" class="mt-8">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <div class="grid-2">
+              <div class="field"><label for="loc-name">{{ L('Name', 'ชื่อสถานที่') }}</label><input id="loc-name" name="name" required maxlength="120"></div>
+              <div class="field"><label for="loc-mood">{{ L('Mood', 'อารมณ์/แสง') }}</label><input id="loc-mood" name="mood" maxlength="80"></div>
+            </div>
+            <div class="field"><label for="loc-prompt">{{ L('Prompt', 'พรอมป์ล็อกฉาก') }}</label><textarea id="loc-prompt" name="prompt" required style="min-height:52px"></textarea></div>
+            <div class="field"><label for="loc-img">{{ L('Ref Image', 'ภาพอ้างอิง') }}</label><input id="loc-img" type="file" name="image" accept="image/*"></div>
+            <button class="btn-ios-primary btn-small" type="submit">{{ L('Save Location', 'บันทึกสถานที่') }}</button>
+          </form>
+        </details>
+      </div>
+    </details>
+
+    <!-- Collapsible Channel Logo Watermark -->
+    <details class="compact-panel" id="channel-logo-card">
+      <summary>{{ L('Channel Watermark Logo', 'โลโก้ลายน้ำช่อง (Watermark)') }} · {{ L('Active', 'เปิดอยู่') if channel_logo_rel else L('Default', 'ค่าเริ่มต้น') }}</summary>
+      <div class="panel-body" style="padding:12px">
+        {% if channel_logo_rel %}
+        <div class="row" style="justify-content:space-between;gap:10px;padding:8px 10px;border-radius:10px;background:#111318;margin-bottom:8px">
+          <img src="/media/{{ channel_logo_rel }}?v={{ channel_logo_ver|default(1) }}" alt="Logo" style="max-width:110px;max-height:42px;object-fit:contain">
+          <form method="post" action="/studio/series/{{ series.id }}/delete-logo" style="margin:0" data-confirm="{{ L('Remove channel logo?', 'ลบโลโก้ช่องออก?') }}" data-confirm-tone="danger">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button class="btn-ios-danger btn-small" type="submit" style="font-size:11px">{{ L('Remove', 'ลบ') }}</button>
+          </form>
+        </div>
+        {% endif %}
+        <form method="post" action="/studio/series/{{ series.id }}/upload-logo" enctype="multipart/form-data" class="row" style="gap:6px;flex-wrap:wrap">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="file" name="logo_file" accept="image/png,image/webp" required style="flex:1;min-width:0;font-size:11.5px;padding:4px">
+          <button class="btn-ios-primary btn-small" type="submit" style="font-size:11.5px">{{ L('Upload', 'อัปโหลด') }}</button>
+        </form>
+      </div>
+    </details>
+
+    <!-- Collapsible Trailer Readiness -->
+    {% if trailer_readiness %}
+    <details class="compact-panel">
+      <summary>{{ L('Trailer Studio Readiness', 'ความพร้อมเทรลเลอร์') }} · {{ trailer_readiness.score_pct }}%</summary>
+      <div class="panel-body" style="padding:12px">
+        <div class="trailer-progress-bar" aria-hidden="true"><span style="width:{{ trailer_readiness.score_pct }}%"></span></div>
+        <ul class="trailer-check-list" style="margin:8px 0">
+          {% for chk in trailer_readiness.checks %}
+          <li class="{% if chk.ok %}is-ok{% else %}is-miss{% endif %}" style="font-size:12px">
+            <span>{{ '✓' if chk.ok else '—' }} {{ chk.label }}</span>
+            {% if not chk.ok %}<a class="tiny" href="{{ chk.fix_url }}">{{ chk.fix_label }} →</a>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        <a class="btn-ios-primary btn-small" href="/studio/series/{{ series.id }}/trailer">{{ L('Open Trailer Studio', 'เปิด Trailer Studio') }}</a>
+      </div>
+    </details>
+    {% endif %}
+  </aside>
+
+  <!-- Right Main Column: Episodes List with Search + Mini Covers -->
+  <article class="ios-card" style="padding:16px">
     <div class="row" style="justify-content:space-between;margin-bottom:10px;gap:8px;flex-wrap:wrap">
-      <div class="row" style="gap:8px">
-        <h2 style="margin:0">{{ L('Episodes', 'ตอนทั้งหมด') }} ({{ episodes|length }})</h2>
-        <span class="badge gray">~{{ (ns.sec / 60)|round(1) }} {{ L('min total', 'นาที') }}</span>
+      <div class="row" style="gap:8px;align-items:center">
+        <h2 style="margin:0;font-size:16px">{{ L('Episodes', 'ตอนทั้งหมด') }} ({{ episodes|length }})</h2>
+        <span class="badge gray">~{{ (ns.sec / 60)|round(1) }} {{ L('min', 'นาที') }}</span>
       </div>
       {% if episodes %}
       <div class="row" style="gap:6px;flex-wrap:wrap">
         <form method="post" action="/studio/series/{{ series.id }}/sync-durations" style="margin:0">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="btn-ios-quiet btn-small" type="submit">{{ L('Sync Duration to Script/Voice', 'ซิงก์เวลาตามบท & เสียง') }}</button>
+          <button class="btn-ios-quiet btn-small" type="submit" style="font-size:11.5px">{{ L('Sync Duration', 'ซิงก์เวลาตามบท & เสียง') }}</button>
         </form>
         <form method="post" action="/studio/series/{{ series.id }}/generate-episode-covers" style="margin:0">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="btn-ios-quiet btn-small" type="submit">{{ L('Auto-Gen All Episode Covers', 'เจนปกทุกตอนอัตโนมัติ (Prompt)') }}</button>
+          <button class="btn-ios-quiet btn-small" type="submit" style="font-size:11.5px">{{ L('Gen All Covers', 'เจนปกทุกตอน (Prompt)') }}</button>
         </form>
       </div>
       {% endif %}
     </div>
-    {% for episode in episodes %}
-      {% set ep_ns = namespace(sec=0) %}
-      {% for sc in episode.scenes %}{% set ep_ns.sec = ep_ns.sec + (sc.duration_sec or 0) %}{% endfor %}
-      {% set ep_cov = (episode_covers.get(episode.id) if episode_covers is defined else None) %}
-      <div class="scene-link" style="display:flex;align-items:center;gap:10px">
-        {% if ep_cov and ep_cov.has_9x16 %}
-          <img src="{{ ep_cov.thumb_9x16 }}" data-zoom-src="{{ ep_cov.url_9x16 }}" data-zoomable alt="{{ episode.title }}" loading="lazy" decoding="async" style="width:42px;height:74px;border-radius:7px;object-fit:cover;flex-shrink:0;cursor:zoom-in;border:1px solid var(--ios-border)">
-        {% endif %}
-        <a href="/studio/episodes/{{ episode.id }}" style="flex:1;min-width:0;text-decoration:none;color:inherit">
-          <div class="row" style="justify-content:space-between;gap:6px">
-            <strong style="min-width:0;word-break:break-word">{{ episode.title }}</strong>
-            <div class="row" style="gap:6px;flex-shrink:0">
-              <span class="tiny">{{ (ep_ns.sec / 60)|round(1) }} {{ L('min', 'นาที') }}</span>
-              <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}">{{ status_labels.get(episode.status, episode.status) }}</span>
+
+    {% if episodes|length > 6 %}
+    <div style="margin-bottom:10px">
+      <input type="search" id="sd-ep-search" placeholder="{{ L('Filter episodes by title or number...', 'ค้นหาตอน เช่น ตอนที่ 12 หรือคำในชื่อตอน...') }}" style="width:100%;padding:7px 11px;font-size:12.5px">
+    </div>
+    {% endif %}
+
+    <div id="sd-ep-list" class="sd-ep-list">
+      {% for episode in episodes %}
+        {% set ep_ns = namespace(sec=0) %}
+        {% for sc in episode.scenes %}{% set ep_ns.sec = ep_ns.sec + (sc.duration_sec or 0) %}{% endfor %}
+        {% set ep_cov = (episode_covers.get(episode.id) if episode_covers is defined else None) %}
+        <div class="sd-ep-row" data-ep-text="{{ (episode.title ~ ' ' ~ (episode.cliffhanger_hook or ''))|lower }}">
+          {% if ep_cov and ep_cov.has_9x16 %}
+            <img src="{{ ep_cov.thumb_9x16 }}" data-zoom-src="{{ ep_cov.url_9x16 }}" data-zoomable alt="{{ episode.title }}" loading="lazy" decoding="async" class="sd-ep-thumb">
+          {% else %}
+            <div class="sd-ep-thumb sd-ep-thumb-num">{{ episode.episode_number }}</div>
+          {% endif %}
+          <a href="/studio/episodes/{{ episode.id }}" class="sd-ep-link">
+            <div class="row" style="justify-content:space-between;gap:8px;align-items:baseline">
+              <strong class="sd-ep-title">{{ episode.title }}</strong>
+              <div class="row" style="gap:6px;flex-shrink:0">
+                <span class="tiny">{{ (ep_ns.sec / 60)|round(1) }} {{ L('min', 'นาที') }}</span>
+                <span class="badge {% if episode.status in ['ready', 'published'] %}green{% elif episode.status == 'failed' %}red{% elif episode.status in ['queued', 'rendering'] %}orange{% else %}gray{% endif %}" style="font-size:10.5px">{{ status_labels.get(episode.status, episode.status) }}</span>
+              </div>
             </div>
-          </div>
-          {% if episode.cliffhanger_hook %}<div class="tiny" style="margin-top:2px">{{ episode.cliffhanger_hook }}</div>{% endif %}
-        </a>
-      </div>
-    {% else %}
-      <p class="muted" style="margin:0">{{ L('No episodes yet. Use New Episode above to add one.', 'ยังไม่มีตอนในเรื่องนี้ กดปุ่มเพิ่มตอนใหม่ด้านบนได้เลย') }}</p>
-    {% endfor %}
+            {% if episode.cliffhanger_hook %}<div class="tiny sd-ep-hook">{{ episode.cliffhanger_hook }}</div>{% endif %}
+          </a>
+        </div>
+      {% else %}
+        <p class="muted" style="margin:0">{{ L('No episodes yet. Click + Episode above to create one.', 'ยังไม่มีตอนในเรื่องนี้ กดปุ่ม + เพิ่มตอนใหม่ด้านบนได้เลย') }}</p>
+      {% endfor %}
+    </div>
   </article>
 </div>
+
+<script>
+(function(){
+  const inp = document.getElementById("sd-ep-search");
+  if (!inp) return;
+  inp.addEventListener("input", () => {
+    const q = inp.value.trim().toLowerCase();
+    document.querySelectorAll("#sd-ep-list .sd-ep-row").forEach((row) => {
+      row.style.display = (!q || (row.dataset.epText || "").includes(q)) ? "flex" : "none";
+    });
+  });
+})();
+</script>
 {% endblock %}
