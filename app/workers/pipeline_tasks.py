@@ -1214,6 +1214,8 @@ def _render_scenes(job_id: int) -> None:
                 else:
                     scene_video_model = sc_model_hint if (scene.video_provider in ("vast_wan_22", "colab_l4") and not job_backend_override) else locked_video_model
                 eff_lipsync_eng = (locked_lipsync if locked_lipsync != "off" else "latentsync") if (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) else "off"
+                from app.services.storyboard_gen import resolve_scene_storyboard_paths
+                sb_kfs = resolve_scene_storyboard_paths(series.id, episode.id, scene.id)
                 ok, note = try_generate_colab_video(
                     api_key=secrets.get("ai_gateway", ""),
                     cancel_check=lambda _j=job_id: _cancel_requested(_j),
@@ -1226,6 +1228,7 @@ def _render_scenes(job_id: int) -> None:
                     shot_plan=shot_beats,
                     reference_image_path=effective_ref,
                     character_portrait_path=char_portrait_ref,
+                    shot_keyframes=sb_kfs,
                     aspect_ratio=gen_aspect,
                     quality=quality,
                     seed_key=f"s{series.id}-e{episode.id}-c{scene.id}",
@@ -1564,6 +1567,8 @@ def _render_scenes_split_cluster(
                     )
                     use_chain = bool(audio_cfg.get("chain_frames", True)) and wf_node.get("transition_to_next", "last_frame_chain") == "last_frame_chain"
                     eff_lipsync_eng = (locked_lipsync if locked_lipsync != "off" else "latentsync") if (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) else "off"
+                    from app.services.storyboard_gen import resolve_scene_storyboard_paths
+                    sb_kfs = resolve_scene_storyboard_paths(series_id, episode_id, scene.id)
                     ok, note = try_generate_colab_video(
                         api_key=secrets.get("ai_gateway", ""),
                         cancel_check=lambda _j=job_id: _cancel_requested(_j),
@@ -1576,6 +1581,7 @@ def _render_scenes_split_cluster(
                         shot_plan=shot_beats,
                         reference_image_path=effective_ref,
                         character_portrait_path=char_portrait_ref,
+                        shot_keyframes=sb_kfs,
                         aspect_ratio=gen_aspect,
                         quality=run_quality,
                         seed_key=f"s{series_id}-e{episode_id}-c{scene.id}",

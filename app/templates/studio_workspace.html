@@ -748,12 +748,24 @@
 
       {% set aud_rel = (scene_audios|default({})).get(scene.id) %}
       {% set sb_url = (storyboard_images|default({})).get(scene.id) %}
+      {% set sb_frames = (storyboard_frames|default({})).get(scene.id, []) %}
       {% set sc_scape = (scene_soundscapes|default({})).get(scene.id, {}) %}
       {% set sc_ov = (scene_sound_overrides|default({})).get(scene.id, {}) %}
+      {% set def_sb_ar = '16:9' if (compute_prefs and compute_prefs.get('aspect_mode') == '16:9') else '9:16' %}
       <div class="sc-tools-strip">
         <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
           <button type="button" class="btn-ios-quiet btn-small btn-voice-preview" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/preview-voice" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">{{ L('Preview Voice', 'ฟังเสียงพากย์') }}</button>
-          <button type="button" class="btn-ios-quiet btn-small btn-gen-storyboard-img" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-image" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">{{ L('Generate Storyboard', 'เจนภาพ Storyboard') }}</button>
+          <div class="row" style="gap:4px;flex-wrap:nowrap;align-items:center">
+            <select id="sb-ar-{{ scene.id }}" aria-label="{{ L('Storyboard Aspect', 'สัดส่วน Storyboard') }}" style="width:auto;padding:4px 6px;font-size:11.5px;border-radius:8px">
+              <option value="9:16" {% if def_sb_ar == '9:16' %}selected{% endif %}>9:16</option>
+              <option value="16:9" {% if def_sb_ar == '16:9' %}selected{% endif %}>16:9</option>
+            </select>
+            <select id="sb-cnt-{{ scene.id }}" aria-label="{{ L('Storyboard Frames', 'จำนวนเฟรม') }}" style="width:auto;padding:4px 6px;font-size:11.5px;border-radius:8px">
+              <option value="3" selected>{{ L('3 Frames', '3 เฟรม') }}</option>
+              <option value="1">{{ L('1 Frame', '1 เฟรม') }}</option>
+            </select>
+            <button type="button" class="btn-ios-quiet btn-small btn-gen-storyboard-img" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-image" data-primary-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-primary" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}">{{ L('Generate Storyboard', 'เจนภาพ Storyboard') }}</button>
+          </div>
           {% if sc_scape.get('ambience') and sc_scape.get('ambience') != 'none' %}
             <span class="wx-chip" id="sc-amb-chip-{{ scene.id }}">{{ L('Ambience', 'บรรยากาศ') }}: {{ L(sc_scape.get('ambience_label_en', ''), sc_scape.get('ambience_label_th', '')) }}</span>
           {% endif %}
@@ -766,7 +778,24 @@
         <audio id="voice-audio-{{ scene.id }}" class="sc-audio" controls preload="none" {% if aud_rel %}src="/media/{{ aud_rel }}"{% else %}style="display:none"{% endif %}></audio>
       </div>
 
-      <img id="sb-img-{{ scene.id }}" class="sc-sb-img" alt="Storyboard Scene {{ scene.scene_order }}" loading="lazy" {% if sb_url %}src="{{ sb_url }}"{% else %}style="display:none"{% endif %}>
+      <div id="sb-strip-{{ scene.id }}" class="sc-sb-strip" data-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-image" data-primary-url="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/storyboard-primary" data-csrf="{{ csrf }}" data-scene="{{ scene.id }}" {% if not sb_frames %}style="display:none"{% endif %}>
+        {% for fr in sb_frames %}
+        <div class="sc-sb-card">
+          <div class="sc-sb-thumb-wrap">
+            <img src="{{ fr.thumb_url }}" data-zoom-src="{{ fr.url }}" data-zoomable alt="{{ fr.label_th }} (Scene {{ scene.scene_order }})" loading="lazy" decoding="async">
+            <span class="sc-sb-badge">{{ fr.label_th if lang == 'th' else fr.label_en }}</span>
+          </div>
+          <div class="sc-sb-actions">
+            <button type="button" class="btn-ios-quiet btn-small btn-sb-regen" data-slot="{{ fr.slot }}" style="font-size:10.5px;padding:3px 7px">{{ L('Regen', 'เจนซ้ำ') }}</button>
+            {% if fr.slot > 1 %}
+            <button type="button" class="btn-ios-quiet btn-small btn-sb-primary" data-slot="{{ fr.slot }}" style="font-size:10.5px;padding:3px 7px">{{ L('Set Hero', 'ตั้งเป็นหลัก') }}</button>
+            {% else %}
+            <span class="tiny" style="color:var(--ios-green);font-weight:600">{{ L('Hero', 'เฟรมหลัก') }}</span>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
 
       {% set plan = scene.shot_plan_data %}
       {% if plan %}

@@ -1004,9 +1004,13 @@ def generate_scene_storyboard_image(
     request: Request,
     episode_id: int,
     scene_id: int,
+    aspect_ratio: str = Form("9:16"),
+    frame_count: int = Form(1),
+    slot: int = Form(0),
     csrf: str = Form(""),
 ):
-    from app.main import _own_episode, _rel, check_csrf, current_user, db_session
+    from app.main import _ensure_webp_thumbnail, _own_episode, _rel, check_csrf, current_user, db_session
+    from app.services.nas_storage import upload_file_async
 
     db = db_session()
     try:
@@ -1032,72 +1036,158 @@ def generate_scene_storyboard_image(
 
         from app.services.character_sheet import is_real_portrait, select_best_character_ref
         from app.services.compute_router import load_compute_prefs
-        from app.services.storyboard_gen import generate_storyboard_image
+        from app.services.storyboard_gen import (
+            STORYBOARD_FRAME_BEATS,
+            adapt_storyboard_prompt_aspect,
+            generate_storyboard_image,
+            list_scene_storyboard_frames,
+            storyboard_frame_path,
+        )
 
+        eff_ar = "16:9" if str(aspect_ratio or "").strip() in ("16:9", "16x9", "landscape") else "9:16"
         prompt_parts = [(scene.visual_prompt or "").strip()]
         loc_lock = match_location_prompt(episode.series_id, scene.visual_prompt or "")
         if loc_lock:
             prompt_parts.append(loc_lock)
-        full_prompt = " ".join(p for p in prompt_parts if p).strip()
-        if not full_prompt:
+        base_prompt = adapt_storyboard_prompt_aspect(" ".join(p for p in prompt_parts if p).strip(), eff_ar)
+        if not base_prompt:
             return JSONResponse({"ok": False, "error": "ฉากนี้ยังไม่มีพรอมป์ภาพ"}, status_code=400)
 
         c_prefs = load_compute_prefs(episode.series.user_id)
         img_target = str(c_prefs.get("image_target") or "gateway_imagen")
         ref_path: Path | None = None
-        selected_slot = ""
         if scene.speaker_character_id:
             ch = db.get(SeriesCharacter, scene.speaker_character_id)
             fallback_p = Path(ch.reference_image_path) if (ch and ch.reference_image_path) else None
-            best_p, selected_slot = select_best_character_ref(
+            best_p, _selected_slot = select_best_character_ref(
                 episode.series_id,
                 scene.speaker_character_id,
-                visual_prompt=full_prompt,
+                visual_prompt=base_prompt,
                 camera=scene.camera_movement or "",
                 emotion=scene.dialogue_text or "",
                 fallback_path=fallback_p if is_real_portrait(fallback_p) else None,
             )
             ref_path = best_p
             if ch and (ch.appearance_prompt or "").strip():
-                full_prompt = f"{full_prompt} Character lock ({ch.name}): {(ch.appearance_prompt or '').strip()[:260]}"
+                base_prompt = f"{base_prompt} Character lock ({ch.name}): {(ch.appearance_prompt or '').strip()[:260]}"
         if ref_path is not None and img_target != "colab_sdxl":
             img_target = "gateway_imagen"
 
-        try:
-            res = generate_storyboard_image(
-                api_key=secret,
-                prompt=full_prompt,
-                image_target=img_target,
-                aspect_ratio="9:16",
-                reference_image_path=ref_path,
-                origin=settings.ai_gateway_url,
-            )
-        except Exception as exc:
-            return JSONResponse(
-                {"ok": False, "error": f"สร้างภาพ Storyboard ไม่สำเร็จ ({exc.__class__.__name__})"},
-                status_code=502,
-            )
-        if not res.get("ok"):
-            return JSONResponse(
-                {"ok": False, "error": str(res.get("error") or "สร้างภาพ Storyboard ไม่สำเร็จ")},
-                status_code=int(res.get("status_code") or 502),
-            )
+        if int(slot or 0) in (1, 2, 3):
+            slots_to_gen = [int(slot)]
+        else:
+            cnt = 3 if int(frame_count or 1) >= 2 else 1
+            slots_to_gen = list(range(1, cnt + 1))
 
-        folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
-        folder.mkdir(parents=True, exist_ok=True)
-        dest = folder / f"storyboard_scene_{scene.id}.png"
-        dest.write_bytes(res["image_bytes"])
-        rel = _rel(str(dest))
+        last_res: dict = {}
+        generated_slots: list[int] = []
+        total_latency = 0
+        for sl in slots_to_gen:
+            beat_dir = STORYBOARD_FRAME_BEATS[sl]["directive"]
+            slot_prompt = f"{beat_dir} {base_prompt}" if len(slots_to_gen) > 1 or sl > 1 else base_prompt
+            try:
+                res = generate_storyboard_image(
+                    api_key=secret,
+                    prompt=slot_prompt,
+                    image_target=img_target,
+                    aspect_ratio=eff_ar,
+                    reference_image_path=ref_path,
+                    origin=settings.ai_gateway_url,
+                )
+            except Exception as exc:
+                if generated_slots:
+                    break
+                return JSONResponse(
+                    {"ok": False, "error": f"สร้างภาพ Storyboard เฟรม {sl} ไม่สำเร็จ ({exc.__class__.__name__})"},
+                    status_code=502,
+                )
+            if not res.get("ok"):
+                if generated_slots:
+                    break
+                return JSONResponse(
+                    {"ok": False, "error": str(res.get("error") or f"สร้างภาพ Storyboard เฟรม {sl} ไม่สำเร็จ")},
+                    status_code=int(res.get("status_code") or 502),
+                )
+            dest = storyboard_frame_path(episode.series_id, episode.id, scene.id, sl)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(res["image_bytes"])
+            rel = _rel(str(dest))
+            try:
+                _ensure_webp_thumbnail(dest, rel, 360)
+                upload_file_async(dest, rel)
+            except Exception:
+                pass
+            generated_slots.append(sl)
+            last_res = res
+            total_latency += int(res.get("latency_ms") or 0)
+
+        frames = list_scene_storyboard_frames(episode.series_id, episode.id, scene.id)
+        hero_url = frames[0]["url"] if frames else ""
         return JSONResponse(
             {
                 "ok": True,
-                "image_url": f"/media/{rel}?v={int(time.time())}",
-                "model": str(res.get("model") or "flux1-dev-pulid"),
-                "image_target": str(res.get("image_target") or img_target),
-                "backend_used": str(res.get("backend_used") or ""),
-                "latency_ms": int(res.get("latency_ms") or 0),
+                "image_url": hero_url,
+                "frames": frames,
+                "generated_slots": generated_slots,
+                "aspect_ratio": eff_ar,
+                "model": str(last_res.get("model") or "gemini-2.5-flash-image"),
+                "image_target": str(last_res.get("image_target") or img_target),
+                "backend_used": str(last_res.get("backend_used") or ""),
+                "latency_ms": total_latency,
             }
         )
+    finally:
+        db.close()
+
+
+@router.post("/studio/episodes/{episode_id}/scenes/{scene_id}/storyboard-primary")
+def set_primary_storyboard_frame(
+    request: Request,
+    episode_id: int,
+    scene_id: int,
+    slot: int = Form(2),
+    csrf: str = Form(""),
+):
+    """Promote storyboard frame 2 or 3 to Hero slot 1 (swapping cleanly on local & NAS)."""
+    import shutil as _shutil
+    from app.main import _ensure_webp_thumbnail, _own_episode, _rel, check_csrf, current_user, db_session
+    from app.services.nas_storage import ensure_local_file, upload_file_async
+    from app.services.storyboard_gen import list_scene_storyboard_frames, storyboard_frame_path
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "login"}, status_code=401)
+        episode = _own_episode(db, user, episode_id)
+        scene = db.get(EpisodeScene, scene_id) if episode else None
+        if episode is None or scene is None or scene.episode_id != episode.id or slot not in (2, 3):
+            return JSONResponse({"ok": False, "error": "invalid"}, status_code=400)
+        p1 = storyboard_frame_path(episode.series_id, episode.id, scene.id, 1)
+        ps = storyboard_frame_path(episode.series_id, episode.id, scene.id, slot)
+        root = settings.storage_path.resolve()
+        if not ps.is_file():
+            ensure_local_file(ps.resolve().relative_to(root).as_posix(), ps)
+        if not ps.is_file():
+            return JSONResponse({"ok": False, "error": "ไม่พบเฟรมที่เลือก"}, status_code=404)
+        if not p1.is_file():
+            ensure_local_file(p1.resolve().relative_to(root).as_posix(), p1)
+        tmp = p1.with_suffix(".swap.tmp")
+        if p1.is_file():
+            _shutil.copy2(p1, tmp)
+            _shutil.copy2(ps, p1)
+            _shutil.copy2(tmp, ps)
+            tmp.unlink(missing_ok=True)
+        else:
+            _shutil.copy2(ps, p1)
+        for p in (p1, ps):
+            if p.is_file():
+                rel = _rel(str(p))
+                _ensure_webp_thumbnail(p, rel, 360)
+                upload_file_async(p, rel)
+        frames = list_scene_storyboard_frames(episode.series_id, episode.id, scene.id)
+        return JSONResponse({"ok": True, "frames": frames, "image_url": frames[0]["url"] if frames else ""})
     finally:
         db.close()
 

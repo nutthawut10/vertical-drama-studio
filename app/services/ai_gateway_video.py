@@ -599,6 +599,7 @@ def try_generate_colab_video(
     shot_plan: list[str] | None = None,
     reference_image_path: Path | None = None,
     character_portrait_path: Path | None = None,
+    shot_keyframes: list[Path] | None = None,
     aspect_ratio: str = "9:16",
     num_steps: int | None = None,
     quality: str = "ss_cinema",
@@ -736,10 +737,11 @@ def try_generate_colab_video(
                 raise JobCancelled("ยกเลิกโดยผู้ใช้")
             angle = shot_angles[idx % len(shot_angles)]
             beat = str(shot_plan[idx]).strip() if (shot_plan and idx < len(shot_plan) and str(shot_plan[idx]).strip()) else ""
+            frame_orient = "Widescreen 16:9 cinema framing" if aspect_ratio == "16:9" else "Upright vertical framing"
             if beat:
-                shot_prompt = f"{base_en_prompt} Action: {beat}. Motion: {angle}. Upright vertical framing, identical setting and props."[:860]
+                shot_prompt = f"{base_en_prompt} Action: {beat}. Motion: {angle}. {frame_orient}, identical setting and props."[:860]
             else:
-                shot_prompt = f"{base_en_prompt} Motion: {angle}. Upright vertical framing, identical setting and props."[:860]
+                shot_prompt = f"{base_en_prompt} Motion: {angle}. {frame_orient}, identical setting and props."[:860]
             shot_seed = (base_seed + idx * 17) & 0x7FFFFFFF
             shot_raw = work_dir / f"shot_{idx + 1:02d}_raw.mp4"
             shot_up = work_dir / f"shot_{idx + 1:02d}.mp4"
@@ -767,10 +769,20 @@ def try_generate_colab_video(
 
             shot_ref_b64 = ref_b64
             chained = False
+            sb_used = False
+            # If user prepared Multi-Frame Storyboards (Shot 1 / Shot 2 / Shot 3), anchor each shot
+            # to its dedicated storyboard keyframe on I2V/FL2VA models!
+            if shot_keyframes and idx < len(shot_keyframes) and quality != "tela_h3_ref2va":
+                kf_p = shot_keyframes[idx]
+                if kf_p is not None and kf_p.is_file():
+                    kf_b64 = _encode_reference_image(kf_p, aspect_ratio=aspect_ratio)
+                    if kf_b64:
+                        shot_ref_b64 = kf_b64
+                        sb_used = True
             # Anchor every shot to the crisp original Stage-1 keyframe / character ref to prevent
             # exponential I2V face/background melt across shots! Only chain frames when explicitly
-            # requested on FL2VA (first-last frame video model) and never on LTX/Ref2VA.
-            allow_chain = bool(chain_frames) and quality == "tela_h3_fl2va"
+            # requested on FL2VA (first-last frame video model) and no dedicated storyboard frame exists.
+            allow_chain = bool(chain_frames) and quality == "tela_h3_fl2va" and not sb_used
             if allow_chain and shot_paths:
                 last_png = work_dir / f"shot_{idx:02d}_last.png"
                 anchor_luma, _ = image_luma_stats(reference_image_path)
@@ -779,7 +791,7 @@ def try_generate_colab_video(
                     if chained_b64:
                         shot_ref_b64 = chained_b64
                         chained = True
-            mode_label = "I2V-chain" if chained else ("I2V" if shot_ref_b64 else "T2V")
+            mode_label = f"I2V-SB{idx + 1}" if sb_used else ("I2V-chain" if chained else ("I2V" if shot_ref_b64 else "T2V"))
             if on_progress:
                 on_progress(f"กำลังเรนเดอร์ช็อต {idx + 1}/{len(shot_durations)} ({steps} steps · {mode_label})")
             ok, info, job_id, retryable = False, "", "", True

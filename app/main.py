@@ -2041,6 +2041,8 @@ def workspace(request: Request, episode_id: int):
         has_custom_bgm = (ep_folder / "custom_bgm.mp3").is_file()
         export_pack = load_export_pack(episode.series_id, episode.id)
 
+        from app.services.storyboard_gen import list_scene_storyboard_frames
+        storyboard_frames = {}
         for sc in scenes:
             rel_clip, ver_clip = _media_rel_and_ver(sc.clip_path)
             if rel_clip:
@@ -2051,10 +2053,10 @@ def workspace(request: Request, episode_id: int):
             vers = list_clip_versions(episode.series_id, episode.id, sc.id)
             if vers:
                 scene_versions[sc.id] = vers
-            sb_path = ep_folder / f"storyboard_scene_{sc.id}.png"
-            rel_sb, ver_sb = _media_rel_and_ver(str(sb_path))
-            if rel_sb:
-                storyboard_images[sc.id] = f"/media/{rel_sb}?v={ver_sb}"
+            frames = list_scene_storyboard_frames(episode.series_id, episode.id, sc.id)
+            if frames:
+                storyboard_frames[sc.id] = frames
+                storyboard_images[sc.id] = frames[0]["url"]
         # Estimate GPU render time only for approved scenes needing generation
         pending_shots = sum(
             max(1, int((max(2, s.duration_sec or 4) + 4.4) // 4.5))
@@ -2157,6 +2159,7 @@ def workspace(request: Request, episode_id: int):
             scene_audios=scene_audios,
             scene_versions=scene_versions,
             storyboard_images=storyboard_images,
+            storyboard_frames=storyboard_frames,
             has_custom_bgm=has_custom_bgm,
             export_pack=export_pack,
             audio_settings=audio_settings_ctx,

@@ -991,42 +991,125 @@
     });
   });
 
-  /* ── Storyboard Image Preview (.btn-gen-storyboard-img) ──────────────── */
+  /* ── Multi-Frame Storyboard Generator & Strip (.btn-gen-storyboard-img) ── */
+  function renderSbStrip(sid, frames) {
+    const strip = document.getElementById(`sb-strip-${sid}`);
+    if (!strip) return;
+    if (!frames || !frames.length) {
+      strip.style.display = "none";
+      strip.innerHTML = "";
+      return;
+    }
+    const isTh = document.documentElement.lang === "th";
+    strip.style.display = "grid";
+    strip.innerHTML = frames.map((fr) => {
+      const lbl = isTh ? (fr.label_th || `เฟรม ${fr.slot}`) : (fr.label_en || `Frame ${fr.slot}`);
+      const heroCtrl = fr.slot > 1
+        ? `<button type="button" class="btn-ios-quiet btn-small btn-sb-primary" data-slot="${fr.slot}" style="font-size:10.5px;padding:3px 7px">${isTh ? "ตั้งเป็นหลัก" : "Set Hero"}</button>`
+        : `<span class="tiny" style="color:var(--ios-green);font-weight:600">${isTh ? "เฟรมหลัก" : "Hero"}</span>`;
+      return `
+        <div class="sc-sb-card">
+          <div class="sc-sb-thumb-wrap">
+            <img src="${fr.thumb_url || fr.url}" data-zoom-src="${fr.url}" data-zoomable alt="${lbl}" loading="lazy" decoding="async">
+            <span class="sc-sb-badge">${lbl}</span>
+          </div>
+          <div class="sc-sb-actions">
+            <button type="button" class="btn-ios-quiet btn-small btn-sb-regen" data-slot="${fr.slot}" style="font-size:10.5px;padding:3px 7px">${isTh ? "เจนซ้ำ" : "Regen"}</button>
+            ${heroCtrl}
+          </div>
+        </div>`;
+    }).join("");
+  }
+
+  async function runStoryboardGen({ url, csrf, sid, aspectRatio, frameCount, slot, triggerBtn }) {
+    const meta = document.getElementById(`sb-meta-${sid}`);
+    if (!url) return;
+    const orig = triggerBtn ? triggerBtn.textContent : "";
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = slot ? `เจนเฟรม ${slot}...` : (Number(frameCount) >= 2 ? `กำลังเจน ${frameCount} เฟรม (${aspectRatio})...` : `กำลังเจน (${aspectRatio})...`);
+    }
+    if (meta) meta.textContent = "";
+    try {
+      const fd = new FormData();
+      fd.append("csrf", csrf);
+      fd.append("aspect_ratio", aspectRatio || "9:16");
+      fd.append("frame_count", String(frameCount || 1));
+      if (slot) fd.append("slot", String(slot));
+      const res = await fetch(url, { method: "POST", body: fd, credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        if (meta) meta.textContent = `ไม่สำเร็จ: ${data.error || "สร้างภาพไม่สำเร็จ"}`;
+        return;
+      }
+      if (data.frames) renderSbStrip(sid, data.frames);
+      if (meta) meta.textContent = `สร้างแล้ว ${(data.generated_slots || []).length || 1} เฟรม (${data.aspect_ratio || aspectRatio})`;
+    } catch (_err) {
+      if (meta) meta.textContent = "เชื่อมต่อไม่สำเร็จ";
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = orig;
+      }
+    }
+  }
+
   document.querySelectorAll(".btn-gen-storyboard-img").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const url = btn.dataset.url;
-      const csrf = btn.dataset.csrf || "";
+    btn.addEventListener("click", () => {
       const sid = btn.dataset.scene;
-      const img = document.getElementById(`sb-img-${sid}`);
+      const arEl = document.getElementById(`sb-ar-${sid}`);
+      const cntEl = document.getElementById(`sb-cnt-${sid}`);
+      runStoryboardGen({
+        url: btn.dataset.url,
+        csrf: btn.dataset.csrf || "",
+        sid,
+        aspectRatio: arEl ? arEl.value : "9:16",
+        frameCount: cntEl ? Number(cntEl.value || 1) : 1,
+        slot: 0,
+        triggerBtn: btn,
+      });
+    });
+  });
+
+  document.addEventListener("click", async (e) => {
+    const regenBtn = e.target instanceof Element ? e.target.closest(".btn-sb-regen") : null;
+    if (regenBtn) {
+      const strip = regenBtn.closest(".sc-sb-strip");
+      if (!strip) return;
+      const sid = strip.dataset.scene;
+      const arEl = document.getElementById(`sb-ar-${sid}`);
+      runStoryboardGen({
+        url: strip.dataset.url,
+        csrf: strip.dataset.csrf || "",
+        sid,
+        aspectRatio: arEl ? arEl.value : "9:16",
+        frameCount: 1,
+        slot: Number(regenBtn.dataset.slot || 1),
+        triggerBtn: regenBtn,
+      });
+      return;
+    }
+    const primBtn = e.target instanceof Element ? e.target.closest(".btn-sb-primary") : null;
+    if (primBtn) {
+      const strip = primBtn.closest(".sc-sb-strip");
+      if (!strip) return;
+      const sid = strip.dataset.scene;
       const meta = document.getElementById(`sb-meta-${sid}`);
-      if (!url) return;
-      const orig = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = "กำลังเจนภาพ...";
-      if (meta) meta.textContent = "";
+      primBtn.disabled = true;
       try {
         const fd = new FormData();
-        fd.append("csrf", csrf);
-        const res = await fetch(url, { method: "POST", body: fd, credentials: "same-origin" });
+        fd.append("csrf", strip.dataset.csrf || "");
+        fd.append("slot", primBtn.dataset.slot || "2");
+        const res = await fetch(strip.dataset.primaryUrl, { method: "POST", body: fd, credentials: "same-origin" });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok || !data.image_url) {
-          if (meta) meta.textContent = `ไม่สำเร็จ: ${data.error || "สร้างภาพไม่สำเร็จ"}`;
-          return;
+        if (data.ok && data.frames) {
+          renderSbStrip(sid, data.frames);
+          if (meta) meta.textContent = "สลับเฟรมหลักแล้ว";
         }
-        if (img) {
-          img.loading = "lazy";
-          img.decoding = "async";
-          img.src = data.image_url;
-          img.style.display = "block";
-        }
-        if (meta) meta.textContent = `${data.note || "สร้างภาพ Storyboard แล้ว"}`;
-      } catch (_err) {
-        if (meta) meta.textContent = "เชื่อมต่อไม่สำเร็จ";
       } finally {
-        btn.disabled = false;
-        btn.textContent = orig;
+        primBtn.disabled = false;
       }
-    });
+    }
   });
 
   /* ── Desktop Grouped Settings Popover & Native Mobile iOS Bottom Sheet ── */

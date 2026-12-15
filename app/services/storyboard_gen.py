@@ -368,3 +368,113 @@ def generate_character_portrait(
         aspect_ratio="9:16",
         origin=origin,
     )
+
+
+
+# ---------------------------------------------------------------------------
+# Multi-Frame Storyboard (1–3 Keyframes: Opening / Mid / Ending) + 9:16 & 16:9
+# ---------------------------------------------------------------------------
+
+STORYBOARD_FRAME_BEATS: dict[int, dict[str, str]] = {
+    1: {
+        "label_th": "เฟรม 1 · เปิดฉาก",
+        "label_en": "Frame 1 · Opening",
+        "directive": (
+            "Shot 1 (Opening Beat): establishing luxury cinema framing matching the exact location and character entrance, "
+            "poised posture, natural speaking start, crisp focus."
+        ),
+    },
+    2: {
+        "label_th": "เฟรม 2 · กลางฉาก",
+        "label_en": "Frame 2 · Mid Peak",
+        "directive": (
+            "Shot 2 (Mid-Scene Emotional Peak): closer 85mm f/1.4 cinematic framing on the EXACT same character in the EXACT same "
+            "outfit and room, heightened facial emotion and natural conversational gesture, subtle angle shift."
+        ),
+    },
+    3: {
+        "label_th": "เฟรม 3 · จบฉาก",
+        "label_en": "Frame 3 · Ending Beat",
+        "directive": (
+            "Shot 3 (Ending / Reaction Hold): dramatic lingering gaze and emotional reaction hold of the EXACT same character "
+            "in the EXACT same outfit and lighting, cinematic closing composition ready for cliffhanger cut."
+        ),
+    },
+}
+
+
+def storyboard_frame_path(series_id: int, episode_id: int, scene_id: int, slot: int = 1) -> Path:
+    folder = settings.storage_path / f"series_{series_id}" / "episodes" / str(episode_id)
+    if int(slot) <= 1:
+        return folder / f"storyboard_scene_{scene_id}.png"
+    return folder / f"storyboard_scene_{scene_id}_f{int(slot)}.png"
+
+
+def adapt_storyboard_prompt_aspect(prompt: str, aspect_ratio: str) -> str:
+    txt = (prompt or "").strip()
+    if aspect_ratio == "16:9":
+        txt = (
+            txt.replace("upright vertical 9:16", "widescreen horizontal 16:9 cinema")
+            .replace("Upright vertical 9:16", "Widescreen horizontal 16:9 cinema")
+            .replace("vertical 9:16", "widescreen 16:9")
+            .replace("Vertical 9:16", "Widescreen 16:9")
+        )
+        if "16:9" not in txt:
+            txt = f"Widescreen horizontal 16:9 cinema film still, expansive panoramic composition. {txt}"
+    else:
+        if "9:16" not in txt:
+            txt = f"Upright vertical 9:16 cinema portrait composition. {txt}"
+    return txt
+
+
+def list_scene_storyboard_frames(series_id: int, episode_id: int, scene_id: int) -> list[dict[str, Any]]:
+    """Return existing storyboard keyframes (slots 1..3, local or NAS-archived) with WebP thumbnail URLs."""
+    from app.services.nas_storage import has_nas_file
+
+    root = settings.storage_path.resolve()
+    frames: list[dict[str, Any]] = []
+    for slot in (1, 2, 3):
+        p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
+        rel = p.resolve().relative_to(root).as_posix()
+        ver = 0
+        if p.is_file():
+            try:
+                ver = int(p.stat().st_mtime)
+            except OSError:
+                ver = 1
+        else:
+            m = has_nas_file(rel)
+            if m:
+                ver = int(float(m.get("mtime") or 1))
+        if ver:
+            meta = STORYBOARD_FRAME_BEATS[slot]
+            frames.append({
+                "slot": slot,
+                "label_th": meta["label_th"],
+                "label_en": meta["label_en"],
+                "rel_path": rel,
+                "url": f"/media/{rel}?v={ver}",
+                "thumb_url": f"/media/{rel}?w=360&v={ver}",
+                "version": ver,
+            })
+    return frames
+
+
+def resolve_scene_storyboard_paths(series_id: int, episode_id: int, scene_id: int) -> list[Path]:
+    """Ensure available storyboard keyframes (slots 1..3) exist locally (fetching from NAS if needed) for I2V."""
+    from app.services.nas_storage import ensure_local_file, has_nas_file
+
+    root = settings.storage_path.resolve()
+    out: list[Path] = []
+    for slot in (1, 2, 3):
+        p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
+        if not p.is_file():
+            try:
+                rel = p.resolve().relative_to(root).as_posix()
+                if has_nas_file(rel):
+                    ensure_local_file(rel, p)
+            except Exception:
+                pass
+        if p.is_file():
+            out.append(p)
+    return out
