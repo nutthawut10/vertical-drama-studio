@@ -1,135 +1,189 @@
 {% extends "base.html" %}
 {% block title %}{{ t('nav.dashboard') }} — Drama Studio{% endblock %}
 {% block content %}
-<div class="studio-header">
-  <div>
-    <h1 style="margin:0">{{ L('Welcome back, ', 'สวัสดี ') }}{{ user.full_name }}</h1>
-    <p class="muted" style="margin:4px 0 0">{{ L('Connected to', 'เชื่อมต่อ LLM และ Video ผ่าน') }} <code>ai.nutthawut.dev</code></p>
-  </div>
-  <div class="row">
-    <a class="btn-ios-quiet btn-small" href="/settings/vault">{{ L('API Settings', 'ตั้งค่า API Gateway') }}</a>
-    <a class="btn-ios-primary" href="/studio">{{ L('New Series', '+ สร้างซีรีส์ใหม่') }}</a>
-  </div>
-</div>
-
-{% set compute_back = '/dashboard' %}
-{% include "partials/compute_panel.html" %}
-
-<div class="grid-3 mt-16" aria-label="Studio statistics">
-  <article class="ios-card">
-    <div class="row" style="justify-content:space-between">
-      <span class="tiny">{{ L('Total Series', 'ซีรีส์ทั้งหมด') }}</span>
-      <span class="badge gray">{{ L('Studio', 'สตูดิโอ') }}</span>
-    </div>
-    <div class="price">{{ series_list|length }}</div>
-    <p class="tiny" style="margin:2px 0 0">{{ episode_count }} {{ L('episodes total', 'ตอนทั้งหมด') }}</p>
-  </article>
-  <article class="ios-card">
-    <div class="row" style="justify-content:space-between">
-      <span class="tiny">{{ L('Ready to Publish', 'ตอนที่พร้อมโพสต์') }}</span>
-      <span class="badge green">{{ L('Ready', 'พร้อม') }}</span>
-    </div>
-    <div class="price">{{ ready_count }}</div>
-    <p class="tiny" style="margin:2px 0 0">{{ L('Rendered in 9:16, 4:5, and 16:9', 'เรนเดอร์ครบแล้วพร้อมโหลด 3 สัดส่วน') }}</p>
-  </article>
-  <article class="ios-card">
-    <div class="row" style="justify-content:space-between">
-      <span class="tiny">{{ L('Active Queue', 'งานกำลังรันในคิว') }}</span>
-      <span class="badge {% if queued_count %}orange{% else %}gray{% endif %}">{{ L('Queue', 'คิว') }}</span>
-    </div>
-    <div class="price">{{ queued_count }}</div>
-    <p class="tiny" style="margin:2px 0 0"><a href="/queue">{{ L('View queue →', 'เปิดดูคิวงาน →') }}</a></p>
-  </article>
-</div>
-
+{% set gw = gateway|default({}) %}
+{% set v_info = vast_info|default({}) %}
+{% set c_prefs = compute_prefs|default({}) %}
 {% set disk = disk_info|default(None) %}
-{% if disk %}
-<section class="ios-card mt-16" aria-label="Server storage" style="padding:14px 18px">
-  <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
-    <div class="row" style="gap:8px;flex-wrap:wrap">
-      <strong style="font-size:14px">{{ L('Server Storage', 'พื้นที่จัดเก็บเซิร์ฟเวอร์') }}</strong>
-      {% set dpct = disk.pct|default(0) %}
-      <span class="badge {% if dpct >= 90 %}red{% elif dpct >= 75 %}orange{% else %}green{% endif %}">{{ disk.free_gb|default(0) }} GB {{ L('free of', 'ว่างจาก') }} {{ disk.total_gb|default(0) }} GB</span>
-    </div>
-    <form method="post" action="/api/ops/cleanup-temp" style="margin:0" data-confirm="{{ L('Delete temporary files older than 24 hours?', 'ล้างไฟล์ชั่วคราวเก่ากว่า 24 ชม. หรือไม่?') }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="btn-ios-quiet btn-small" type="submit">{{ L('Clean Temp Files', 'ล้างไฟล์ชั่วคราว') }}{% if disk.temp_mb %} ({{ disk.temp_mb }} MB){% endif %}</button>
-    </form>
-  </div>
-  <div class="progress mt-8" aria-label="Disk usage {{ dpct }}%">
-    <span style="width:{{ [dpct, 100]|min }}%;{% if dpct >= 90 %}background:var(--ios-red){% elif dpct >= 75 %}background:var(--ios-orange){% endif %}"></span>
-  </div>
-  <p class="tiny" style="margin:6px 0 0">{{ L('Used', 'ใช้ไป') }} {{ disk.used_gb|default(0) }} GB ({{ dpct }}%) · {{ L('Media', 'คลังสื่อ') }} {{ disk.storage_gb|default(0) }} GB · {{ L('Temp', 'ชั่วคราว') }} {{ disk.temp_mb|default(0) }} MB</p>
-</section>
-{% endif %}
-
 {% set live_eps = namespace(items=[]) %}
 {% for s in series_list %}{% for ep in s.episodes %}{% if ep.status in ['queued', 'rendering'] %}{% set live_eps.items = live_eps.items + [ep] %}{% endif %}{% endfor %}{% endfor %}
-{% if live_eps.items %}
-<section class="mt-28" aria-label="Active renders">
-  <h2>{{ L('Active Renders', 'กำลังเรนเดอร์') }} ({{ live_eps.items|length }})</h2>
-  <article class="ios-card" style="display:grid;gap:8px">
-    {% for ep in live_eps.items %}
-    <div class="row" style="justify-content:space-between;gap:8px">
-      <a href="/studio/episodes/{{ ep.id }}" style="min-width:0"><strong>{{ ep.series.title }}</strong> · {{ L('Ep.', 'ตอน') }} {{ ep.episode_number }} {{ ep.title }}</a>
-      <div class="row" style="gap:6px">
-        <span class="badge orange">{{ status_labels.get(ep.status, ep.status) }}</span>
-        <form method="post" action="/studio/episodes/{{ ep.id }}/cancel-render" style="margin:0" data-confirm="{{ L('Stop rendering this episode?', 'หยุดการเรนเดอร์ทั้งหมดของตอนนี้?') }}" data-confirm-tone="danger">
+
+<!-- Compact Executive Header -->
+<div class="dash-hero">
+  <div class="dash-hero-left">
+    <div class="dash-live-bar">
+      <span class="dash-pill"><span class="nas-status-dot {% if gw.online %}is-on{% else %}is-off{% endif %}"></span>Colab {{ gw.gpu_info or ('Online' if gw.online else 'Offline') }}</span>
+      <span class="dash-pill"><span class="nas-status-dot {% if v_info.vast_online %}is-on{% else %}is-off{% endif %}"></span>Vast.ai {{ v_info.vast_gpu if v_info.vast_online else 'Offline' }}</span>
+      {% if nas_info and nas_info.enabled %}
+      <a href="/settings/nas" class="dash-pill" style="text-decoration:none;color:inherit"><span class="nas-status-dot is-on"></span>NAS {{ nas_info.host }}</a>
+      {% endif %}
+    </div>
+    <h1 class="dash-title">{{ L('Studio Overview', 'ภาพรวมสตูดิโอ') }}</h1>
+  </div>
+  <div class="row" style="gap:6px;flex-wrap:wrap">
+    <a class="btn-ios-quiet btn-small" href="/settings/nas">{{ L('NAS Media Hub', 'คลังสื่อ NAS') }}</a>
+    <a class="btn-ios-quiet btn-small" href="/queue">{{ L('Queue', 'คิวงาน') }}{% if queued_count %} ({{ queued_count }}){% endif %}</a>
+    <a class="btn-ios-primary btn-small" href="/studio">{{ L('+ New Series', '+ สร้างซีรีส์ใหม่') }}</a>
+  </div>
+</div>
+
+<!-- 4-Card Compact KPI Strip -->
+<section class="nas-stat-grid mt-12" aria-label="Studio KPIs">
+  <a class="ios-card nas-stat-card dash-kpi-link" href="/studio">
+    <div class="nas-stat-label">{{ L('Series & Episodes', 'ซีรีส์ & ตอน') }}</div>
+    <div class="nas-stat-value">{{ series_list|length }} <span class="nas-stat-unit">/ {{ episode_count }} {{ L('ep', 'ตอน') }}</span></div>
+    <div class="nas-stat-sub">{{ L('Manage scripts & cast', 'จัดการบทและคลังตัวละคร') }}</div>
+  </a>
+
+  <a class="ios-card nas-stat-card dash-kpi-link" href="/videos">
+    <div class="nas-stat-label">{{ L('Ready to Publish', 'พร้อมเผยแพร่') }}</div>
+    <div class="nas-stat-value" style="color:#16a34a">{{ ready_count }} <span class="nas-stat-unit">{{ L('ep', 'ตอน') }}</span></div>
+    <div class="nas-stat-sub">{{ L('9:16 · 16:9 · Dual Format', 'รองรับ 9:16 · 16:9 · ทั้งสองแนว') }}</div>
+  </a>
+
+  <a class="ios-card nas-stat-card dash-kpi-link" href="/queue">
+    <div class="nas-stat-label">{{ L('Render Queue', 'คิวเรนเดอร์') }}</div>
+    <div class="nas-stat-value" style="color:{% if queued_count %}#d97706{% else %}inherit{% endif %}">{{ queued_count }} <span class="nas-stat-unit">{{ L('active', 'งาน') }}</span></div>
+    <div class="nas-stat-sub">{{ L('Open Queue Control ->', 'เปิดศูนย์ควบคุมคิว ->') }}</div>
+  </a>
+
+  <article class="ios-card nas-stat-card">
+    {% set dpct = disk.pct|default(0) if disk else 0 %}
+    <div class="row" style="justify-content:space-between;gap:6px">
+      <span class="nas-stat-label">{{ L('VPS Storage', 'พื้นที่เซิร์ฟเวอร์') }}</span>
+      {% if disk and disk.temp_mb %}
+      <form method="post" action="/api/ops/cleanup-temp" style="margin:0" data-confirm="{{ L('Delete temp files older than 24h?', 'ล้างไฟล์ชั่วคราวเก่ากว่า 24 ชม. หรือไม่?') }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit" class="tiny" style="background:none;border:0;color:var(--ios-blue);cursor:pointer;padding:0;font-weight:600">{{ L('Clean Temp', 'ล้าง Temp') }}</button>
+      </form>
+      {% endif %}
+    </div>
+    <div class="nas-stat-value">{{ disk.free_gb|default(0) if disk else 0 }} <span class="nas-stat-unit">GB {{ L('free', 'ว่าง') }}</span></div>
+    <div class="nas-progress-track">
+      <div class="nas-progress-fill" style="width:{{ [dpct, 100]|min }}%;{% if dpct >= 90 %}background:#dc2626{% elif dpct >= 75 %}background:#d97706{% endif %}"></div>
+    </div>
+    <div class="nas-stat-sub">{{ dpct }}% {{ L('used', 'ใช้ไป') }} · <a href="/settings/nas">{{ L('NAS Archive ->', 'คลัง NAS ->') }}</a></div>
+  </article>
+</section>
+
+<!-- Main 2-Column Compact Workspace -->
+<div class="dash-main-grid mt-16">
+  <!-- Left: Visual Series Poster Cards -->
+  <section aria-label="Series in Studio">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <h2 style="margin:0;font-size:16px">{{ L('Active Series', 'ซีรีส์ในสตูดิโอ') }}</h2>
+      <a class="tiny" href="/studio">{{ L('View all ->', 'ดูทั้งหมด ->') }}</a>
+    </div>
+
+    <div class="dash-series-list">
+      {% for series in series_list %}
+        {% set ep_total = series.episodes|length %}
+        {% set ep_ready = series.episodes|selectattr('status', 'in', ['ready', 'published'])|list|length %}
+        {% set ep_pct = ((ep_ready / ep_total * 100)|round(0)|int) if ep_total else 0 %}
+        {% set cov_url = (series_covers.get(series.id) if series_covers is defined else '') %}
+        <article class="ios-card dash-series-card">
+          <a href="/studio/series/{{ series.id }}" class="dash-series-poster-link">
+            {% if cov_url %}
+              <img src="{{ cov_url }}" alt="{{ series.title }}" loading="lazy" decoding="async" class="dash-series-poster">
+            {% else %}
+              <div class="dash-series-poster dash-series-poster-empty">{{ series.default_aspect_ratio }}</div>
+            {% endif %}
+          </a>
+          <div class="dash-series-body">
+            <div class="row" style="justify-content:space-between;gap:6px">
+              <span class="badge gray" style="font-size:10.5px">{{ genres.get(series.genre, series.genre) }}</span>
+              <span class="tiny">{{ ep_total }} {{ L('ep', 'ตอน') }} · {{ series.default_aspect_ratio }}</span>
+            </div>
+            <a href="/studio/series/{{ series.id }}" class="dash-series-name">{{ series.title }}</a>
+            <p class="tiny dash-series-syn">{{ series.synopsis }}</p>
+            <div class="dash-series-foot">
+              <div class="row" style="gap:6px;flex-wrap:wrap">
+                <a class="btn-ios-primary btn-small" href="/studio/series/{{ series.id }}" style="padding:4px 10px;font-size:11.5px">{{ L('Open Studio', 'เปิดสตูดิโอ') }}</a>
+                <a class="btn-ios-quiet btn-small" href="/studio/series/{{ series.id }}/characters" style="padding:4px 10px;font-size:11.5px">{{ L('Cast', 'ตัวละคร') }}</a>
+              </div>
+              <span class="tiny">{{ ep_ready }}/{{ ep_total }} {{ L('ready', 'พร้อม') }} ({{ ep_pct }}%)</span>
+            </div>
+          </div>
+        </article>
+      {% else %}
+        <article class="ios-card" style="text-align:center;padding:30px 18px">
+          <h3 style="margin:0">{{ L('No series yet', 'ยังไม่มีซีรีส์ในสตูดิโอ') }}</h3>
+          <p class="tiny mt-8">{{ L('Start from a one-line premise and generate your full season.', 'เริ่มจากไอเดียสั้นๆ แล้วให้ AI ร่างบททั้งซีซันได้ทันที') }}</p>
+          <a class="btn-ios-primary btn-small mt-12" href="/studio">{{ L('+ Create First Series', '+ สร้างซีรีส์แรก') }}</a>
+        </article>
+      {% endfor %}
+    </div>
+  </section>
+
+  <!-- Right: Active Renders + Compact GPU Control + Recent Schedules -->
+  <aside class="dash-side-stack">
+    {% if live_eps.items %}
+    <section class="ios-card" aria-label="Active renders" style="padding:14px 16px">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <strong style="font-size:13.5px">{{ L('Active Renders', 'กำลังเรนเดอร์') }} ({{ live_eps.items|length }})</strong>
+        <a class="tiny" href="/queue">{{ L('Queue ->', 'คิวงาน ->') }}</a>
+      </div>
+      <div style="display:grid;gap:8px">
+        {% for ep in live_eps.items %}
+        <div class="row" style="justify-content:space-between;gap:8px">
+          <a href="/studio/episodes/{{ ep.id }}" class="tiny" style="min-width:0;font-weight:600;color:var(--ios-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ L('Ep.', 'ตอน') }} {{ ep.episode_number }} · {{ ep.title }}</a>
+          <form method="post" action="/studio/episodes/{{ ep.id }}/cancel-render" style="margin:0" data-confirm="{{ L('Stop rendering this episode?', 'หยุดการเรนเดอร์ของตอนนี้?') }}" data-confirm-tone="danger">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="back" value="/dashboard">
+            <button class="btn-ios-danger btn-small" type="submit" style="padding:3px 8px;font-size:11px">{{ L('Stop', 'หยุด') }}</button>
+          </form>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    <!-- Compact Compute Summary + Collapsible Full Controls -->
+    <section class="ios-card" style="padding:14px 16px" aria-label="Compute cluster">
+      <div class="row" style="justify-content:space-between;gap:8px;margin-bottom:8px">
+        <strong style="font-size:13.5px">{{ L('GPU & AI Engine', 'คลัสเตอร์ GPU & โมเดล') }}</strong>
+        <a class="tiny" href="/settings/vault">{{ L('Configure ->', 'ตั้งค่าเต็ม ->') }}</a>
+      </div>
+      <div class="dash-kv-list">
+        <div class="dash-kv"><span>{{ L('Video Engine', 'วิดีโอ') }}</span><code>{{ c_prefs.get('video_model', 'ltx-2.5-22b') }}</code></div>
+        <div class="dash-kv"><span>{{ L('Script LLM', 'บทพูด') }}</span><code>{{ c_prefs.get('llm_model', 'gemini-3-flash-preview') }}</code></div>
+        <div class="dash-kv"><span>{{ L('Voice TTS', 'เสียงพากย์') }}</span><code>{{ c_prefs.get('tts_model', 'eleven_multilingual_v2') }}</code></div>
+        <div class="dash-kv"><span>{{ L('Format', 'สัดส่วน') }}</span><code>{{ c_prefs.get('aspect_mode', '9:16') }}</code></div>
+      </div>
+      <div class="row mt-12" style="gap:6px;flex-wrap:wrap">
+        <form method="post" action="/settings/colab/start" style="margin:0">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="btn-ios-danger btn-small" type="submit">{{ L('Stop', 'หยุด') }}</button>
+          <input type="hidden" name="back" value="/dashboard">
+          <button class="btn-ios-primary btn-small" type="submit" style="font-size:11.5px">{{ L('Wake Colab', 'ปลุก Colab') }}</button>
+        </form>
+        <form method="post" action="/settings/colab/refresh" style="margin:0">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="back" value="/dashboard">
+          <button class="btn-ios-quiet btn-small" type="submit" style="font-size:11.5px">{{ L('Refresh Status', 'เช็กสถานะ') }}</button>
         </form>
       </div>
-    </div>
-    {% endfor %}
-  </article>
-</section>
-{% endif %}
-
-<section class="mt-28">
-  <div class="row" style="justify-content:space-between">
-    <h2 style="margin:0">{{ L('Series', 'ซีรีส์ในสตูดิโอ') }}</h2>
-    <a class="btn-ios-quiet btn-small" href="/studio">{{ L('View all', 'จัดการทั้งหมด') }}</a>
-  </div>
-  <div class="grid-2 mt-16">
-    {% for series in series_list %}
-      <a class="ios-card ios-card-link" href="/studio/series/{{ series.id }}">
-        <div class="row" style="justify-content:space-between">
-          <span class="badge">{{ genres.get(series.genre, series.genre) }}</span>
-          <span class="tiny">{{ series.episodes|length }} {{ L('episodes', 'ตอน') }} · {{ series.default_aspect_ratio }}</span>
+      <details class="mt-12">
+        <summary class="tiny" style="cursor:pointer;font-weight:600;color:var(--ios-blue)">{{ L('Switch GPU / Models inline', 'สลับเซิร์ฟเวอร์ & โมเดลแบบละเอียด') }}</summary>
+        <div class="mt-8">
+          {% set compute_back = '/dashboard' %}
+          {% include "partials/compute_panel.html" %}
         </div>
-        <h3 style="margin-top:8px">{{ series.title }}</h3>
-        <p class="muted" style="margin:4px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">{{ series.synopsis }}</p>
-      </a>
-    {% else %}
-      <article class="ios-card" style="grid-column:1/-1;text-align:center;padding:34px 20px">
-        <h3 style="margin-top:0">{{ L('No series yet', 'ยังไม่มีซีรีส์ในสตูดิโอ') }}</h3>
-        <p class="muted" style="margin:4px 0 12px">{{ L('Start with a short premise and generate your first season outline.', 'เริ่มจากไอเดียหนึ่งประโยค แล้วให้ AI ช่วยร่างบททั้งซีซันได้เลย') }}</p>
-        <a class="btn-ios-primary btn-small" href="/studio">{{ L('Create First Series', '+ สร้างซีรีส์แรก') }}</a>
-      </article>
-    {% endfor %}
-  </div>
-</section>
+      </details>
+    </section>
 
-{% if schedules %}
-<section class="mt-28">
-  <h2>{{ L('Recent Schedules', 'ตารางโพสต์ล่าสุด') }}</h2>
-  <article class="ios-card">
-    <div class="table-wrap">
-    <table>
-      <thead><tr><th>{{ L('Platform', 'แพลตฟอร์ม') }}</th><th>{{ L('Time (ICT)', 'เวลา (ไทย)') }}</th><th>{{ L('Status', 'สถานะ') }}</th><th>{{ L('Views', 'วิว') }}</th></tr></thead>
-      <tbody>
-        {% for s in schedules %}
-        <tr>
-          <td>{{ platforms.get(s.platform, s.platform) }}</td>
-          <td>{{ s.scheduled_at|bangkok }}</td>
-          <td><span class="badge {% if s.publish_status == 'published' %}green{% elif s.publish_status == 'failed' %}red{% else %}gray{% endif %}">{{ status_labels.get(s.publish_status, s.publish_status) }}</span></td>
-          <td>{{ s.views_count or 0 }}</td>
-        </tr>
+    {% if schedules %}
+    <section class="ios-card" style="padding:14px 16px">
+      <strong style="font-size:13.5px;display:block;margin-bottom:8px">{{ L('Recent Schedules', 'ตารางโพสต์ล่าสุด') }}</strong>
+      <div style="display:grid;gap:6px">
+        {% for s in schedules[:5] %}
+        <div class="row tiny" style="justify-content:space-between;gap:8px">
+          <span>{{ platforms.get(s.platform, s.platform) }} · {{ s.scheduled_at|bangkok }}</span>
+          <span class="badge {% if s.publish_status == 'published' %}green{% elif s.publish_status == 'failed' %}red{% else %}gray{% endif %}">{{ status_labels.get(s.publish_status, s.publish_status) }}</span>
+        </div>
         {% endfor %}
-      </tbody>
-    </table>
-    </div>
-  </article>
-</section>
-{% endif %}
+      </div>
+    </section>
+    {% endif %}
+  </aside>
+</div>
 {% endblock %}

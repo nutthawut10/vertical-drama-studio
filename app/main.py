@@ -966,11 +966,20 @@ def dashboard(request: Request):
                 .filter(RenderJob.episode_id.in_(episode_ids), RenderJob.completed_at.is_(None))
                 .count()
             )
+        from app.services.cover_generator import get_series_cover_status
+        series_covers = {}
+        for item in series:
+            st_c = get_series_cover_status(item.id)
+            if st_c.get("has_9x16"):
+                series_covers[item.id] = f"/media/series_{item.id}/cover_9x16.jpg?w=360&v={st_c.get('version') or 1}"
+            elif st_c.get("has_16x9"):
+                series_covers[item.id] = f"/media/series_{item.id}/cover_16x9.jpg?w=360&v={st_c.get('version') or 1}"
         return render_page(
             request,
             "dashboard.html",
             db,
             series_list=series,
+            series_covers=series_covers,
             chart=chart,
             chart_json=json.dumps(chart),
             schedules=schedules,
