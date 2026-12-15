@@ -310,10 +310,28 @@
     </div>
   </div>
   <div class="progress prog-track"><span class="prog-fill" style="width:{{ progress.progress }}%"></span></div>
+  <div class="prog-telemetry" id="progress-telemetry" hidden>
+    <span class="prog-tel-pill" id="prog-tel-gpu">GPU: --</span>
+    <span class="prog-tel-pill" id="prog-tel-util" hidden>
+      Util <strong id="prog-tel-util-val">0%</strong>
+      <span class="prog-util-bar"><i id="prog-tel-util-fill" style="width:0%"></i></span>
+    </span>
+    <span class="prog-tel-pill" id="prog-tel-temp" hidden>--°C</span>
+    <span class="prog-tel-pill" id="prog-tel-speed" hidden>-- วิ/ฉาก</span>
+    <span class="prog-tel-pill" id="prog-tel-cost" hidden>฿--/ชม.</span>
+  </div>
   <div class="step-pills">
     {% for step in progress.steps %}
       <span class="step-pill {% if step.percent >= 100 %}done{% elif step.percent > 0 %}active{% endif %}" data-step-pill="{{ step.key }}">{{ step.label }}</span>
     {% endfor %}
+  </div>
+  <div class="prog-substeps" id="progress-substeps" hidden>
+    <span class="prog-sub" data-sub="1">1. พากย์ TTS</span>
+    <span class="prog-sub" data-sub="2">2. 3-Frame Storyboard</span>
+    <span class="prog-sub" data-sub="3">3. วิดีโอ I2V</span>
+    <span class="prog-sub" data-sub="4">4. Lip-Sync + CodeFormer</span>
+    <span class="prog-sub" data-sub="5">5. Upscale GPU</span>
+    <span class="prog-sub" data-sub="6">6. มิกซ์ &amp; ซับ</span>
   </div>
   <div class="prog-spotlight" id="progress-spotlight" {% if not _sc_gen %}hidden{% endif %}>
     {% for sc in scenes if sc.status == 'generating' %}

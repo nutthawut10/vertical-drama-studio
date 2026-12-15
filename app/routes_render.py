@@ -142,12 +142,29 @@ def episode_render_state(request: Request, episode_id: int):
         scene_items: list[dict] = []
         partial_done = 0.0
 
+        def _classify_substage(note_txt: str) -> tuple[str, int, str]:
+            t = (note_txt or "").lower()
+            if any(k in t for k in ("ตัดต่อรวม", "ผสมเสียง", "master", "bgm", "subtitle", "ซับไตเติล")):
+                return "mastering", 6, "ประกอบ & มิกซ์เสียง"
+            if any(k in t for k in ("อัปสเกล", "upscale", "esrgan", "seedvr", "4k", "1080p")):
+                return "upscale", 5, "Upscale GPU"
+            if any(k in t for k in ("lip-sync", "lipsync", "wav2lip", "latentsync", "musetalk", "codeformer", "ขยับปาก")):
+                return "lipsync", 4, "Lip-Sync + Face Restore"
+            if any(k in t for k in ("ช็อต", "shot", "wan", "tela", "ltx", "i2v", "วิดีโอ", "video", "gpu")):
+                return "video_i2v", 3, "เจนวิดีโอ I2V"
+            if any(k in t for k in ("storyboard", "keyframe", "เฟรม", "flux", "imagen")):
+                return "storyboard", 2, "เจน 3 เฟรม Storyboard"
+            if any(k in t for k in ("tts", "พากย์", "เสียง", "elevenlabs", "gemini")):
+                return "tts", 1, "สังเคราะห์เสียงพากย์"
+            return "video_i2v", 3, "กำลังประมวลผล"
+
         for s in scenes:
             raw_note = (s.render_note or "").strip()
             shot_cur, shot_tot = 0, 0
             m_shot = _re.search(r"ช็อต\s*(\d+)\s*/\s*(\d+)", raw_note)
             if m_shot:
                 shot_cur, shot_tot = int(m_shot.group(1)), max(1, int(m_shot.group(2)))
+            sub_key, sub_idx, sub_label = _classify_substage(raw_note)
             item = {
                 "id": s.id,
                 "scene_order": s.scene_order,
@@ -156,6 +173,9 @@ def episode_render_state(request: Request, episode_id: int):
                 "full_note": f"ฉาก {s.scene_order}: {raw_note}" if raw_note else f"ฉาก {s.scene_order}",
                 "shot_current": shot_cur,
                 "shot_total": shot_tot,
+                "sub_stage": sub_key,
+                "sub_stage_index": sub_idx,
+                "sub_stage_label": sub_label,
             }
             scene_items.append(item)
             if s.status == "generating":
@@ -183,14 +203,45 @@ def episode_render_state(request: Request, episode_id: int):
 
         elapsed_sec = 0
         eta_sec = None
+        sec_per_scene = None
         if job is not None and job.started_at is not None:
             now_dt = _dt.now(_tz.utc) if job.started_at.tzinfo else _dt.utcnow()
             elapsed_sec = max(0, int((now_dt - job.started_at).total_seconds()))
             done_units = completed_n + partial_done
             if episode.status in {"queued", "rendering"} and total_scenes > 0 and done_units >= 0.25 and elapsed_sec >= 8:
                 rate = elapsed_sec / done_units
+                sec_per_scene = round(rate, 1)
                 rem_units = max(0.0, total_scenes - done_units)
                 eta_sec = int(rem_units * rate + 25)  # +25s for final mux/burn
+
+        # Pull cached live GPU telemetry (zero extra latency when cached!)
+        gpu_telemetry: dict = {}
+        try:
+            from app.services.compute_router import fetch_vast_status, parse_render_aspect_mode
+            from app.main import _get_user_secrets
+
+            secrets = _get_user_secrets(db, user.id)
+            gw_key = secrets.get("ai_gateway", "")
+            if gw_key:
+                vst = fetch_vast_status(gw_key, force_refresh=False)
+                insts = vst.get("instances") or []
+                running_ins = next((i for i in insts if str(i.get("status") or "").lower() == "running"), insts[0] if insts else None)
+                vram_total = float((running_ins or {}).get("vram_gb") or 0.0)
+                gpu_name = str(vst.get("vast_gpu") or (running_ins or {}).get("gpu_name") or vst.get("colab_gpu") or "")
+                gpu_telemetry = {
+                    "online": bool(vst.get("vast_online") or vst.get("colab_online")),
+                    "provider": "Vast.ai" if vst.get("vast_online") else ("Colab Pro+" if vst.get("colab_online") else "Offline"),
+                    "gpu_name": gpu_name,
+                    "vram_total_gb": round(vram_total, 1) if vram_total else None,
+                    "gpu_util_pct": (running_ins or {}).get("gpu_util"),
+                    "gpu_temp_c": (running_ins or {}).get("gpu_temp"),
+                    "dph_usd": (running_ins or {}).get("dph_total"),
+                    "dph_thb": round(float((running_ins or {}).get("dph_total") or 0) * float(vst.get("usd_thb_rate") or 34.5), 1) if (running_ins or {}).get("dph_total") else None,
+                    "tier": "A100 80GB BF16" if vram_total >= 70 else ("A100 40GB" if vram_total >= 36 else ("L4 24GB" if vram_total >= 20 else "")),
+                    "aspect_mode": parse_render_aspect_mode(job.celery_task_id if job else ""),
+                }
+        except Exception:
+            gpu_telemetry = {}
 
         # Prioritize active -> failed -> latest completed (never drown the user in pending "Fresh Render" rows!)
         prioritized_notes: list[dict] = []
@@ -212,6 +263,8 @@ def episode_render_state(request: Request, episode_id: int):
                 "cancelled": cancelled,
                 "elapsed_sec": elapsed_sec,
                 "eta_sec": eta_sec,
+                "sec_per_scene": sec_per_scene,
+                "gpu_telemetry": gpu_telemetry,
                 "counts": {
                     "total": total_scenes,
                     "completed": completed_n,

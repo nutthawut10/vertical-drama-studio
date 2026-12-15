@@ -186,6 +186,69 @@
           }
         }
 
+        // Live GPU Telemetry Strip (GPU model, Util %, Temp, Speed, Cost)
+        const telWrap = document.getElementById("progress-telemetry");
+        if (telWrap && state && state.gpu_telemetry) {
+          const gt = state.gpu_telemetry;
+          const hasInfo = Boolean(gt.gpu_name || gt.tier || typeof state.sec_per_scene === "number");
+          telWrap.hidden = !hasInfo;
+          const gEl = document.getElementById("prog-tel-gpu");
+          if (gEl && (gt.gpu_name || gt.tier)) {
+            const vramTxt = gt.vram_total_gb ? ` ${gt.vram_total_gb}GB` : "";
+            const fmtTxt = gt.aspect_mode ? ` · ${gt.aspect_mode}` : "";
+            gEl.textContent = `${gt.provider || "GPU"}: ${gt.tier || gt.gpu_name}${!gt.tier ? vramTxt : ""}${fmtTxt}`;
+            gEl.classList.toggle("is-online", Boolean(gt.online));
+          }
+          const uWrap = document.getElementById("prog-tel-util");
+          const uVal = document.getElementById("prog-tel-util-val");
+          const uFill = document.getElementById("prog-tel-util-fill");
+          if (uWrap && typeof gt.gpu_util_pct === "number") {
+            const pct = Math.max(0, Math.min(100, Math.round(gt.gpu_util_pct)));
+            uWrap.hidden = false;
+            if (uVal) uVal.textContent = `${pct}%`;
+            if (uFill) uFill.style.width = `${pct}%`;
+          } else if (uWrap) {
+            uWrap.hidden = true;
+          }
+          const tEl = document.getElementById("prog-tel-temp");
+          if (tEl && typeof gt.gpu_temp_c === "number" && gt.gpu_temp_c > 0) {
+            tEl.hidden = false;
+            tEl.textContent = `${Math.round(gt.gpu_temp_c)}°C`;
+          } else if (tEl) {
+            tEl.hidden = true;
+          }
+          const spEl = document.getElementById("prog-tel-speed");
+          if (spEl && typeof state.sec_per_scene === "number" && state.sec_per_scene > 0) {
+            spEl.hidden = false;
+            spEl.textContent = `${state.sec_per_scene} วิ/ฉาก`;
+          } else if (spEl) {
+            spEl.hidden = true;
+          }
+          const costEl = document.getElementById("prog-tel-cost");
+          if (costEl && typeof gt.dph_thb === "number" && gt.dph_thb > 0) {
+            costEl.hidden = false;
+            costEl.textContent = `฿${gt.dph_thb}/ชม.`;
+          } else if (costEl) {
+            costEl.hidden = true;
+          }
+        }
+
+        // 6-Stage Sub-Pipeline Tracker for the active scene
+        const subWrap = document.getElementById("progress-substeps");
+        if (subWrap && state && Array.isArray(state.active_scenes)) {
+          if (activeNow && state.active_scenes.length) {
+            const curSub = Number(state.active_scenes[0].sub_stage_index || 1);
+            subWrap.hidden = false;
+            subWrap.querySelectorAll("[data-sub]").forEach((el) => {
+              const idx = Number(el.getAttribute("data-sub") || 0);
+              el.classList.toggle("is-done", idx < curSub);
+              el.classList.toggle("is-active", idx === curSub);
+            });
+          } else {
+            subWrap.hidden = true;
+          }
+        }
+
         // Active spotlight banner (shows exact active scene(s) + current shot!)
         const spotlight = document.getElementById("progress-spotlight");
         if (spotlight && state && Array.isArray(state.active_scenes)) {
