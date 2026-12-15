@@ -2834,7 +2834,13 @@ def preview_episode(request: Request, episode_id: int, csrf: str = Form("")):
 
 
 @app.post("/studio/episodes/{episode_id}/scenes/{scene_id}/rerender")
-def rerender_scene(request: Request, episode_id: int, scene_id: int, csrf: str = Form("")):
+def rerender_scene(
+    request: Request,
+    episode_id: int,
+    scene_id: int,
+    csrf: str = Form(""),
+    aspect_mode: str = Form(""),
+):
     db = db_session()
     try:
         check_csrf(request, csrf)
@@ -2850,12 +2856,21 @@ def rerender_scene(request: Request, episode_id: int, scene_id: int, csrf: str =
             flash(request, f"ฉาก {scene.scene_order} ยังไม่ได้รับการอนุมัติ กรุณากดอนุมัติฉากนี้ก่อนสั่งเรนเดอร์ใหม่", "warn")
             return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
         scene.status = "pending"
-        message = _queue_episode(db, user, episode, scene.id)
+        req_am = normalize_aspect_mode(aspect_mode) if (aspect_mode or "").strip() else ""
+        task_mode_ov = None
+        if req_am:
+            prefs = load_compute_prefs(user.id)
+            bk = str(prefs.get("video_target") or prefs.get("backend") or "vast").strip().lower()
+            vm = str(prefs.get("video_model") or "tela-minimax-h3-ref2va").strip().lower()
+            q = "tela_h3_ref2va" if "ref2va" in vm else ("tela_h3_fl2va" if "fl2va" in vm else "a100_cinema")
+            task_mode_ov = format_render_task_id(q, bk, req_am)
+        message = _queue_episode(db, user, episode, scene.id, task_mode=task_mode_ov)
         if message:
             flash(request, message, "warn")
         else:
             db.commit()
-            flash(request, f"ส่งฉาก {scene.scene_order} เข้าคิวใหม่ ระบบจะขอคลิปจาก OpenRouter", "ok")
+            lbl = f"แนวนอน 16:9 ใหม่" if req_am == "16:9" else ("แนวตั้ง 9:16 ใหม่" if req_am == "9:16" else "ใหม่")
+            flash(request, f"ส่งฉาก {scene.scene_order} เข้าคิวเจนคลิป{lbl}บน GPU แล้ว", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
     finally:
         db.close()

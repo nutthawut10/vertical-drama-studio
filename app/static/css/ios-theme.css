@@ -4073,8 +4073,17 @@ html[data-theme="dark"] .prog-sub.is-active {
 }
 .sc-media-preview.is-9-16 video,
 .sc-media-preview.is-16-9 video {
-  width: 100%;
-  height: 100%;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none !important;
   object-fit: cover;
   display: block;
+}
+.sc-ar-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 30%, #1e293b 0%, #090d16 100%);
 }

@@ -1159,8 +1159,8 @@ def _render_scenes(job_id: int) -> None:
             scene.status = "generating"
             scene.render_note = "กำลังสังเคราะห์เสียงพากย์ (TTS)..."
             db.commit()
-            raw = folder / f"scene_{scene.scene_order:02d}_raw.mp4"
-            voiced = folder / f"scene_{scene.scene_order:02d}.mp4"
+            raw = folder / (f"scene_{scene.scene_order:02d}_16x9_raw.mp4" if gen_aspect == "16:9" else f"scene_{scene.scene_order:02d}_raw.mp4")
+            voiced = folder / (f"scene_{scene.scene_order:02d}_16x9.mp4" if gen_aspect == "16:9" else f"scene_{scene.scene_order:02d}.mp4")
             audio = folder / f"scene_{scene.scene_order:02d}.mp3"
             local_only = run_local
             quality = run_quality
@@ -1564,8 +1564,8 @@ def _render_scenes_split_cluster(
                     scene.status = "generating"
                     scene.render_note = f"[{srv_tag}] กำลังเริ่ม ({eff_video_model})"[:255]
                     db.commit()
-                    raw = folder / f"scene_{scene.scene_order:02d}_raw.mp4"
-                    voiced = folder / f"scene_{scene.scene_order:02d}.mp4"
+                    raw = folder / (f"scene_{scene.scene_order:02d}_16x9_raw.mp4" if gen_aspect == "16:9" else f"scene_{scene.scene_order:02d}_raw.mp4")
+                    voiced = folder / (f"scene_{scene.scene_order:02d}_16x9.mp4" if gen_aspect == "16:9" else f"scene_{scene.scene_order:02d}.mp4")
                     audio = folder / f"scene_{scene.scene_order:02d}.mp3"
 
                     char_obj = chars_by_id.get(resolved_cid) if resolved_cid else None
