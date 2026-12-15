@@ -191,33 +191,81 @@ def mix_voice(clip: Path, voice: Path | None, destination: Path) -> None:
         raise
 
 
-def _wrap_subtitle_2lines(text: str, max_chars_per_line: int = 16) -> str:
-    """Wrap Thai/English subtitle text neatly into at most 2 crisp centered lines (14-18 Thai chars/line) using ASS \\N."""
+def _wrap_subtitle_2lines(text: str, max_chars_per_line: int = 22) -> str:
+    """Wrap Thai/English subtitle text neatly into balanced 2 crisp centered lines using visible-char width & ASS \\N.
+    Counts visible Thai base characters (excluding combining vowels/tone marks) so lines never look cramped or cut off.
+    """
     from app.services.subtitle_style import _safe_split_index
 
     s = (text or "").strip()
-    limit = max(12, int(max_chars_per_line or 16))
-    if not s or len(s) <= limit:
-        return s
-    # Avoid breaking combining Thai vowel/tone marks when splitting mid-string
+    limit = max(14, int(max_chars_per_line or 22))
     combining = set(
         "\u0e31\u0e34\u0e35\u0e36\u0e37\u0e38\u0e39\u0e3a"
         "\u0e47\u0e48\u0e49\u0e4a\u0e4b\u0e4c\u0e4d\u0e4e"
     )
+
+    def _vis_len(t: str) -> int:
+        return sum(1 for ch in t if ch not in combining)
+
+    if not s or _vis_len(s) <= limit:
+        return s
+
+    # Find balanced midpoint by visible character count (not raw codepoints)
+    total_vis = _vis_len(s)
+    target_vis = total_vis // 2
+    cur_vis = 0
     mid = len(s) // 2
-    lo = max(4, min(mid - 4, limit - 4))
-    hi = min(len(s) - 3, max(mid + 4, limit))
-    if hi <= lo:
-        split_at = mid
-        while split_at < len(s) - 2 and s[split_at] in combining:
-            split_at += 1
-    else:
-        split_at = _safe_split_index(s, mid, lo, hi)
+    for idx, ch in enumerate(s):
+        if ch not in combining:
+            cur_vis += 1
+        if cur_vis >= target_vis:
+            mid = idx + 1
+            break
+
+    # Prefer pythainlp word boundaries if available, otherwise fall back to _safe_split_index
+    split_at = None
+    try:
+        from pythainlp.tokenize import word_tokenize as _th_tok
+        tokens = _th_tok(s, engine="newmm")
+        pos = 0
+        best_pos = None
+        best_dist = 10**9
+        for tok in tokens[:-1]:
+            pos += len(tok)
+            if pos < 4 or pos > len(s) - 3:
+                continue
+            d = abs(pos - mid)
+            if d < best_dist:
+                best_dist = d
+                best_pos = pos
+        if best_pos is not None and best_dist <= max(8, len(s) // 4):
+            split_at = best_pos
+    except Exception:
+        pass
+
+    if split_at is None:
+        lo = max(4, mid - 6)
+        hi = min(len(s) - 3, mid + 6)
+        if hi <= lo:
+            split_at = mid
+            while split_at < len(s) - 2 and s[split_at] in combining:
+                split_at += 1
+        else:
+            split_at = _safe_split_index(s, mid, lo, hi)
+
     line1 = s[:split_at].strip()
     line2 = s[split_at:].strip()
-    max_line2 = limit + 4
-    if len(line2) > max_line2:
-        cut = max_line2
+    # Only ellipsize if line2 is extraordinarily long (> 2.2x limit) so real dialogue is never truncated
+    max_line2_vis = int(limit * 2.2)
+    if _vis_len(line2) > max_line2_vis:
+        vis = 0
+        cut = len(line2)
+        for idx, ch in enumerate(line2):
+            if ch not in combining:
+                vis += 1
+            if vis >= max_line2_vis:
+                cut = idx + 1
+                break
         while cut < len(line2) and line2[cut] in combining:
             cut += 1
         line2 = line2[:cut].rstrip(" ,") + "…"
@@ -376,9 +424,16 @@ def _ass_for(
         shadow_w = 0.0 if st.get("box") else max(0.0, float(st.get("shadow") if st.get("shadow") is not None else 1.2))
     except (TypeError, ValueError):
         shadow_w = 0.0 if st.get("box") else 1.2
-    font_size = int(st.get("font_size") or 50)
+    # Scale font size, stroke, and margins proportionally to PlayResY (calibrated at 1280p -> scales crisply to 1920p Full HD!)
+    res_scale = max(0.75, float(height) / 1280.0) if height >= width else max(0.75, float(height) / 720.0)
+    base_fs = int(st.get("font_size") or 52)
+    font_size = max(36, int(round(base_fs * res_scale)))
+    outline_w = round(outline_w * res_scale, 1)
+    shadow_w = round(shadow_w * res_scale, 1)
+    margin_lr = max(56, int(round(width * 0.072)))
+    scaled_margin_v = max(60, int(round(bottom_margin * res_scale))) if bottom_margin < 260 else bottom_margin
     hide_speaker = bool(st.get("hide_speaker", True))
-    max_cpl = 16 if height >= width else 32
+    max_cpl = 22 if height >= width else 38
     events = []
     for start, end, text in lines:
         cleaned = clean_subtitle_text(text, hide_speaker=hide_speaker)
@@ -404,7 +459,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{font_family},{font_size},{primary},&H000000FF,{outline_col},{back_col},{bold_flag},0,0,0,100,100,0,0,{border_style},{outline_w:.1f},{shadow_w:.1f},2,64,64,{bottom_margin},1
+Style: Default,{font_family},{font_size},{primary},&H000000FF,{outline_col},{back_col},{bold_flag},0,0,0,100,100,0,0,{border_style},{outline_w:.1f},{shadow_w:.1f},2,{margin_lr},{margin_lr},{scaled_margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -916,11 +971,14 @@ def burn_master(
             ass = work / "subs.ass"
             ass.write_text(_ass_for(burn_cues, width, height, margin, style=st), encoding="utf-8")
             ass_filter = f"ass=filename={_ffmpeg_filter_path(ass)}:fontsdir={_ffmpeg_filter_path(fonts)}"
+        wm_w = max(220, int(round(width * (0.24 if height >= width else 0.18))))
+        wm_px = max(26, int(round(width * 0.032)))
+        wm_py = max(28, int(round(height * 0.022)))
         if has_wm and burn_cues:
             fc = (
                 f"[0:v]{ass_filter}[vsub];"
-                f"[1:v]scale=188:-1,format=rgba,colorchannelmixer=aa=0.90[wm];"
-                f"[vsub][wm]overlay=W-w-22:24[vout]"
+                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"
+                f"[vsub][wm]overlay=W-w-{wm_px}:{wm_py}[vout]"
             )
             _run(
                 [
@@ -933,8 +991,8 @@ def burn_master(
             )
         elif has_wm:
             fc = (
-                "[1:v]scale=188:-1,format=rgba,colorchannelmixer=aa=0.90[wm];"
-                "[0:v][wm]overlay=W-w-22:24[vout]"
+                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"
+                f"[0:v][wm]overlay=W-w-{wm_px}:{wm_py}[vout]"
             )
             _run(
                 [
