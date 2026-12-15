@@ -1474,9 +1474,8 @@ def _pick_episode_highlight_image(series: Any, episode: Any) -> tuple[Image.Imag
         best_p, slot = select_best_character_ref(
             series_id,
             int(ch.id),
-            visual_prompt=str(getattr(sc, "visual_prompt", "") or ""),
+            visual_prompt=f"{getattr(sc, 'visual_prompt', '') or ''} {getattr(sc, 'dialogue_text', '') or ''}",
             camera=str(getattr(sc, "camera_movement", "") or ""),
-            dialogue=str(getattr(sc, "dialogue_text", "") or "") if False else "",
             fallback_path=fb,
         )
         if best_p is not None and best_p.is_file():
