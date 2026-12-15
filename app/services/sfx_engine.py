@@ -907,13 +907,13 @@ def mix_scene_soundscape(
         mix_labels.append(f"[{lbl}]")
 
     if len(mix_labels) == 1:
-        fc_parts.append(f"{mix_labels[0]}alimiter=limit=0.95[aout]")
+        fc_parts.append(f"{mix_labels[0]}loudnorm=I=-14:TP=-1.5:LRA=9,alimiter=limit=0.95[aout]")
     else:
-        # FFmpeg 4.4.2-compatible unity-gain mix (amix divides by N inputs; compensate with volume=N, never use FFmpeg 5.0+ normalize=0)
+        # FFmpeg 4.4.2-compatible unity-gain mix + Broadcast -14 LUFS loudness mastering on every scene clip!
         n_in = len(mix_labels)
         fc_parts.append(
             f"{''.join(mix_labels)}amix=inputs={n_in}:duration=first:dropout_transition=0,"
-            f"volume={n_in:.1f},alimiter=limit=0.95[aout]"
+            f"volume={n_in:.1f},loudnorm=I=-14:TP=-1.5:LRA=9,alimiter=limit=0.95[aout]"
         )
 
     tmp = destination.with_suffix(".scape.tmp.mp4")

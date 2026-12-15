@@ -577,7 +577,14 @@ def ensure_scene_3frame_storyboards(
         beat_hint = ""
         if slot - 1 < len(beats) and str(beats[slot - 1] or "").strip():
             beat_hint = f" Specific shot beat: {str(beats[slot - 1]).strip()}."
-        frame_prompt = f"{base_prompt.rstrip('. ')}. {meta['directive']}{beat_hint}"
+        color_lock = (
+            " STRICT COLOR & LIGHTING CONTINUITY: Match the EXACT same color temperature, ambient lighting palette, "
+            "background bokeh color, weather/rain atmosphere, and character wardrobe from the attached Frame 1 reference — "
+            "ZERO color shift from blue to orange or orange to blue."
+            if (slot > 1 and 1 in slot_paths)
+            else ""
+        )
+        frame_prompt = f"{base_prompt.rstrip('. ')}. {meta['directive']}{beat_hint}{color_lock}"
 
         # Anchor Frame 2 & 3 to Frame 1 (if available) or character portrait for rock-solid face + outfit + room continuity
         ref_for_slot = slot_paths.get(1) if (slot > 1 and 1 in slot_paths) else reference_image_path

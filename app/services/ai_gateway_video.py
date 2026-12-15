@@ -371,7 +371,7 @@ def _encode_reference_image(image_path: Path | None, aspect_ratio: str = "9:16")
 
         with Image.open(image_path) as im:
             im = ImageOps.exif_transpose(im).convert("RGB")
-            im = ImageOps.fit(im, target, method=Image.Resampling.LANCZOS)
+            im = ImageOps.fit(im, target, method=Image.Resampling.LANCZOS, centering=(0.5, 0.22))
             buf = io.BytesIO()
             im.save(buf, "JPEG", quality=94)
             return base64.b64encode(buf.getvalue()).decode("ascii")
@@ -436,6 +436,7 @@ def _generate_single_shot(
     lipsync_engine: str = "latentsync",
     upscale_engine: str = "seedvr2",
     upscale_res: str = "1080p",
+    negative_prompt_extra: str = "",
     cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[bool, str, str, bool]:
     """คืน (ok, message, job_id, retryable)."""
@@ -472,7 +473,7 @@ def _generate_single_shot(
         "guidance_scale": round(max(2.0, min(float(guidance_scale or 5.5), 9.0)), 2),
         "decode_timestep": 0.05,
         "decode_noise_scale": 0.025,
-        "negative_prompt": NEGATIVE_PROMPT_DEFAULT,
+        "negative_prompt": (f"{NEGATIVE_PROMPT_DEFAULT}, {negative_prompt_extra}" if negative_prompt_extra else NEGATIVE_PROMPT_DEFAULT),
         "enhance_prompt": False,
         "target_backend": target_backend if target_backend in ("auto", "split", "colab", "vast") else "auto",
     }
@@ -666,6 +667,10 @@ def try_generate_colab_video(
         raise JobCancelled("ยกเลิกโดยผู้ใช้")
     glam_scene = is_luxury_glam_scene(visual_style, prompt, appearance_notes, location_context, dialogue_context)
     use_glam_grade = glam_scene if glam_grade is None else bool(glam_grade)
+    # Emotion-disciplined acting guard: forbid smiling/grinning on cold, angry, sad, or tense dialogue scenes!
+    _dlg_low = f"{dialogue_context or ''} {prompt or ''}".lower()
+    _is_happy_dlg = any(k in _dlg_low for k in ("ยิ้ม", "ดีใจ", "หัวเราะ", "มีความสุข", "ขำ", "happy", "smile", "smiling", "joyful", "laugh"))
+    _neg_acting = "" if _is_happy_dlg else "smiling, grinning, laughing, happy grin, comedic expression, wide open laughing mouth"
     # Enhance prompt ONCE with full Story + Location + Character + Dialogue context
     base_en_prompt = enhance_prompt_via_gateway(
         api_key=api_key,
@@ -718,6 +723,7 @@ def try_generate_colab_video(
                 lipsync_engine=lipsync_engine,
                 upscale_engine=upscale_engine,
                 upscale_res=upscale_res,
+                negative_prompt_extra=_neg_acting,
                 cancel_check=cancel_check,
             )
             if ok or not retryable:
@@ -864,6 +870,7 @@ def try_generate_colab_video(
                     lipsync_engine=lipsync_engine,
                     upscale_engine=upscale_engine,
                     upscale_res=upscale_res,
+                    negative_prompt_extra=_neg_acting,
                 )
                 if ok or not retryable:
                     break
@@ -888,6 +895,56 @@ def try_generate_colab_video(
 
         if _is_cancelled(cancel_check):
             raise JobCancelled("ยกเลิกโดยผู้ใช้")
+        # Shot-to-Shot DI Color & Exposure Continuity Match: gently align Shot 2..N RGB balance toward Shot 1
+        # so multi-shot cuts within the same scene NEVER jump between cold cyan-blue and warm amber!
+        if len(shot_paths) >= 2:
+            try:
+                from PIL import Image, ImageStat
+                from app.services.ffmpeg_composer import ffmpeg_path, _run as _ff_run
+
+                def _sample_mid_rgb(vp: Path) -> tuple[float, float, float] | None:
+                    tmp_jpg = vp.with_suffix(".mid_probe.jpg")
+                    try:
+                        _ff_run([ffmpeg_path(), "-y", "-ss", "0.5", "-i", str(vp), "-frames:v", "1", "-vf", "scale=160:-2", str(tmp_jpg)])
+                        if tmp_jpg.is_file():
+                            with Image.open(tmp_jpg) as im_p:
+                                st = ImageStat.Stat(im_p.convert("RGB"))
+                                return float(st.mean[0]), float(st.mean[1]), float(st.mean[2])
+                    except Exception:
+                        pass
+                    finally:
+                        tmp_jpg.unlink(missing_ok=True)
+                    return None
+
+                anchor_rgb = _sample_mid_rgb(shot_paths[0])
+                if anchor_rgb is not None:
+                    ar, ag, ab = anchor_rgb
+                    for s_idx in range(1, len(shot_paths)):
+                        cur_rgb = _sample_mid_rgb(shot_paths[s_idx])
+                        if cur_rgb is None:
+                            continue
+                        cr, cg, cb = cur_rgb
+                        # Compute normalized R/B temperature shift (only apply if noticeable color-temp jump > 10/255)
+                        dr = (ar - cr) / 255.0
+                        dg = (ag - cg) / 255.0
+                        db_ = (ab - cb) / 255.0
+                        if max(abs(dr), abs(db_)) >= 0.045:
+                            rs = max(-0.22, min(0.22, dr * 0.65))
+                            gs = max(-0.18, min(0.18, dg * 0.55))
+                            bs = max(-0.22, min(0.22, db_ * 0.65))
+                            graded_p = shot_paths[s_idx].with_suffix(".di_match.mp4")
+                            vf_di = f"colorbalance=rm={rs:.3f}:gm={gs:.3f}:bm={bs:.3f}:rh={rs*0.7:.3f}:bh={bs*0.7:.3f},format=yuv420p"
+                            _ff_run([
+                                ffmpeg_path(), "-y", "-i", str(shot_paths[s_idx]),
+                                "-vf", vf_di, "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
+                                "-c:a", "copy", str(graded_p),
+                            ])
+                            if graded_p.is_file() and graded_p.stat().st_size > 10_000:
+                                graded_p.replace(shot_paths[s_idx])
+                            else:
+                                graded_p.unlink(missing_ok=True)
+            except Exception:
+                pass
         if on_progress:
             on_progress(f"กำลังตัดต่อรวม {len(shot_paths)} ช็อต (Hard Cut)")
         stitch_shots_crossfade(shot_paths, destination, fade_sec=0.0)

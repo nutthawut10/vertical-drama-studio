@@ -219,8 +219,15 @@ def _prepare_scene_keyframe_and_context(
             .replace("upright vertical 9:16", "widescreen horizontal 16:9 cinema")
             .replace("vertical 9:16", "widescreen 16:9")
         )
+    # Fetch existing Storyboard Frame 1 from NAS if offloaded — NEVER overwrite an existing user/3-frame storyboard!
+    if not sb_path.is_file():
+        try:
+            from app.services.storyboard_gen import resolve_scene_storyboard_paths
+            resolve_scene_storyboard_paths(series_id, episode_id, scene.id)
+        except Exception:
+            pass
     kf_sig = hashlib.sha1(f"{kf_ver}|{eff_aspect}|{kf_prompt}|{best_ref}|{ref_slot_used}".encode("utf-8")).hexdigest()[:16]
-    need_kf = (not sb_path.is_file()) or (sb_path.stat().st_size < 5000) or (not sb_sig_path.is_file()) or (sb_sig_path.read_text(encoding="utf-8").strip() != kf_sig)
+    need_kf = (not sb_path.is_file()) or (sb_path.stat().st_size < 5000)
     if need_kf and ai_gateway_key.strip():
         try:
             if on_note:
