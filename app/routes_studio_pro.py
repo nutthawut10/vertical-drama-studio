@@ -1043,19 +1043,25 @@ def generate_scene_storyboard_image(
             return JSONResponse({"ok": False, "error": "ฉากนี้ยังไม่มีพรอมป์ภาพ"}, status_code=400)
 
         c_prefs = load_compute_prefs(episode.series.user_id)
-        img_target = str(c_prefs.get("image_target") or "vast_flux_pulid")
+        img_target = str(c_prefs.get("image_target") or "gateway_imagen")
         ref_path: Path | None = None
+        selected_slot = ""
         if scene.speaker_character_id:
             ch = db.get(SeriesCharacter, scene.speaker_character_id)
             fallback_p = Path(ch.reference_image_path) if (ch and ch.reference_image_path) else None
-            best_p, _slot = select_best_character_ref(
+            best_p, selected_slot = select_best_character_ref(
                 episode.series_id,
                 scene.speaker_character_id,
                 visual_prompt=full_prompt,
                 camera=scene.camera_movement or "",
+                emotion=scene.dialogue_text or "",
                 fallback_path=fallback_p if is_real_portrait(fallback_p) else None,
             )
             ref_path = best_p
+            if ch and (ch.appearance_prompt or "").strip():
+                full_prompt = f"{full_prompt} Character lock ({ch.name}): {(ch.appearance_prompt or '').strip()[:260]}"
+        if ref_path is not None and img_target != "colab_sdxl":
+            img_target = "gateway_imagen"
 
         try:
             res = generate_storyboard_image(

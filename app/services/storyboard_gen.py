@@ -224,7 +224,14 @@ def generate_storyboard_image(
         return {"ok": False, "error": "ฉากนี้ยังไม่มีพรอมป์ภาพ", "status_code": 400}
 
     gw_origin = (origin or settings.ai_gateway_url).rstrip("/")
-    norm_target, target_backend, model, kf_engine = resolve_image_route(image_target)
+    ref_b64 = _encode_ref_portrait(reference_image_path)
+    # When a character reference photo is attached, prefer gateway_imagen (Gemini 2.5 Flash Image
+    # with inlineData exact face/outfit lock) unless the user explicitly pinned colab_sdxl,
+    # because SDXL-Turbo text2img/img2img loses character gender & identity!
+    eff_target = image_target
+    if ref_b64 and str(image_target or "").strip().lower() not in ("colab_sdxl", "gateway_imagen"):
+        eff_target = "gateway_imagen"
+    norm_target, target_backend, model, kf_engine = resolve_image_route(eff_target)
     from app.services.ai_gateway_video import is_dark_cinematic_scene, is_luxury_glam_scene, strip_ai_gloss
 
     dark_scene = is_dark_cinematic_scene(clean_prompt)
@@ -258,11 +265,10 @@ def generate_storyboard_image(
                 "authentic imperfect human skin pores and subtle texture, natural wardrobe, "
                 "zero beauty filter, zero plastic skin."
             )
-    ref_b64 = _encode_ref_portrait(reference_image_path)
     if ref_b64 and "face identity lock" not in clean_prompt.lower() and "exact same face" not in clean_prompt.lower():
         clean_prompt = (
-            "STRICT FACE IDENTITY LOCK: The main actor MUST have the exact same face, eyes, nose, lips, "
-            "jawline, skin tone, and hairstyle as the attached reference portrait photo — do not alter or replace their face. "
+            "STRICT FACE IDENTITY LOCK: The main actor MUST have the exact same face, gender, eyes, nose, lips, "
+            "jawline, skin tone, hairstyle, and outfit as the attached reference portrait photo — NEVER swap gender or replace the actor's face. "
             + clean_prompt
         )
 
