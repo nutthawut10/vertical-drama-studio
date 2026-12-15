@@ -2956,32 +2956,64 @@ def _rel(path: str | None) -> str:
 
 
 @app.get("/queue", response_class=HTMLResponse)
-def queue_page(request: Request):
+def queue_page(request: Request, status: str = "all"):
+    from app.services.compute_router import parse_render_aspect_mode
     db = db_session()
     try:
         user = current_user(request, db)
         if user is None:
             return go_login()
-        jobs = (
+        all_jobs = (
             db.query(RenderJob)
             .options(joinedload(RenderJob.episode).joinedload(Episode.series))
             .join(Episode)
             .join(SeriesProject)
             .filter(SeriesProject.user_id == user.id)
             .order_by(RenderJob.id.desc())
-            .limit(30)
+            .limit(100)
             .all()
         )
+        counts = {"all": len(all_jobs), "running": 0, "queued": 0, "ready": 0, "stopped": 0}
         job_meta = {}
-        for j in jobs:
+        for j in all_jobs:
             is_loc, qual, bk = parse_render_task_id(j.celery_task_id)
-            job_meta[j.id] = {"is_local": is_loc, "quality": qual, "backend": bk or "auto"}
+            am = parse_render_aspect_mode(j.celery_task_id)
+            is_active = j.completed_at is None and j.current_step not in ("ready", "failed", "cancelled")
+            if is_active and j.current_step == "queued":
+                counts["queued"] += 1
+            elif is_active:
+                counts["running"] += 1
+            elif j.current_step == "ready":
+                counts["ready"] += 1
+            else:
+                counts["stopped"] += 1
+            job_meta[j.id] = {
+                "is_local": is_loc,
+                "quality": qual,
+                "backend": bk or "auto",
+                "aspect_mode": am,
+                "is_active": is_active,
+            }
+
+        st_filter = (status or "all").strip().lower()
+        if st_filter == "active":
+            jobs = [j for j in all_jobs if job_meta[j.id]["is_active"]]
+        elif st_filter == "ready":
+            jobs = [j for j in all_jobs if j.current_step == "ready"]
+        elif st_filter == "stopped":
+            jobs = [j for j in all_jobs if j.current_step in ("failed", "cancelled")]
+        else:
+            st_filter = "all"
+            jobs = all_jobs
+
         return render_page(
             request,
             "queue.html",
             db,
             jobs=jobs,
             job_meta=job_meta,
+            queue_counts=counts,
+            active_filter=st_filter,
             gateway=_gateway_status(db, user),
             compute_prefs=load_compute_prefs(user.id),
             vast_info=fetch_vast_status(_user_gateway_key(db, user)),

@@ -668,3 +668,193 @@ def download_auto_ass(request: Request, episode_id: int):
         )
     finally:
         db.close()
+
+
+
+# ---------------------------------------------------------------------------
+# Queue Control Center: Stop All, Delete Transaction, Bulk Delete, Clear History, Retry
+# ---------------------------------------------------------------------------
+
+def _own_render_job(db, user, job_id: int):
+    from sqlalchemy.orm import joinedload
+    from app.models import Episode, SeriesProject
+
+    return (
+        db.query(RenderJob)
+        .options(joinedload(RenderJob.episode).joinedload(Episode.series))
+        .join(Episode)
+        .join(SeriesProject)
+        .filter(RenderJob.id == job_id, SeriesProject.user_id == user.id)
+        .first()
+    )
+
+
+@router.post("/queue/stop-all")
+def queue_stop_all(request: Request, csrf: str = Form("")):
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+    from app.models import Episode, SeriesProject
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        active_jobs = (
+            db.query(RenderJob)
+            .join(Episode)
+            .join(SeriesProject)
+            .filter(
+                SeriesProject.user_id == user.id,
+                RenderJob.completed_at.is_(None),
+            )
+            .all()
+        )
+        ep_ids = sorted({j.episode_id for j in active_jobs})
+        total_cancelled = 0
+        for eid in ep_ids:
+            total_cancelled += cancel_episode_jobs(db, eid)
+        if total_cancelled:
+            flash(request, f"สั่งหยุดคิวเรนเดอร์ทั้งหมดแล้ว ({total_cancelled} งาน จาก {len(ep_ids)} ตอน)", "warn")
+        else:
+            flash(request, "ไม่มีงานที่กำลังทำงานหรือรอคิวอยู่", "info")
+        return RedirectResponse("/queue", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/queue/jobs/{job_id}/delete")
+def queue_delete_job(request: Request, job_id: int, csrf: str = Form("")):
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        job = _own_render_job(db, user, job_id)
+        if job is None:
+            flash(request, f"ไม่พบงาน #{job_id}", "warn")
+            return RedirectResponse("/queue", status_code=303)
+        if job.completed_at is None and job.current_step not in ("ready", "failed", "cancelled"):
+            cancel_episode_jobs(db, job.episode_id)
+        db.delete(job)
+        db.commit()
+        flash(request, f"ลบรายการงาน #{job_id} ออกจากคิวแล้ว", "ok")
+        return RedirectResponse("/queue", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/queue/jobs/bulk-delete")
+def queue_bulk_delete(request: Request, job_ids: str = Form(""), csrf: str = Form("")):
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+    from app.models import Episode, SeriesProject
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        parsed = []
+        for part in (job_ids or "").split(","):
+            s = part.strip()
+            if s.isdigit():
+                parsed.append(int(s))
+        if not parsed:
+            flash(request, "กรุณาเลือกรายการที่ต้องการลบก่อน", "warn")
+            return RedirectResponse("/queue", status_code=303)
+        rows = (
+            db.query(RenderJob)
+            .join(Episode)
+            .join(SeriesProject)
+            .filter(SeriesProject.user_id == user.id, RenderJob.id.in_(parsed))
+            .all()
+        )
+        ep_to_cancel = {r.episode_id for r in rows if r.completed_at is None and r.current_step not in ("ready", "failed", "cancelled")}
+        for eid in ep_to_cancel:
+            cancel_episode_jobs(db, eid)
+        deleted = 0
+        for r in rows:
+            db.delete(r)
+            deleted += 1
+        db.commit()
+        flash(request, f"ลบรายการที่เลือกแล้ว {deleted} รายการ", "ok")
+        return RedirectResponse("/queue", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/queue/clear-history")
+def queue_clear_history(request: Request, scope: str = Form("finished"), csrf: str = Form("")):
+    from app.main import check_csrf, current_user, db_session, flash, go_login
+    from app.models import Episode, SeriesProject
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        q = (
+            db.query(RenderJob)
+            .join(Episode)
+            .join(SeriesProject)
+            .filter(SeriesProject.user_id == user.id)
+        )
+        sc = (scope or "finished").strip().lower()
+        if sc == "failed_cancelled":
+            rows = q.filter(RenderJob.current_step.in_(("failed", "cancelled"))).all()
+        elif sc == "all":
+            rows = q.all()
+            for eid in {r.episode_id for r in rows if r.completed_at is None}:
+                cancel_episode_jobs(db, eid)
+        else:
+            rows = q.filter(
+                (RenderJob.completed_at.isnot(None))
+                | (RenderJob.current_step.in_(("ready", "failed", "cancelled")))
+            ).all()
+        deleted = 0
+        for r in rows:
+            db.delete(r)
+            deleted += 1
+        db.commit()
+        if deleted:
+            flash(request, f"ล้างประวัติคิวงานเรียบร้อยแล้ว {deleted} รายการ", "ok")
+        else:
+            flash(request, "ไม่มีประวัติรายการที่ต้องล้าง", "info")
+        return RedirectResponse("/queue", status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/queue/jobs/{job_id}/retry")
+def queue_retry_job(request: Request, job_id: int, csrf: str = Form("")):
+    from app.main import _approved_scene_count, _queue_episode, check_csrf, current_user, db_session, flash, go_login
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        job = _own_render_job(db, user, job_id)
+        if job is None or job.episode is None:
+            flash(request, f"ไม่พบงาน #{job_id}", "warn")
+            return RedirectResponse("/queue", status_code=303)
+        if _approved_scene_count(db, job.episode_id) == 0:
+            flash(request, "ตอนนี้ยังไม่มีฉากที่อนุมัติ กรุณาเข้าหน้าตอนเพื่ออนุมัติก่อน", "warn")
+            return RedirectResponse("/queue", status_code=303)
+        task_mode = job.celery_task_id or "colab-gpu:tela_h3_ref2va@split"
+        is_loc = task_mode == "local-preview"
+        msg = _queue_episode(db, user, job.episode, None, local_only=is_loc, task_mode=None if is_loc else task_mode)
+        if msg:
+            flash(request, msg, "warn")
+        else:
+            db.commit()
+            flash(request, f"ส่งตอนที่ {job.episode.episode_number} เข้าคิวเรนเดอร์ใหม่แล้ว", "ok")
+        return RedirectResponse("/queue", status_code=303)
+    finally:
+        db.close()

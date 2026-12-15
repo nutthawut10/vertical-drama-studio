@@ -1,15 +1,33 @@
 {% extends "base.html" %}
 {% block title %}{{ t('nav.queue') }} — Drama Studio{% endblock %}
 {% block content %}
-{% set c_prefs = compute_prefs|default({'backend': 'auto', 'video_model': 'wan2.1-i2v-14b-720p', 'llm_model': 'gemini-3-flash-preview'}) %}
+{% set c_prefs = compute_prefs|default({'backend': 'auto', 'video_model': 'ltx-2.5-22b', 'llm_model': 'gemini-3-flash-preview'}) %}
 {% set v_info = vast_info|default({}) %}
 {% set gw = gateway|default({}) %}
+{% set qc = queue_counts|default({'all': jobs|length, 'running': 0, 'queued': 0, 'ready': 0, 'stopped': 0}) %}
+{% set af = active_filter|default('all') %}
+{% set active_total = (qc.running|default(0)) + (qc.queued|default(0)) %}
+{% set finished_total = (qc.ready|default(0)) + (qc.stopped|default(0)) %}
+
 <div class="studio-header">
   <div>
     <h1 style="margin:0">{{ t('nav.queue') }}</h1>
-    <p class="muted" style="margin:4px 0 0">{{ L('Multi-server render queue. Assign episodes to separate servers or auto-balance to run Colab Pro+ and Vast.ai in parallel.', 'คิวเรนเดอร์แบบแยกเซิร์ฟเวอร์ กำหนดเครื่องให้แต่ละตอนหรือกดแบ่งคิวอัตโนมัติเพื่อรัน Colab Pro+ และ Vast.ai พร้อมกัน') }}</p>
+    <p class="muted" style="margin:4px 0 0">{{ L('Multi-server render queue control center. Stop all jobs, retry failed renders, or clean up transaction history.', 'ศูนย์ควบคุมคิวเรนเดอร์หลายเซิร์ฟเวอร์ สั่งหยุดคิวทั้งหมด รันซ้ำ ลบประวัติรายการ และแบ่งงาน 2 เครื่องได้ครบในหน้าเดียว') }}</p>
   </div>
   <div class="row" style="gap:6px;flex-wrap:wrap">
+    {% if active_total > 0 %}
+    <form method="post" action="/queue/stop-all" style="margin:0" data-confirm="{{ L('Stop ALL running and queued render jobs?', 'สั่งหยุดและยกเลิกคิวเรนเดอร์ที่กำลังทำงาน/รอคิวอยู่ทั้งหมดใช่หรือไม่?') }}" data-confirm-tone="danger">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn-ios-danger btn-small" type="submit">{{ L('Stop All Queue', 'หยุดคิวทั้งหมด') }} ({{ active_total }})</button>
+    </form>
+    {% endif %}
+    {% if finished_total > 0 %}
+    <form method="post" action="/queue/clear-history" style="margin:0" data-confirm="{{ L('Delete all completed, failed, and cancelled transactions?', 'ล้างประวัติงานที่เสร็จแล้ว/ยกเลิก/ไม่สำเร็จทั้งหมดใช่หรือไม่?') }}" data-confirm-tone="danger">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="scope" value="finished">
+      <button class="btn-ios-quiet btn-small" type="submit">{{ L('Clear History', 'ล้างประวัติที่จบแล้ว') }} ({{ finished_total }})</button>
+    </form>
+    {% endif %}
     <form method="post" action="/queue/auto-balance" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn-ios-primary btn-small" type="submit">{{ L('Auto-Balance 2 Servers', 'แบ่งคิว 2 เครื่องอัตโนมัติ') }}</button>
@@ -18,9 +36,34 @@
   </div>
 </div>
 
-<section class="ios-card mt-16" aria-label="Cluster server lanes" style="padding:14px 16px">
+<!-- 4-Card Summary Strip -->
+<section class="nas-stat-grid mt-16" aria-label="Queue summary">
+  <article class="ios-card nas-stat-card">
+    <div class="nas-stat-label">{{ L('Rendering Now', 'กำลังเรนเดอร์') }}</div>
+    <div class="nas-stat-value" style="color:var(--ios-blue)">{{ qc.running }}</div>
+    <div class="nas-stat-sub">{{ L('Active GPU jobs', 'งานที่กำลังประมวลผล') }}</div>
+  </article>
+  <article class="ios-card nas-stat-card">
+    <div class="nas-stat-label">{{ L('Waiting in Queue', 'รอคิว') }}</div>
+    <div class="nas-stat-value" style="color:#d97706">{{ qc.queued }}</div>
+    <div class="nas-stat-sub">{{ L('Pending assignment', 'รอส่งเข้าเซิร์ฟเวอร์') }}</div>
+  </article>
+  <article class="ios-card nas-stat-card">
+    <div class="nas-stat-label">{{ L('Completed', 'เสร็จสมบูรณ์') }}</div>
+    <div class="nas-stat-value" style="color:#16a34a">{{ qc.ready }}</div>
+    <div class="nas-stat-sub">{{ L('Ready to publish', 'พร้อมตรวจสอบและเผยแพร่') }}</div>
+  </article>
+  <article class="ios-card nas-stat-card">
+    <div class="nas-stat-label">{{ L('Cancelled / Failed', 'ยกเลิก / ไม่สำเร็จ') }}</div>
+    <div class="nas-stat-value" style="color:#dc2626">{{ qc.stopped }}</div>
+    <div class="nas-stat-sub">{{ L('Can retry or delete', 'สามารถสั่งรันซ้ำหรือลบได้') }}</div>
+  </article>
+</section>
+
+<!-- Cluster Status Strip -->
+<section class="ios-card mt-12" aria-label="Cluster server lanes" style="padding:12px 16px">
   <div class="row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
-    <div class="row" style="gap:10px;flex-wrap:wrap">
+    <div class="row" style="gap:12px;flex-wrap:wrap">
       <div class="row" style="gap:6px">
         <strong style="font-size:13px">Server 1 · Colab Pro+</strong>
         <span class="badge {% if gw.online %}green{% else %}gray{% endif %}">{% if gw.online %}Online{% else %}Offline{% endif %}</span>
@@ -30,24 +73,59 @@
         <span class="badge {% if v_info.vast_online %}green{% else %}gray{% endif %}">{% if v_info.vast_online %}Online · {{ v_info.vast_gpu or 'GPU' }}{% else %}Offline{% endif %}</span>
       </div>
     </div>
-    <div class="tiny">
-      {{ L('Model Lock', 'โมเดลที่ล็อกไว้') }}: <code>{{ c_prefs.video_model }}</code> · <code>{{ c_prefs.llm_model }}</code>
+    <div class="row tiny" style="gap:10px;flex-wrap:wrap">
+      <span>{{ L('Model Lock', 'โมเดลที่ล็อกไว้') }}: <code>{{ c_prefs.video_model }}</code> · <code>{{ c_prefs.llm_model }}</code></span>
+      <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0">
+        <input type="checkbox" id="queue-autorefresh-toggle" style="width:auto" {% if active_total > 0 %}checked{% endif %}>
+        <span>{{ L('Auto-refresh 6s', 'รีเฟรชอัตโนมัติ 6 วิ') }}</span>
+      </label>
     </div>
   </div>
 </section>
 
-<article class="ios-card mt-16">
+<!-- Filter Tabs & Bulk Action Bar -->
+<div class="row mt-16" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
+  <div class="row" style="gap:6px;flex-wrap:wrap">
+    <a class="btn-ios-quiet btn-small {% if af == 'all' %}btn-ios-primary{% endif %}" href="/queue?status=all">{{ L('All', 'ทั้งหมด') }} ({{ qc.all }})</a>
+    <a class="btn-ios-quiet btn-small {% if af == 'active' %}btn-ios-primary{% endif %}" href="/queue?status=active">{{ L('Active & Queued', 'กำลังทำ & รอคิว') }} ({{ active_total }})</a>
+    <a class="btn-ios-quiet btn-small {% if af == 'ready' %}btn-ios-primary{% endif %}" href="/queue?status=ready">{{ L('Completed', 'เสร็จแล้ว') }} ({{ qc.ready }})</a>
+    <a class="btn-ios-quiet btn-small {% if af == 'stopped' %}btn-ios-primary{% endif %}" href="/queue?status=stopped">{{ L('Cancelled / Failed', 'ยกเลิก / ไม่สำเร็จ') }} ({{ qc.stopped }})</a>
+  </div>
+  <form method="post" action="/queue/jobs/bulk-delete" id="bulk-delete-form" style="margin:0;display:none" data-confirm="{{ L('Delete selected transactions?', 'ลบรายการงานที่เลือกทั้งหมดใช่หรือไม่?') }}" data-confirm-tone="danger">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="job_ids" id="bulk-job-ids" value="">
+    <button class="btn-ios-danger btn-small" type="submit" id="bulk-delete-btn">{{ L('Delete Selected', 'ลบที่เลือก') }} (0)</button>
+  </form>
+</div>
+
+<article class="ios-card mt-12">
   <div class="table-wrap">
   <table>
-    <thead><tr><th>{{ L('Job', 'งาน') }}</th><th>{{ L('Episode', 'ตอน') }}</th><th>{{ L('Server', 'เซิร์ฟเวอร์') }}</th><th>{{ L('Stage', 'ขั้นตอน') }}</th><th>{{ L('Progress', 'ความคืบหน้า') }}</th><th>{{ L('Retries / Details', 'รายละเอียด') }}</th><th>{{ L('Action', 'จัดการ') }}</th></tr></thead>
+    <thead>
+      <tr>
+        <th style="width:32px"><input type="checkbox" id="queue-select-all" aria-label="Select all jobs" style="width:auto"></th>
+        <th>{{ L('Job', 'งาน') }}</th>
+        <th>{{ L('Episode', 'ตอน') }}</th>
+        <th>{{ L('Server', 'เซิร์ฟเวอร์') }}</th>
+        <th>{{ L('Stage / Format', 'ขั้นตอน / รูปแบบ') }}</th>
+        <th>{{ L('Progress', 'ความคืบหน้า') }}</th>
+        <th>{{ L('Details', 'รายละเอียด') }}</th>
+        <th style="text-align:right">{{ L('Actions', 'จัดการ') }}</th>
+      </tr>
+    </thead>
     <tbody>
       {% for job in jobs %}
-      {% set jm = (job_meta.get(job.id) if job_meta is defined else None) or {'is_local': (job.celery_task_id == 'local-preview'), 'quality': 'a100_cinema', 'backend': 'auto'} %}
+      {% set jm = (job_meta.get(job.id) if job_meta is defined else None) or {'is_local': (job.celery_task_id == 'local-preview'), 'quality': 'tela_h3_ref2va', 'backend': 'auto', 'aspect_mode': '9:16', 'is_active': False} %}
       {% set step_en = {'queued':'Queued','running':'Running','script':'Scripting','character_ref':'Character Ref','video_scenes':'Video Gen','tts_audio':'Voiceover','ffmpeg_merge':'Assembly','ready':'Ready','failed':'Failed','cancelled':'Cancelled'}.get(job.current_step, job.current_step) %}
       {% set step_th = {'queued':'รอคิว','running':'กำลังทำ','script':'เขียนบท','character_ref':'ภาพตัวละคร','video_scenes':'เจนวิดีโอ','tts_audio':'พากย์เสียง','ffmpeg_merge':'ตัดต่อ','ready':'พร้อมโพสต์','failed':'ไม่สำเร็จ','cancelled':'ยกเลิกแล้ว'}.get(job.current_step, job.current_step) %}
+      {% set asp_lbl = {'9:16':'9:16','16:9':'16:9','both':'9:16+16:9'}.get(jm.aspect_mode|default('9:16'), '9:16') %}
       <tr>
-        <td>#{{ job.id }}</td>
-        <td><a href="/studio/episodes/{{ job.episode_id }}">{{ L('Ep.', 'ตอน') }} {{ job.episode.episode_number }} · {{ job.episode.title }}</a></td>
+        <td><input type="checkbox" class="queue-row-cb" value="{{ job.id }}" aria-label="Select job #{{ job.id }}" style="width:auto"></td>
+        <td><strong>#{{ job.id }}</strong></td>
+        <td>
+          <a href="/studio/episodes/{{ job.episode_id }}" style="font-weight:600">{{ L('Ep.', 'ตอน') }} {{ job.episode.episode_number }} · {{ job.episode.title }}</a>
+          {% if job.episode.series %}<div class="tiny">{{ job.episode.series.title }}</div>{% endif %}
+        </td>
         <td>
           {% if jm.is_local %}
             <span class="badge gray">{{ L('Local', 'ในเครื่อง') }}</span>
@@ -69,26 +147,43 @@
         </td>
         <td>
           <span class="badge {% if job.current_step == 'ready' %}green{% elif job.current_step == 'failed' %}red{% elif job.current_step == 'cancelled' %}gray{% elif job.completed_at is none %}orange{% else %}gray{% endif %}">{{ L(step_en, step_th) }}</span>
-          {% if not jm.is_local %}
-            <div class="tiny">{{ {'a100_cinema':'A100 14B','ss_cinema':'SS Cinema','production':'Production','fast':'Fast'}.get(jm.quality, jm.quality) }}</div>
-          {% endif %}
+          <div class="tiny" style="margin-top:2px">
+            {% if not jm.is_local %}{{ {'tela_h3_ref2va':'Tela H3 Ref2VA','tela_h3_fl2va':'Tela H3 FL2VA','a100_cinema':'A100 14B','ss_cinema':'LTX I2V','production':'Production','fast':'Fast'}.get(jm.quality, jm.quality) }} · {% endif %}<code>{{ asp_lbl }}</code>
+          </div>
         </td>
         <td>
           <strong>{{ job.progress_percent }}%</strong>
-          <div class="progress" style="max-width:120px"><span style="width:{{ job.progress_percent }}%"></span></div>
+          <div class="progress" style="max-width:110px"><span style="width:{{ job.progress_percent }}%"></span></div>
         </td>
-        <td>{{ job.retry_count }}{% if job.error_log %}<div class="tiny" style="color:var(--ios-red)">{{ job.error_log }}</div>{% endif %}</td>
         <td>
-          {% if job.completed_at is none and job.current_step not in ['ready', 'failed', 'cancelled'] %}
-          <form method="post" action="/studio/episodes/{{ job.episode_id }}/cancel-render" style="margin:0" data-confirm="{{ L('Stop rendering this episode?', 'หยุดการเรนเดอร์ทั้งหมดของตอนนี้?') }}" data-confirm-tone="danger">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button class="btn-ios-danger btn-small" type="submit">{{ L('Stop', 'หยุด') }}</button>
-          </form>
-          {% endif %}
+          <div class="tiny">{{ L('Retries:', 'ลองซ้ำ:') }} {{ job.retry_count }}</div>
+          {% if job.error_log %}<div class="tiny" style="color:var(--ios-red);max-width:220px;word-break:break-word">{{ job.error_log }}</div>{% endif %}
+        </td>
+        <td style="text-align:right;white-space:nowrap">
+          <div class="row" style="justify-content:flex-end;gap:5px;flex-wrap:nowrap">
+            {% if jm.is_active %}
+              <form method="post" action="/studio/episodes/{{ job.episode_id }}/cancel-render" style="margin:0" data-confirm="{{ L('Stop rendering this episode?', 'หยุดการเรนเดอร์ของตอนนี้?') }}" data-confirm-tone="danger">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="back" value="/queue">
+                <button class="btn-ios-danger btn-small" type="submit">{{ L('Stop', 'หยุด') }}</button>
+              </form>
+            {% elif job.current_step in ['failed', 'cancelled'] %}
+              <form method="post" action="/queue/jobs/{{ job.id }}/retry" style="margin:0">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <button class="btn-ios-quiet btn-small" type="submit">{{ L('Retry', 'รันซ้ำ') }}</button>
+              </form>
+            {% else %}
+              <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ job.episode_id }}">{{ L('Open', 'เปิดดู') }}</a>
+            {% endif %}
+            <form method="post" action="/queue/jobs/{{ job.id }}/delete" style="margin:0" data-confirm="{{ L('Delete transaction #' ~ job.id ~ '?', 'ลบรายการงาน #' ~ job.id ~ ' ออกจากคิวใช่หรือไม่?') }}" data-confirm-tone="danger">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button class="btn-ios-quiet btn-small" type="submit" style="color:#dc2626">{{ L('Delete', 'ลบ') }}</button>
+            </form>
+          </div>
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="7" class="muted" style="text-align:center;padding:24px">{{ L('No jobs in queue. Open an episode and start a render.', 'ยังไม่มีงานในคิว · เปิดตอนแล้วกดเรนเดอร์เพื่อเริ่ม') }}</td></tr>
+      <tr><td colspan="8" class="muted" style="text-align:center;padding:28px">{{ L('No jobs in this filter. Open an episode and start a render.', 'ไม่มีรายการงานในหมวดหมู่นี้ · เปิดตอนแล้วกดเรนเดอร์เพื่อเริ่ม') }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -96,13 +191,45 @@
 </article>
 {% endblock %}
 {% block scripts %}
-{% set live = namespace(on=false) %}
-{% for job in jobs %}
-  {% if job.completed_at is none and not job.error_log and job.current_step != 'cancelled' %}{% set live.on = true %}{% endif %}
-{% endfor %}
-{% if live.on %}
 <script>
-setTimeout(function () { window.location.reload(); }, 6000);
+(function(){
+  const selAll = document.getElementById("queue-select-all");
+  const bulkForm = document.getElementById("bulk-delete-form");
+  const bulkIds = document.getElementById("bulk-job-ids");
+  const bulkBtn = document.getElementById("bulk-delete-btn");
+  const isTh = document.documentElement.lang === "th";
+
+  function syncBulkBar() {
+    const checked = Array.from(document.querySelectorAll(".queue-row-cb:checked")).map((el) => el.value);
+    if (bulkIds) bulkIds.value = checked.join(",");
+    if (bulkForm) bulkForm.style.display = checked.length ? "block" : "none";
+    if (bulkBtn) bulkBtn.textContent = `${isTh ? "ลบที่เลือก" : "Delete Selected"} (${checked.length})`;
+  }
+
+  if (selAll) {
+    selAll.addEventListener("change", () => {
+      document.querySelectorAll(".queue-row-cb").forEach((cb) => { cb.checked = selAll.checked; });
+      syncBulkBar();
+    });
+  }
+  document.querySelectorAll(".queue-row-cb").forEach((cb) => cb.addEventListener("change", syncBulkBar));
+
+  // Smart Auto-Refresh (pauses if user has checkboxes selected!)
+  const arToggle = document.getElementById("queue-autorefresh-toggle");
+  let arTimer = null;
+  function scheduleRefresh() {
+    clearTimeout(arTimer);
+    if (!arToggle || !arToggle.checked) return;
+    arTimer = setTimeout(() => {
+      const anyChecked = document.querySelectorAll(".queue-row-cb:checked").length > 0;
+      if (!anyChecked && arToggle.checked) window.location.reload();
+      else scheduleRefresh();
+    }, 6000);
+  }
+  if (arToggle) {
+    arToggle.addEventListener("change", scheduleRefresh);
+    scheduleRefresh();
+  }
+})();
 </script>
-{% endif %}
 {% endblock %}
