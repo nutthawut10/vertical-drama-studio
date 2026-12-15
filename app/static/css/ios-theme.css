@@ -2702,3 +2702,154 @@ html[data-theme="dark"] .btn-glam.is-active {
   .prog-cell { width: 24px; height: 22px; font-size: 10.5px; }
   .brand-logo-svg { width: 26px; height: 26px; }
 }
+
+/* ── Modern Frosted-Glass Image Lightbox ───────────────────────────────── */
+.ref-slot-thumb img,
+.char-thumb,
+.cover-preview img,
+#series-cover-card img,
+img[data-zoomable] {
+  cursor: zoom-in;
+  transition: transform 0.18s ease, filter 0.18s ease;
+}
+.ref-slot-thumb img:hover,
+.char-thumb:hover,
+#series-cover-card img:hover {
+  filter: brightness(1.04);
+}
+.ds-lb {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(9, 10, 15, 0.86);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  user-select: none;
+}
+.ds-lb[hidden] { display: none; }
+.ds-lb.is-open { opacity: 1; }
+.ds-lb-top {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 16px;
+  right: 16px;
+  z-index: 1210;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+}
+.ds-lb-meta,
+.ds-lb-tools {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(24, 26, 36, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #f8fafc;
+  max-width: 55vw;
+}
+.ds-lb-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(240, 194, 107, 0.22);
+  color: #f6d592;
+  white-space: nowrap;
+}
+.ds-lb-caption {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ds-lb-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  font-size: 16px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+.ds-lb-btn:hover { background: rgba(255, 255, 255, 0.20); text-decoration: none; color: #fff; }
+.ds-lb-btn:active { transform: scale(0.92); }
+.ds-lb-pct { width: auto; padding: 0 9px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ds-lb-close { background: rgba(239, 68, 68, 0.22); color: #fecaca; }
+.ds-lb-close:hover { background: rgba(239, 68, 68, 0.45); color: #fff; }
+.ds-lb-stage {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 64px 56px 28px;
+  box-sizing: border-box;
+}
+.ds-lb-img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center center;
+  cursor: zoom-in;
+}
+.ds-lb-img.is-zoomed { cursor: grab; }
+.ds-lb-img.is-dragging { cursor: grabbing; transition: none; }
+.ds-lb-nav {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1210;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(24, 26, 36, 0.68);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #fff;
+  font-size: 26px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+.ds-lb-nav:hover { background: rgba(255, 255, 255, 0.22); }
+.ds-lb-prev { left: 16px; }
+.ds-lb-next { right: 16px; }
+@media (max-width: 520px) {
+  .ds-lb-top { left: 10px; right: 10px; flex-wrap: wrap; }
+  .ds-lb-meta { max-width: 100%; order: 2; }
+  .ds-lb-tools { margin-left: auto; }
+  .ds-lb-stage { padding: 92px 12px 20px; }
+  .ds-lb-nav { width: 38px; height: 38px; font-size: 22px; }
+  .ds-lb-prev { left: 8px; }
+  .ds-lb-next { right: 8px; }
+}
