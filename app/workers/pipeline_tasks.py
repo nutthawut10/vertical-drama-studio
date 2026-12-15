@@ -1133,7 +1133,78 @@ def _render_scenes(job_id: int) -> None:
 
         _prev_end_state = ""
         episode_tts_provider = ""
-        for index, scene in enumerate(scenes, start=1):
+        from concurrent.futures import ThreadPoolExecutor as _TPE
+
+        prefetch_exec = _TPE(max_workers=1, thread_name_prefix="drama-prefetch")
+        prefetch_futures: dict[int, object] = {}
+
+        def _run_lookahead_prefetch(
+            *,
+            nxt_scene_id: int,
+            nxt_order: int,
+            nxt_dialogue: str,
+            nxt_visual_prompt: str,
+            nxt_resolved_cid: int | None,
+            nxt_voice_id: str,
+            nxt_char_name: str,
+            nxt_char_gender: str,
+            nxt_char_role: str,
+            nxt_sample_p: Path | None,
+            nxt_sample_txt: str,
+            nxt_locked_prov: str,
+            nxt_ref_path: Path | None,
+            nxt_shot_beats: list[str],
+            nxt_use_colab: bool,
+        ) -> dict:
+            """Prepare Scene N+1 TTS + 3-frame Storyboards in background while GPU renders Scene N."""
+            res: dict = {"spoken": "", "sb_kfs": []}
+            if _cancel_requested(job_id):
+                return res
+            nxt_audio = folder / f"scene_{nxt_order:02d}.mp3"
+            try:
+                res["spoken"] = synthesize(
+                    nxt_dialogue,
+                    nxt_voice_id,
+                    nxt_audio,
+                    secrets.get("elevenlabs", ""),
+                    ai_gateway_key=secrets.get("ai_gateway", ""),
+                    ai_gateway_url=settings.ai_gateway_url,
+                    google_key=secrets.get("gemini", ""),
+                    voice_sample_path=nxt_sample_p if (nxt_sample_p and nxt_sample_p.is_file()) else None,
+                    voice_ref_text=nxt_sample_txt,
+                    tts_model=locked_tts_model,
+                    voice_target=locked_voice_target,
+                    character_name=nxt_char_name,
+                    character_gender=nxt_char_gender,
+                    character_role=nxt_char_role,
+                    locked_provider=nxt_locked_prov,
+                )
+            except Exception:
+                pass
+            if _cancel_requested(job_id):
+                return res
+            if nxt_use_colab and secrets.get("ai_gateway"):
+                try:
+                    from app.services.storyboard_gen import ensure_scene_3frame_storyboards
+
+                    res["sb_kfs"] = ensure_scene_3frame_storyboards(
+                        series_id=series.id,
+                        episode_id=episode.id,
+                        scene_id=nxt_scene_id,
+                        api_key=secrets.get("ai_gateway", ""),
+                        prompt=nxt_visual_prompt,
+                        aspect_ratio=gen_aspect,
+                        reference_image_path=nxt_ref_path,
+                        shot_plan=nxt_shot_beats,
+                        target_frames=3,
+                        cancel_check=lambda _j=job_id: _cancel_requested(_j),
+                    )
+                except Exception:
+                    pass
+            return res
+
+        try:
+          for index, scene in enumerate(scenes, start=1):
             _check_cancel(job_id, force=True)
             if job.target_scene_id and scene.id != job.target_scene_id and scene.clip_path and Path(scene.clip_path).exists():
                 actual += scene.scene_cost_usd or 0
@@ -1174,7 +1245,7 @@ def _render_scenes(job_id: int) -> None:
             spec = VIDEO_PROVIDERS.get(scene.video_provider)
             use_colab = (not local_only) and (run_mode.startswith("colab-gpu") or (spec is not None and spec.key_provider == "ai_gateway"))
 
-            # Audio-First: สังเคราะห์เสียงพากย์ด้วย Per-Character Vocal Anchor + Episode Provider Lock ก่อน แล้ววัดความยาวจริง
+            # Audio-First: check if Lookahead Prefetch already prepared TTS + Storyboard while previous scene ran on GPU!
             sub_style = load_episode_subtitle_style(series.id, episode.id)
             char_obj = chars_by_id.get(resolved_cid) if resolved_cid else None
             voice_id, char_name, char_gender, char_role = _resolve_locked_voice_profile(
@@ -1182,23 +1253,38 @@ def _render_scenes(job_id: int) -> None:
             )
             sample_p = voice_sample_path_for(series.id, resolved_cid) if resolved_cid else None
             sample_txt = voice_sample_ref_text(series.id, resolved_cid) if resolved_cid else ""
-            spoken = synthesize(
-                scene.dialogue_text or "",
-                voice_id,
-                audio,
-                secrets.get("elevenlabs", ""),
-                ai_gateway_key=secrets.get("ai_gateway", ""),
-                ai_gateway_url=settings.ai_gateway_url,
-                google_key=secrets.get("gemini", ""),
-                voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
-                voice_ref_text=sample_txt,
-                tts_model=locked_tts_model,
-                voice_target=locked_voice_target,
-                character_name=char_name,
-                character_gender=char_gender,
-                character_role=char_role,
-                locked_provider=episode_tts_provider,
-            )
+            prefetched_res: dict | None = None
+            pf_fut = prefetch_futures.pop(scene.id, None)
+            if pf_fut is not None:
+                try:
+                    prefetched_res = pf_fut.result(timeout=180)
+                except Exception:
+                    prefetched_res = None
+            if (
+                prefetched_res
+                and str(prefetched_res.get("spoken") or "").startswith(("edge-tts", "google", "gateway-", "elevenlabs"))
+                and audio.is_file()
+                and audio.stat().st_size > 0
+            ):
+                spoken = str(prefetched_res["spoken"])
+            else:
+                spoken = synthesize(
+                    scene.dialogue_text or "",
+                    voice_id,
+                    audio,
+                    secrets.get("elevenlabs", ""),
+                    ai_gateway_key=secrets.get("ai_gateway", ""),
+                    ai_gateway_url=settings.ai_gateway_url,
+                    google_key=secrets.get("gemini", ""),
+                    voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
+                    voice_ref_text=sample_txt,
+                    tts_model=locked_tts_model,
+                    voice_target=locked_voice_target,
+                    character_name=char_name,
+                    character_gender=char_gender,
+                    character_role=char_role,
+                    locked_provider=episode_tts_provider,
+                )
             voiced_ok = (
                 spoken.startswith(("edge-tts", "google", "gateway-", "elevenlabs"))
                 and audio.is_file()
@@ -1265,6 +1351,37 @@ def _render_scenes(job_id: int) -> None:
                 )
                 if sb_kfs:
                     effective_ref = sb_kfs[0]
+                # Lookahead Prefetch: prepare Scene N+1 TTS + 3-frame Storyboard while GPU renders Scene N!
+                if not job.target_scene_id and index < len(scenes):
+                    nxt_sc = scenes[index]
+                    if nxt_sc.id not in prefetch_futures and nxt_sc.status != "completed":
+                        nxt_cid = _resolve_char_id(nxt_sc)
+                        nxt_char_obj = chars_by_id.get(nxt_cid) if nxt_cid else None
+                        nxt_vid, nxt_cname, nxt_cgen, nxt_crole = _resolve_locked_voice_profile(
+                            nxt_char_obj, voices, chars_by_id, str(sub_style.get("language") or "th")
+                        )
+                        nxt_sp = voice_sample_path_for(series.id, nxt_cid) if nxt_cid else None
+                        nxt_stxt = voice_sample_ref_text(series.id, nxt_cid) if nxt_cid else ""
+                        nxt_wf = _wf_nodes.get(nxt_sc.id, {})
+                        nxt_beats = [str(b) for b in (nxt_wf.get("shot_beats") or []) if str(b).strip()]
+                        prefetch_futures[nxt_sc.id] = prefetch_exec.submit(
+                            _run_lookahead_prefetch,
+                            nxt_scene_id=nxt_sc.id,
+                            nxt_order=nxt_sc.scene_order,
+                            nxt_dialogue=nxt_sc.dialogue_text or "",
+                            nxt_visual_prompt=nxt_sc.visual_prompt or "",
+                            nxt_resolved_cid=nxt_cid,
+                            nxt_voice_id=nxt_vid,
+                            nxt_char_name=nxt_cname,
+                            nxt_char_gender=nxt_cgen,
+                            nxt_char_role=nxt_crole,
+                            nxt_sample_p=nxt_sp,
+                            nxt_sample_txt=nxt_stxt,
+                            nxt_locked_prov=episode_tts_provider,
+                            nxt_ref_path=ref_images.get(nxt_cid) if nxt_cid else None,
+                            nxt_shot_beats=nxt_beats,
+                            nxt_use_colab=use_colab,
+                        )
                 ok, note = try_generate_colab_video(
                     api_key=secrets.get("ai_gateway", ""),
                     cancel_check=lambda _j=job_id: _cancel_requested(_j),
@@ -1424,6 +1541,8 @@ def _render_scenes(job_id: int) -> None:
             job.current_step = "tts_audio" if index == total else "video_scenes"
             job.progress_percent = progress
             db.commit()
+        finally:
+            prefetch_exec.shutdown(wait=False)
         episode.actual_cost_usd = actual
         db.commit()
     finally:
