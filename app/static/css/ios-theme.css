@@ -4014,3 +4014,67 @@ html[data-theme="dark"] .prog-sub.is-active {
   color: #60a5fa;
   border-color: rgba(96, 165, 250, 0.45);
 }
+
+
+/* Scene Video Player 9:16 / 16:9 Aspect Switcher */
+.sc-media-shell {
+  margin: 8px 0 10px;
+  border-radius: 14px;
+  background: var(--ios-input-bg, #f1f5f9);
+  border: 1px solid var(--ios-line, rgba(148, 163, 184, 0.22));
+  padding: 8px;
+}
+.sc-media-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.sc-ar-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 10px;
+  background: rgba(100, 116, 139, 0.14);
+  gap: 2px;
+}
+.sc-ar-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ios-text-secondary, #475569);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.sc-ar-btn.is-active {
+  background: var(--ios-card, #ffffff);
+  color: var(--ios-text, #0f172a);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+.sc-media-preview.is-9-16 {
+  width: 100%;
+  max-width: 245px;
+  aspect-ratio: 9 / 16;
+  margin: 0 auto;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #000;
+}
+.sc-media-preview.is-16-9 {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #000;
+}
+.sc-media-preview.is-9-16 video,
+.sc-media-preview.is-16-9 video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}

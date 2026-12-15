@@ -758,9 +758,22 @@
 
       {% if scene.qa_notes %}<div class="wx-qa" role="note">{{ scene.qa_notes }}</div>{% endif %}
 
+      {% set clip_16_9_rel = (scene_clips_16_9|default({})).get(scene.id) %}
       {% if clip_rel %}
-        <div class="sc-media-preview">
-          <video id="scene-video-{{ scene.id }}" controls preload="none" playsinline aria-label="Scene {{ scene.scene_order }}" src="/media/{{ clip_rel }}"></video>
+        <div class="sc-media-shell" data-scene-player="{{ scene.id }}" data-src-916="/media/{{ clip_rel }}" data-src-169="{{ '/media/' ~ clip_16_9_rel if clip_16_9_rel else '' }}" data-export-169="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/export-16x9" data-csrf="{{ csrf }}">
+          <div class="sc-media-bar">
+            <div class="sc-ar-switch" role="tablist" aria-label="สัดส่วนวิดีโอฉาก">
+              <button type="button" class="sc-ar-btn is-active" data-ar="9:16">{{ L('Vertical 9:16', 'แนวตั้ง 9:16') }}</button>
+              <button type="button" class="sc-ar-btn" data-ar="16:9">{{ L('Landscape 16:9', 'แนวนอน 16:9') }}</button>
+            </div>
+            <div class="row" style="gap:6px;align-items:center">
+              <span class="tiny sc-ar-status" id="scene-ar-status-{{ scene.id }}"></span>
+              <a class="btn-ios-quiet btn-small sc-dl-btn" id="scene-dl-{{ scene.id }}" href="/media/{{ clip_rel }}" download style="font-size:11px;padding:3px 9px">{{ L('Download', 'โหลดคลิป') }}</a>
+            </div>
+          </div>
+          <div class="sc-media-preview is-9-16" id="scene-preview-box-{{ scene.id }}">
+            <video id="scene-video-{{ scene.id }}" controls preload="none" playsinline aria-label="Scene {{ scene.scene_order }}" src="/media/{{ clip_rel }}"></video>
+          </div>
         </div>
       {% endif %}
 
@@ -1130,6 +1143,57 @@
     }
     auditionAudio.src = "/studio/audio-preview/" + encodeURIComponent(kind) + "/" + encodeURIComponent(key);
     auditionAudio.play().catch(function () {});
+  });
+
+  document.querySelectorAll(".sc-media-shell[data-scene-player]").forEach(function (shell) {
+    var scId = shell.getAttribute("data-scene-player");
+    var vid = document.getElementById("scene-video-" + scId);
+    var box = document.getElementById("scene-preview-box-" + scId);
+    var dl = document.getElementById("scene-dl-" + scId);
+    var statusEl = document.getElementById("scene-ar-status-" + scId);
+    var btns = shell.querySelectorAll(".sc-ar-btn");
+    btns.forEach(function (btn) {
+      btn.addEventListener("click", async function () {
+        var ar = btn.getAttribute("data-ar");
+        btns.forEach(function (b) { b.classList.toggle("is-active", b === btn); });
+        if (ar === "9:16") {
+          var u9 = shell.getAttribute("data-src-916") || "";
+          if (box) { box.classList.add("is-9-16"); box.classList.remove("is-16-9"); }
+          if (vid && u9) { vid.src = u9; vid.load(); }
+          if (dl && u9) dl.href = u9;
+          if (statusEl) statusEl.textContent = "";
+          return;
+        }
+        if (box) { box.classList.remove("is-9-16"); box.classList.add("is-16-9"); }
+        var u16 = shell.getAttribute("data-src-169") || "";
+        if (!u16) {
+          var expUrl = shell.getAttribute("data-export-169");
+          var csrfVal = shell.getAttribute("data-csrf") || "";
+          if (statusEl) statusEl.textContent = "กำลังสร้างคลิปแนวนอน 16:9 (~2 วิ)...";
+          try {
+            var fd = new FormData();
+            fd.append("csrf", csrfVal);
+            var r = await fetch(expUrl, { method: "POST", body: fd, headers: { Accept: "application/json" } });
+            var d = await r.json();
+            if (r.ok && d.ok && d.url) {
+              u16 = d.url;
+              shell.setAttribute("data-src-169", u16);
+              if (statusEl) statusEl.textContent = "16:9 พร้อมเล่น";
+            } else {
+              if (statusEl) statusEl.textContent = (d && d.error) || "สร้าง 16:9 ไม่สำเร็จ";
+              return;
+            }
+          } catch (_e) {
+            if (statusEl) statusEl.textContent = "เชื่อมต่อไม่สำเร็จ";
+            return;
+          }
+        } else if (statusEl) {
+          statusEl.textContent = "16:9 Cinema";
+        }
+        if (vid && u16) { vid.src = u16; vid.load(); }
+        if (dl && u16) dl.href = u16;
+      });
+    });
   });
 
   document.querySelectorAll(".js-sound-design-form").forEach(function (form) {

@@ -773,7 +773,9 @@ def try_generate_colab_video(
             shot_ref_b64 = ref_b64
             sb_used = False
             sb_slot_num = 0
-            if n_kfs > 0 and quality != "tela_h3_ref2va":
+            # Always prefer the 3 face-locked Storyboard keyframes (Frame 1/2/3) when available
+            # so Wan 2.2 I2V-A14B / Tela FL2VA animates the exact scene location & 3 camera beats!
+            if n_kfs > 0:
                 if n_shots <= n_kfs:
                     kf_idx = idx
                 elif idx == 0:

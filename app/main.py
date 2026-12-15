@@ -2063,6 +2063,7 @@ def workspace(request: Request, episode_id: int):
             "16:9": _rel(episode.final_video_16_9),
         }
         scene_clips = {}
+        scene_clips_16_9 = {}
         scene_audios = {}
         scene_versions = {}
         storyboard_images = {}
@@ -2080,6 +2081,10 @@ def workspace(request: Request, episode_id: int):
             rel_clip, ver_clip = _media_rel_and_ver(sc.clip_path)
             if rel_clip:
                 scene_clips[sc.id] = f"{rel_clip}?v={ver_clip}"
+            clip_16_9_path = ep_folder / f"scene_{sc.scene_order:02d}_16x9.mp4"
+            rel_16_9, ver_16_9 = _media_rel_and_ver(str(clip_16_9_path))
+            if rel_16_9:
+                scene_clips_16_9[sc.id] = f"{rel_16_9}?v={ver_16_9}"
             rel_aud, ver_aud = _media_rel_and_ver(sc.audio_path)
             if rel_aud:
                 scene_audios[sc.id] = f"{rel_aud}?v={ver_aud}"
@@ -2189,6 +2194,7 @@ def workspace(request: Request, episode_id: int):
             video_rel=videos["9:16"],
             videos=videos,
             scene_clips=scene_clips,
+            scene_clips_16_9=scene_clips_16_9,
             scene_audios=scene_audios,
             scene_versions=scene_versions,
             storyboard_images=storyboard_images,
@@ -2952,6 +2958,69 @@ def progress_payload(episode: Episode, job: RenderJob | None) -> dict:
         "steps": steps,
         "error": job.error_log or "",
     }
+
+
+@app.post("/studio/episodes/{episode_id}/scenes/{scene_id}/export-16x9")
+def export_scene_16x9(request: Request, episode_id: int, scene_id: int, csrf: str = Form("")):
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "error": "login"}, status_code=401)
+        if not verify_csrf(request, csrf):
+            return JSONResponse({"ok": False, "error": "csrf"}, status_code=403)
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return JSONResponse({"ok": False, "error": "missing"}, status_code=404)
+        scene = next((s for s in episode.scenes if s.id == scene_id), None)
+        if scene is None or not scene.clip_path:
+            return JSONResponse({"ok": False, "error": "ฉากนี้ยังไม่มีคลิปวิดีโอ"}, status_code=404)
+
+        from app.services.nas_storage import ensure_local_file, upload_file_async
+        from app.services.ffmpeg_composer import probe_dimensions, run_ffmpeg
+
+        src_p = Path(scene.clip_path)
+        if not src_p.is_file():
+            rel_src = _rel(scene.clip_path)
+            if rel_src:
+                ensure_local_file(rel_src, src_p)
+        if not src_p.is_file():
+            return JSONResponse({"ok": False, "error": "ไม่พบไฟล์คลิปต้นฉบับ"}, status_code=404)
+
+        ep_folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
+        ep_folder.mkdir(parents=True, exist_ok=True)
+        out_16_9 = ep_folder / f"scene_{scene.scene_order:02d}_16x9.mp4"
+        if not out_16_9.is_file() or out_16_9.stat().st_size < 10_000:
+            w_in, h_in = probe_dimensions(src_p)
+            if w_in >= h_in and w_in > 0:
+                vf = "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1,format=yuv420p"
+                run_ffmpeg([
+                    "-y", "-i", str(src_p), "-vf", vf,
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                    "-c:a", "copy", "-movflags", "+faststart", str(out_16_9),
+                ])
+            else:
+                fc = (
+                    "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=24:6,eq=brightness=-0.12:saturation=0.88[bg];"
+                    "[0:v]scale=-2:1080:force_original_aspect_ratio=decrease[fg];"
+                    "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[vout]"
+                )
+                run_ffmpeg([
+                    "-y", "-i", str(src_p), "-filter_complex", fc,
+                    "-map", "[vout]", "-map", "0:a?",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                    "-c:a", "copy", "-movflags", "+faststart", str(out_16_9),
+                ])
+            rel_out = _rel(str(out_16_9))
+            if rel_out:
+                upload_file_async(out_16_9, rel_out, keep_local_override=True)
+
+        rel_final, ver_final = _media_rel_and_ver(str(out_16_9))
+        return JSONResponse({"ok": True, "url": f"/media/{rel_final}?v={ver_final}"})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)[:180]}, status_code=500)
+    finally:
+        db.close()
 
 
 @app.get("/api/episodes/{episode_id}/progress")
