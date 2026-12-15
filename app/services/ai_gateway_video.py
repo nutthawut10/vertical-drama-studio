@@ -639,13 +639,18 @@ def try_generate_colab_video(
     origin = (origin or GATEWAY_ORIGIN).rstrip("/")
     preset = QUALITY_SETTINGS.get(quality, QUALITY_SETTINGS["ss_cinema"])
     steps = int(num_steps if num_steps is not None else preset["steps"])
-    # For Tela MiniMax-H3 Ref2VA (--ref <Picture 1>), prefer the clean user-prepared character portrait
-    # over a multi-person Stage-1 storyboard frame so face identity stays 100% locked.
+    # ALWAYS prioritize the scene's face-locked 3-frame Storyboard keyframes first (Frame 1 -> Shot 1,
+    # Frame 2 -> Shot 2, Frame 3 -> Shot 3) so Wan 2.2 I2V-A14B / Tela animates the EXACT storyboard
+    # location, outfit, lighting, and camera angle — NEVER replacing it with a studio headshot!
     valid_keyframes = [p for p in (shot_keyframes or []) if p is not None and p.is_file()]
     primary_ref_path = (
-        character_portrait_path
-        if (quality == "tela_h3_ref2va" and character_portrait_path is not None and character_portrait_path.is_file())
-        else (reference_image_path if (reference_image_path is not None and reference_image_path.is_file()) else (valid_keyframes[0] if valid_keyframes else None))
+        valid_keyframes[0]
+        if valid_keyframes
+        else (
+            reference_image_path
+            if (reference_image_path is not None and reference_image_path.is_file())
+            else (character_portrait_path if (character_portrait_path is not None and character_portrait_path.is_file()) else None)
+        )
     )
     ref_b64 = _encode_reference_image(primary_ref_path, aspect_ratio=aspect_ratio)
     is_i2v = bool(ref_b64)
