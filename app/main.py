@@ -2703,7 +2703,7 @@ def render_series_all_colab(
         if not has_key:
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
             return RedirectResponse("/settings/vault", status_code=303)
-        q = quality if quality in {"tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "ss_cinema", "production", "fast"} else "tela_h3_ref2va"
+        q = quality if quality in {"rtx4090_48gb_cinema", "tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "ss_cinema", "production", "fast"} else "tela_h3_ref2va"
         _cp = load_compute_prefs(user.id)
         srv = (server_target or "").strip().lower()
         if srv not in {"split", "balance", "vast", "colab", "auto"}:
@@ -2783,7 +2783,7 @@ def render_episode_colab(
         if not has_key:
             flash(request, "ยังไม่ได้ใส่คีย์ AI Gateway (sk-gw-...) กรุณาไปที่หน้าเชื่อมต่อ API ก่อน", "warn")
             return RedirectResponse("/settings/vault", status_code=303)
-        q = quality if quality in {"tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "ss_cinema", "production", "fast"} else "tela_h3_ref2va"
+        q = quality if quality in {"rtx4090_48gb_cinema", "tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "ss_cinema", "production", "fast"} else "tela_h3_ref2va"
         _cp = load_compute_prefs(user.id)
         chosen_bk = server_target.strip().lower() or str(_cp.get("video_target") or _cp.get("backend") or "split")
         eff_aspect = normalize_aspect_mode(aspect_mode) if aspect_mode.strip() else str(_cp.get("aspect_mode") or "9:16")
@@ -2796,6 +2796,7 @@ def render_episode_colab(
         else:
             db.commit()
             label = {
+                "rtx4090_48gb_cinema": "RTX 4090 48GB / L40S · Tela 14-Step 720p 24fps (Vast.ai)",
                 "tela_h3_ref2va": "Tela MiniMax-H3 Ref2VA (INT4 · L4/A100)",
                 "tela_h3_fl2va": "Tela MiniMax-H3 FL2VA (INT4 · L4/A100)",
                 "a100_cinema": "Wan 2.1/2.2 14B Cinema (Vast A100)",

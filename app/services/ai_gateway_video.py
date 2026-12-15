@@ -25,11 +25,25 @@ from app.services.ffmpeg_composer import (
 
 GATEWAY_ORIGIN = "https://ai.nutthawut.dev"
 
+_GW_HTTP_CLIENT: httpx.Client | None = None
+
+
+def _gw_http() -> httpx.Client:
+    """Shared keep-alive HTTP client to eliminate repeated TLS handshakes across video polls & downloads."""
+    global _GW_HTTP_CLIENT
+    if _GW_HTTP_CLIENT is None or _GW_HTTP_CLIENT.is_closed:
+        _GW_HTTP_CLIENT = httpx.Client(
+            limits=httpx.Limits(max_keepalive_connections=16, max_connections=32, keepalive_expiry=60.0),
+            follow_redirects=True,
+        )
+    return _GW_HTTP_CLIENT
+
 QUALITY_SETTINGS: dict[str, dict[str, float | int | bool]] = {
     "fast": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 2.9, "max_shot_sec": 2.8, "hd": False},
     "production": {"steps": 28, "guidance_scale": 5.5, "i2v_guidance_scale": 3.0, "max_shot_sec": 3.0, "hd": False},
     "ss_cinema": {"steps": 32, "guidance_scale": 5.5, "i2v_guidance_scale": 3.0, "max_shot_sec": 3.0, "hd": False},
     "a100_cinema": {"steps": 14, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 3.5, "hd": True},
+    "rtx4090_48gb_cinema": {"steps": 14, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 4.0, "hd": True},
     "tela_h3_ref2va": {"steps": 12, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 3.5, "hd": True},
     "tela_h3_fl2va": {"steps": 12, "guidance_scale": 5.0, "i2v_guidance_scale": 5.0, "max_shot_sec": 3.5, "hd": True},
 }
@@ -444,7 +458,7 @@ def _generate_single_shot(
         raise JobCancelled("ยกเลิกโดยผู้ใช้")
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     num_frames = snap_wan_frames(duration_sec)
-    if quality == "tela_h3_ref2va":
+    if quality in ("tela_h3_ref2va", "rtx4090_48gb_cinema"):
         locked_model = "tela-minimax-h3-ref2va"
     elif quality == "tela_h3_fl2va":
         locked_model = "tela-minimax-h3-fl2va"
@@ -455,7 +469,7 @@ def _generate_single_shot(
         )
     min_steps = (
         6
-        if (quality in ("tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema") or locked_model.startswith("tela-"))
+        if (quality in ("tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "rtx4090_48gb_cinema") or locked_model.startswith("tela-"))
         else 12
     )
     payload: dict[str, object] = {
@@ -482,7 +496,7 @@ def _generate_single_shot(
     if reference_image_b64:
         payload["reference_image_base64"] = reference_image_b64
     try:
-        submitted = httpx.post(f"{origin}/v1/videos", headers=headers, json=payload, timeout=45)
+        submitted = _gw_http().post(f"{origin}/v1/videos", headers=headers, json=payload, timeout=45)
     except httpx.HTTPError as exc:
         return False, f"ติดต่อ AI Gateway ไม่สำเร็จ ({exc.__class__.__name__})", "", True
 
@@ -515,13 +529,14 @@ def _generate_single_shot(
     if _is_cancelled(cancel_check):
         cancel_gateway_job(job_id, api_key=api_key, origin=origin)
         raise JobCancelled("ยกเลิกโดยผู้ใช้")
+    eff_poll = min(poll_interval_sec, 2) if quality in ("rtx4090_48gb_cinema", "tela_h3_ref2va", "tela_h3_fl2va") else poll_interval_sec
     deadline = time.monotonic() + max_wait_sec
     while time.monotonic() < deadline:
-        if _sleep_interruptible(poll_interval_sec, cancel_check):
+        if _sleep_interruptible(eff_poll, cancel_check):
             cancel_gateway_job(job_id, api_key=api_key, origin=origin)
             raise JobCancelled("ยกเลิกโดยผู้ใช้")
         try:
-            polled = httpx.get(polling_url, headers=headers, timeout=30)
+            polled = _gw_http().get(polling_url, headers=headers, timeout=30)
         except httpx.HTTPError:
             continue
         if polled.status_code in {401, 403, 404}:
@@ -546,7 +561,7 @@ def _generate_single_shot(
         if not video_url or not _allowed_url(video_url, origin):
             return False, "AI Gateway ไม่คืนลิงก์วิดีโอ", job_id, False
         try:
-            dl = httpx.get(video_url, headers=headers, timeout=180, follow_redirects=True)
+            dl = _gw_http().get(video_url, headers=headers, timeout=180)
             dl.raise_for_status()
         except httpx.HTTPError:
             return False, "ดาวน์โหลดไฟล์จาก AI Gateway ไม่สำเร็จ", job_id, True

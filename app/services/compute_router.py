@@ -25,11 +25,79 @@ VALID_BACKENDS = ("auto", "split", "vast", "colab")
 
 VIDEO_TARGET_CHOICES: tuple[tuple[str, str], ...] = (
     ("split", "Vast.ai Primary + Colab Offload (Split 2x)"),
-    ("vast", "Vast.ai Cloud GPU Only (A100 / RTX 5090)"),
+    ("vast", "Vast.ai Cloud GPU Only (RTX 4090 48GB / A100 / L40S)"),
     ("colab", "Colab Pro+ (A100 / L4) Only"),
     ("auto", "Auto (Vast.ai Primary -> Colab Fallback)"),
 )
 VALID_VIDEO_TARGETS = {k for k, _ in VIDEO_TARGET_CHOICES}
+
+# Dedicated Vast.ai GPU Hardware Profiles (User-selectable option in Drama Studio & Queue Cluster)
+VAST_GPU_PROFILES: dict[str, dict[str, Any]] = {
+    "rtx_4090_48gb": {
+        "label": "RTX 4090 48GB (sm_89 · Tela 720p 24fps · เร็วกว่า A100 7 เท่า · แนะนำ)",
+        "short_label": "RTX 4090 48GB",
+        "vast_gpu_name": "RTX 4090",
+        "min_vram_gb": 44,
+        "disk_gb": 130,
+        "max_price_usd": 0.95,
+        "recommended_video_model": "tela-minimax-h3-ref2va",
+        "recommended_quality": "rtx4090_48gb_cinema",
+        "recommended_image_target": "vast_flux_pulid",
+        "recommended_voice_target": "elevenlabs_v2",
+        "recommended_lipsync": "latentsync",
+        "recommended_upscale": "realesrgan",
+        "highlights": "Tela MiniMax-H3 14-step 720p 24fps (42GB budget) + FLUX.1-schnell BF16 + Wav2Lip+CodeFormer + Real-ESRGAN x2 + NVENC",
+    },
+    "l40s_48gb": {
+        "label": "L40S 48GB ECC (sm_89 Enterprise · Tela 720p 24fps · เสถียร 99.6%)",
+        "short_label": "L40S 48GB",
+        "vast_gpu_name": "L40S",
+        "min_vram_gb": 44,
+        "disk_gb": 130,
+        "max_price_usd": 1.10,
+        "recommended_video_model": "tela-minimax-h3-ref2va",
+        "recommended_quality": "rtx4090_48gb_cinema",
+        "recommended_image_target": "vast_flux_pulid",
+        "recommended_voice_target": "elevenlabs_v2",
+        "recommended_lipsync": "latentsync",
+        "recommended_upscale": "realesrgan",
+        "highlights": "Enterprise Ada 48GB ECC + Tela MiniMax-H3 14-step 720p 24fps + FLUX.1-schnell BF16 + CodeFormer + NVENC",
+    },
+    "a100_80gb": {
+        "label": "A100 SXM4 80GB (sm_80 · Wan 2.2 I2V-A14B Full BF16 Resident)",
+        "short_label": "A100 80GB",
+        "vast_gpu_name": "A100 SXM4",
+        "min_vram_gb": 76,
+        "disk_gb": 150,
+        "max_price_usd": 1.65,
+        "recommended_video_model": "wan2.2-i2v-14b",
+        "recommended_quality": "a100_cinema",
+        "recommended_image_target": "vast_flux_pulid",
+        "recommended_voice_target": "elevenlabs_v2",
+        "recommended_lipsync": "latentsync",
+        "recommended_upscale": "realesrgan",
+        "highlights": "Wan 2.2 I2V-A14B Full BF16 GPU-Resident (22 steps) + FLUX.1-schnell BF16 + CodeFormer + Real-ESRGAN tile=1280",
+    },
+    "a100_40gb": {
+        "label": "A100 SXM4 40GB (sm_80 · Wan 2.2 NF4 ประหยัด)",
+        "short_label": "A100 40GB",
+        "vast_gpu_name": "A100 SXM4",
+        "min_vram_gb": 38,
+        "disk_gb": 120,
+        "max_price_usd": 1.20,
+        "recommended_video_model": "wan2.2-i2v-14b",
+        "recommended_quality": "a100_cinema",
+        "recommended_image_target": "gateway_imagen",
+        "recommended_voice_target": "elevenlabs_v2",
+        "recommended_lipsync": "latentsync",
+        "recommended_upscale": "realesrgan",
+        "highlights": "Wan 2.2 I2V-A14B NF4 + Wav2Lip+CodeFormer + Real-ESRGAN x2",
+    },
+}
+VAST_GPU_PROFILE_CHOICES: tuple[tuple[str, str], ...] = tuple(
+    (k, str(v["label"])) for k, v in VAST_GPU_PROFILES.items()
+)
+VALID_VAST_GPU_PROFILES = set(VAST_GPU_PROFILES.keys())
 
 VOICE_TARGET_CHOICES: tuple[tuple[str, str], ...] = (
     ("elevenlabs_v2", "ElevenLabs Multilingual v2 (Thai Cinema)"),
@@ -248,6 +316,7 @@ def load_compute_prefs(user_id: int | None) -> dict[str, Any]:
         "colab_offload": True,
         "upscale_4k": False,
         "aspect_mode": "9:16",
+        "vast_gpu_profile": "rtx_4090_48gb",
     }
     if not user_id:
         return default
@@ -297,6 +366,9 @@ def load_compute_prefs(user_id: int | None) -> dict[str, Any]:
             out["colab_offload"] = bool(data["colab_offload"])
         if data.get("aspect_mode"):
             out["aspect_mode"] = normalize_aspect_mode(str(data.get("aspect_mode")))
+        raw_gp = str(data.get("vast_gpu_profile") or "").strip().lower()
+        if raw_gp in VALID_VAST_GPU_PROFILES:
+            out["vast_gpu_profile"] = raw_gp
         out["upscale_4k"] = out["upscale_res"] == "4k"
         return out
     except Exception:
@@ -319,10 +391,13 @@ def save_compute_prefs(
     upscale_res: str | None = None,
     colab_offload: bool | None = None,
     aspect_mode: str | None = None,
+    vast_gpu_profile: str | None = None,
 ) -> dict[str, Any]:
     cur = load_compute_prefs(user_id)
     if aspect_mode is not None:
         cur["aspect_mode"] = normalize_aspect_mode(aspect_mode)
+    if vast_gpu_profile is not None and str(vast_gpu_profile).strip().lower() in VALID_VAST_GPU_PROFILES:
+        cur["vast_gpu_profile"] = str(vast_gpu_profile).strip().lower()
     vt_in = str(video_target).strip().lower() if video_target is not None else ""
     bk_in = str(backend).strip().lower() if backend is not None else ""
     if vt_in in VALID_VIDEO_TARGETS:

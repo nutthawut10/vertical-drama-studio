@@ -63,10 +63,16 @@ def _infer_telemetry_tier(gpu_name: str, vram_total_gb: float) -> str:
     upper = (gpu_name or "").upper()
     if vram_total_gb >= 70 or ("A100" in upper and "80" in upper):
         return "A100 80GB BF16"
+    if "4090" in upper and vram_total_gb >= 44:
+        return "RTX 4090 48GB · Tela 24fps"
+    if "L40S" in upper:
+        return "L40S 48GB · Tela 24fps"
+    if "4090" in upper:
+        return "RTX 4090 24GB · Tela 24fps"
     if vram_total_gb >= 36 or "A100" in upper:
         return "A100 40GB"
     if vram_total_gb >= 30 and "5090" in upper:
-        return "RTX 5090 32GB"
+        return "RTX 5090 32GB · Tela 24fps"
     if vram_total_gb >= 20 or "L4" in upper:
         return "L4 24GB"
     return ""

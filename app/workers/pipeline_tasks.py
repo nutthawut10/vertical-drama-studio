@@ -1242,7 +1242,7 @@ def _render_scenes(job_id: int) -> None:
 
                 sc_bk_hint, sc_model_hint = resolve_provider_routing(scene.video_provider)
                 scene_backend = effective_backend if job_backend_override else (effective_backend or sc_bk_hint or "split")
-                if quality == "tela_h3_ref2va":
+                if quality in ("tela_h3_ref2va", "rtx4090_48gb_cinema"):
                     scene_video_model = "tela-minimax-h3-ref2va"
                 elif quality == "tela_h3_fl2va":
                     scene_video_model = "tela-minimax-h3-fl2va"

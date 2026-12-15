@@ -568,11 +568,9 @@ def ensure_scene_3frame_storyboards(
     base_prompt = adapt_storyboard_prompt_aspect((prompt or "").strip(), aspect_ratio)
     beats = list(shot_plan or [])
 
-    for slot in want_slots:
-        if slot in slot_paths:
-            continue
+    def _gen_slot(slot: int, ref_for_slot: Path | None) -> tuple[int, Path | None]:
         if callable(cancel_check) and cancel_check():
-            break
+            return slot, None
         meta = STORYBOARD_FRAME_BEATS.get(slot, STORYBOARD_FRAME_BEATS[1])
         beat_hint = ""
         if slot - 1 < len(beats) and str(beats[slot - 1] or "").strip():
@@ -581,18 +579,10 @@ def ensure_scene_3frame_storyboards(
             " STRICT COLOR & LIGHTING CONTINUITY: Match the EXACT same color temperature, ambient lighting palette, "
             "background bokeh color, weather/rain atmosphere, and character wardrobe from the attached Frame 1 reference — "
             "ZERO color shift from blue to orange or orange to blue."
-            if (slot > 1 and 1 in slot_paths)
+            if (slot > 1 and ref_for_slot is not None and 1 in slot_paths)
             else ""
         )
         frame_prompt = f"{base_prompt.rstrip('. ')}. {meta['directive']}{beat_hint}{color_lock}"
-
-        # Anchor Frame 2 & 3 to Frame 1 (if available) or character portrait for rock-solid face + outfit + room continuity
-        ref_for_slot = slot_paths.get(1) if (slot > 1 and 1 in slot_paths) else reference_image_path
-        if callable(on_progress):
-            try:
-                on_progress(f"กำลังเจน Storyboard อัตโนมัติ {meta['label_th']} ({slot}/{len(want_slots)})...")
-            except Exception:
-                pass
         try:
             res = generate_storyboard_image(
                 api_key=api_key,
@@ -605,15 +595,44 @@ def ensure_scene_3frame_storyboards(
                 p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(res["image_bytes"])
-                slot_paths[slot] = p
                 try:
                     rel_new = p.resolve().relative_to(root).as_posix()
                     pin_local_file(rel_new)
                     upload_file_async(p, rel_new, keep_local_override=True)
                 except Exception:
                     pass
+                return slot, p
         except Exception:
             pass
+        return slot, None
+
+    # Step A: Ensure Frame 1 exists first (it anchors color/lighting for Frame 2 & Frame 3)
+    if 1 in want_slots and 1 not in slot_paths:
+        if callable(on_progress):
+            try:
+                on_progress(f"กำลังเจน Storyboard อัตโนมัติ {STORYBOARD_FRAME_BEATS[1]['label_th']} (1/{len(want_slots)})...")
+            except Exception:
+                pass
+        _, p1 = _gen_slot(1, reference_image_path)
+        if p1 is not None:
+            slot_paths[1] = p1
+
+    # Step B: Generate missing Frame 2 & Frame 3 in PARALLEL (2x faster!) anchored to Frame 1!
+    rem_slots = [s for s in want_slots if s > 1 and s not in slot_paths]
+    if rem_slots and not (callable(cancel_check) and cancel_check()):
+        anchor_ref = slot_paths.get(1) or reference_image_path
+        if callable(on_progress):
+            try:
+                on_progress(f"กำลังเจน Storyboard คู่ขนาน เฟรม {','.join(str(x) for x in rem_slots)}/{len(want_slots)}...")
+            except Exception:
+                pass
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(2, len(rem_slots))) as ex:
+            futs = [ex.submit(_gen_slot, s, anchor_ref) for s in rem_slots]
+            for fut in futs:
+                sl, p_out = fut.result()
+                if p_out is not None:
+                    slot_paths[sl] = p_out
 
     # Re-ensure local presence in case keep_local=False archived and removed local copy
     out: list[Path] = []

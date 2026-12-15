@@ -120,6 +120,7 @@
         <option value="both" {% if cur_aspect == 'both' %}selected{% endif %}>{{ L('Both 9:16 + 16:9 (Dual)', 'ทั้งสองแนว 9:16 + 16:9') }}</option>
       </select>
       <select id="render-quality-select" name="quality" aria-label="คุณภาพการเรนเดอร์" class="sh-quality-sel" onchange="var r=document.getElementById('rerender-quality-input');if(r)r.value=this.value;">
+        <option value="rtx4090_48gb_cinema">RTX 4090 48GB / L40S · Tela 14-Step 720p 24fps (Vast.ai แนะนำ)</option>
         <option value="tela_h3_ref2va" selected>Tela MiniMax-H3 Ref2VA (INT4 · L4/A100 Character Lock)</option>
         <option value="tela_h3_fl2va">Tela MiniMax-H3 FL2VA (INT4 · L4/A100 Keyframe I2V)</option>
         <option value="a100_cinema">Wan 2.1/2.2 14B Cinema (Vast/Colab A100)</option>
