@@ -2491,6 +2491,13 @@ def get_series_cover_image(
             return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
 
         path = series_cover_path(series.id, norm)
+        if not path.is_file():
+            try:
+                from app.services.nas_storage import ensure_local_file
+                rel = path.resolve().relative_to(settings.storage_path.resolve()).as_posix()
+                ensure_local_file(rel, path)
+            except Exception:
+                pass
         if not path.is_file() and auto == "1" and series_has_real_portraits(series):
             try:
                 generate_series_covers(series, use_ai_bg=False, ratios=("9x16", "16x9"))
@@ -3067,6 +3074,52 @@ def generate_all_episode_covers_route(request: Request, series_id: int, csrf: st
         flash(
             request,
             f"สร้างภาพหน้าปกอัตโนมัติ (9:16 + 16:9 · ฟอนต์ Prompt) ครบ {count}/{len(series.episodes)} ตอนแล้ว และกำลังซิงก์ขึ้น NAS",
+            "ok",
+        )
+        return RedirectResponse(f"/studio/series/{series.id}", status_code=303)
+    finally:
+        db.close()
+
+
+
+@router.post("/studio/series/{series_id}/sync-durations")
+def sync_series_durations_route(request: Request, series_id: int, csrf: str = Form("")):
+    """Recalculate every scene's duration_sec from actual TTS audio (or calibrated Thai/EN dialogue pacing)."""
+    from app.main import _own_series, check_csrf, current_user, db_session, flash, go_login
+    from app.services.nas_storage import ensure_local_file, has_nas_file
+    from app.services.tts_engine import estimate_scene_duration_sec
+
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        series = _own_series(db, user, series_id)
+        if series is None:
+            return RedirectResponse("/studio", status_code=303)
+        root = settings.storage_path.resolve()
+        updated = 0
+        total_sec = 0
+        for ep in series.episodes:
+            for sc in ep.scenes:
+                ap = Path(sc.audio_path) if sc.audio_path else None
+                if ap is not None and not ap.is_file():
+                    try:
+                        rel_a = ap.resolve().relative_to(root).as_posix()
+                        if has_nas_file(rel_a):
+                            ensure_local_file(rel_a, ap)
+                    except Exception:
+                        pass
+                new_dur = estimate_scene_duration_sec(sc.dialogue_text, audio_path=ap)
+                if int(sc.duration_sec or 0) != new_dur:
+                    sc.duration_sec = new_dur
+                    updated += 1
+                total_sec += new_dur
+        db.commit()
+        flash(
+            request,
+            f"ซิงก์เวลาให้ตรงกับบทพูดและเสียงจริงแล้ว {updated} ฉาก (เวลารวมทั้งซีรีส์ ~{total_sec / 60:.1f} นาที)",
             "ok",
         )
         return RedirectResponse(f"/studio/series/{series.id}", status_code=303)

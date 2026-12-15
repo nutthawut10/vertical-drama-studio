@@ -346,10 +346,16 @@
         <span class="badge gray">~{{ (ns.sec / 60)|round(1) }} {{ L('min total', 'นาที') }}</span>
       </div>
       {% if episodes %}
-      <form method="post" action="/studio/series/{{ series.id }}/generate-episode-covers" style="margin:0">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="btn-ios-quiet btn-small" type="submit">{{ L('Auto-Gen All Episode Covers', 'เจนปกทุกตอนอัตโนมัติ (Prompt)') }}</button>
-      </form>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <form method="post" action="/studio/series/{{ series.id }}/sync-durations" style="margin:0">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn-ios-quiet btn-small" type="submit">{{ L('Sync Duration to Script/Voice', 'ซิงก์เวลาตามบท & เสียง') }}</button>
+        </form>
+        <form method="post" action="/studio/series/{{ series.id }}/generate-episode-covers" style="margin:0">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn-ios-quiet btn-small" type="submit">{{ L('Auto-Gen All Episode Covers', 'เจนปกทุกตอนอัตโนมัติ (Prompt)') }}</button>
+        </form>
+      </div>
       {% endif %}
     </div>
     {% for episode in episodes %}

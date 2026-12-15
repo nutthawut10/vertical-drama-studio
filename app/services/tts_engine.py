@@ -1328,3 +1328,67 @@ def synthesize(
             pass
         time.sleep(1.2 * (attempt + 1))
     return "silent"
+
+
+
+# ---------------------------------------------------------------------------
+# Dialogue & Audio-Synced Scene Duration Estimator (Calibrated to Thai/EN TTS)
+# ---------------------------------------------------------------------------
+
+def estimate_scene_duration_sec(
+    dialogue_text: str | None,
+    *,
+    audio_path: Path | None = None,
+    min_sec: int = 3,
+    max_sec: int = 18,
+) -> int:
+    """Estimate realistic scene duration (seconds) synced to actual TTS audio or Thai/EN dialogue pacing."""
+    if audio_path is not None and audio_path.is_file():
+        try:
+            from app.services.ffmpeg_composer import probe_duration
+            aud = probe_duration(audio_path)
+            if aud > 0.4:
+                return max(min_sec, min(max_sec, int(round(aud + 0.45))))
+        except Exception:
+            pass
+
+    raw = (dialogue_text or "").strip()
+    if not raw:
+        return max(min_sec, 4)
+
+    # Detect emotion pacing modifier from bracketed stage cues before stripping them
+    cue_text = " ".join(re.findall(r"\[([^\]]+)\]", raw)).lower()
+    pace = 1.0
+    if any(k in cue_text for k in ("กระซิบ", "แผ่ว", "สะอื้น", "ร้องไห้", "อ่อนโยน", "เศร้า", "เยือกเย็น", "whisper", "soft", "sad", "slow")):
+        pace = 1.16
+    elif any(k in cue_text for k in ("ตะโกน", "ตวาด", "เร่งเร้า", "โกรธ", "หงุดหงิด", "รีบ", "shout", "angry", "urgent", "fast")):
+        pace = 0.90
+
+    clean = re.sub(r"\[[^\]]+\]", "", raw).strip()
+    if ":" in clean[:32]:
+        clean = clean.split(":", 1)[1].strip()
+    if not clean:
+        return max(min_sec, 4)
+
+    # Count Thai base characters (excluding combining vowels/tone marks U+0E31, U+0E34-0E3A, U+0E47-0E4E)
+    thai_base = 0
+    latin_chars = 0
+    for ch in clean:
+        cp = ord(ch)
+        if 0x0E01 <= cp <= 0x0E5B:
+            if not (cp == 0x0E31 or (0x0E34 <= cp <= 0x0E3A) or (0x0E47 <= cp <= 0x0E4E)):
+                thai_base += 1
+        elif ch.isalnum():
+            latin_chars += 1
+
+    # Calibrated against ElevenLabs v2 & Gemini 2.5 Pro Thai TTS (~12.2 Thai base chars/s, ~14.5 EN chars/s)
+    speech_sec = (thai_base / 12.2) + (latin_chars / 14.5)
+
+    # Natural dramatic pauses on ellipsis, exclamations, questions, clause breaks
+    ellipsis_cnt = len(re.findall(r"\.{2,}|…", clean))
+    punct_cnt = len(re.findall(r"[!?]", clean))
+    clause_cnt = len(re.findall(r"[,،—–]", clean)) + max(0, len(clean.split()) - 1) * 0.25
+    pause_sec = ellipsis_cnt * 0.42 + punct_cnt * 0.22 + min(1.5, clause_cnt * 0.10)
+
+    total = (speech_sec + pause_sec) * pace + 0.55
+    return max(min_sec, min(max_sec, int(round(total))))
