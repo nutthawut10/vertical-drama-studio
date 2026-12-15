@@ -498,7 +498,7 @@ def ensure_scene_3frame_storyboards(
     before video rendering, locking face/outfit/room consistency to Frame 1 & character portrait,
     and offloading to NAS automatically so Multi-Shot I2V uses all 3 frames in the final video.
     """
-    from app.services.nas_storage import archive_if_configured, ensure_local_file, has_nas_file
+    from app.services.nas_storage import ensure_local_file, has_nas_file, upload_file_async
 
     root = settings.storage_path.resolve()
     want_slots = tuple(range(1, max(1, min(3, int(target_frames or 3))) + 1))
@@ -556,7 +556,8 @@ def ensure_scene_3frame_storyboards(
                 p.write_bytes(res["image_bytes"])
                 slot_paths[slot] = p
                 try:
-                    archive_if_configured(p)
+                    rel_new = p.resolve().relative_to(root).as_posix()
+                    upload_file_async(p, rel_new, keep_local_override=True)
                 except Exception:
                     pass
         except Exception:
