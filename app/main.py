@@ -3189,10 +3189,34 @@ def colab_power_route(request: Request, action: str, back: str = Form("/dashboar
         db.close()
 
 
+def _enrich_nas_catalog_with_series(db: Session, user: User, data: dict) -> dict[int, str]:
+    series_map = {
+        s.id: s.title
+        for s in db.query(SeriesProject.id, SeriesProject.title).filter(SeriesProject.user_id == user.id).all()
+    }
+    for sg in data.get("series_groups", []):
+        sid = sg.get("series_id")
+        if sid is None:
+            sg["title_th"] = "คลังเสียงกลาง (SFX / BGM / Ambience)"
+            sg["title_en"] = "Shared Audio Pool (SFX / BGM / Ambience)"
+        else:
+            title = series_map.get(sid) or f"Series #{sid}"
+            sg["title_th"] = title
+            sg["title_en"] = title
+    for it in data.get("items", []):
+        sid = it.get("series_id")
+        if sid is None:
+            it["series_title"] = "คลังเสียงกลาง"
+        else:
+            it["series_title"] = series_map.get(sid) or f"Series #{sid}"
+    return series_map
+
+
 @app.get("/settings/nas", response_class=HTMLResponse)
 def nas_settings_page(
     request: Request,
     category: str = "all",
+    series_id: str = "all",
     q: str = "",
     location: str = "all",
     page: int = 1,
@@ -3202,11 +3226,10 @@ def nas_settings_page(
         user = current_user(request, db)
         if user is None:
             return go_login()
-        catalog = nas_list_media_catalog(category=category, q=q, location=location, page=page, per_page=36)
-        series_map = {
-            s.id: s.title
-            for s in db.query(SeriesProject.id, SeriesProject.title).filter(SeriesProject.user_id == user.id).all()
-        }
+        catalog = nas_list_media_catalog(
+            category=category, series_id=series_id, q=q, location=location, page=page, per_page=36
+        )
+        series_map = _enrich_nas_catalog_with_series(db, user, catalog)
         return render_page(
             request,
             "nas_settings.html",
@@ -3214,6 +3237,7 @@ def nas_settings_page(
             catalog=catalog,
             nas_categories=NAS_CATEGORIES,
             active_category=category or "all",
+            active_series=series_id or "all",
             active_location=location or "all",
             q=q,
             series_map=series_map,
@@ -3226,6 +3250,7 @@ def nas_settings_page(
 def nas_catalog_api(
     request: Request,
     category: str = "all",
+    series_id: str = "all",
     q: str = "",
     location: str = "all",
     page: int = 1,
@@ -3236,14 +3261,10 @@ def nas_catalog_api(
         user = current_user(request, db)
         if user is None:
             return JSONResponse({"error": "login"}, status_code=401)
-        data = nas_list_media_catalog(category=category, q=q, location=location, page=page, per_page=per_page)
-        series_map = {
-            s.id: s.title
-            for s in db.query(SeriesProject.id, SeriesProject.title).filter(SeriesProject.user_id == user.id).all()
-        }
-        for it in data["items"]:
-            sid = it.get("series_id")
-            it["series_title"] = series_map.get(sid, "") if sid else ""
+        data = nas_list_media_catalog(
+            category=category, series_id=series_id, q=q, location=location, page=page, per_page=per_page
+        )
+        _enrich_nas_catalog_with_series(db, user, data)
         return JSONResponse(data)
     finally:
         db.close()

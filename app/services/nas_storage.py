@@ -867,12 +867,13 @@ def _extract_series_id(rel_path: str) -> int | None:
 def list_media_catalog(
     *,
     category: str = "all",
+    series_id: str = "all",
     q: str = "",
     location: str = "all",
     page: int = 1,
     per_page: int = 48,
 ) -> dict[str, Any]:
-    """Return fast merged catalog of all NAS + Local media items with per-category stats."""
+    """Return fast merged catalog of all NAS + Local media items with per-series & per-category stats."""
     root = settings.storage_path.resolve()
     manifest = _load_manifest()
     merged: dict[str, dict[str, Any]] = {}
@@ -927,11 +928,9 @@ def list_media_catalog(
                     "series_id": _extract_series_id(rel),
                 }
 
-    # 3. Compute category & storage stats
-    cat_stats: dict[str, dict[str, Any]] = {
-        k: {**meta, "count": 0, "nas_count": 0, "local_count": 0, "bytes": 0, "size_mb": 0.0}
-        for k, meta in NAS_CATEGORIES.items()
-    }
+    # 3. Compute series groups + global storage stats
+    series_filter = (series_id or "all").strip().lower()
+    series_buckets: dict[str, dict[str, Any]] = {}
     total_bytes = 0
     nas_bytes = 0
     local_bytes = 0
@@ -949,9 +948,62 @@ def list_media_catalog(
             local_bytes += sz
             if not item["on_nas"]:
                 local_only_files += 1
+
+        s_key = str(item["series_id"]) if item["series_id"] is not None else "global"
+        b = series_buckets.get(s_key)
+        if b is None:
+            b = {
+                "key": s_key,
+                "series_id": item["series_id"],
+                "count": 0,
+                "nas_count": 0,
+                "bytes": 0,
+                "size_mb": 0.0,
+                "cats": {k: 0 for k in NAS_CATEGORIES},
+                "cover_url": "",
+            }
+            series_buckets[s_key] = b
+        b["count"] += 1
+        b["bytes"] += sz
+        if item["on_nas"]:
+            b["nas_count"] += 1
+        if c in b["cats"]:
+            b["cats"][c] += 1
+        if not b["cover_url"] and item["kind"] == "image" and ("cover_9x16" in item["name"] or "cover_" in item["name"]):
+            v_c = int(item["mtime"]) if item["mtime"] else 1
+            b["cover_url"] = f"/media/{item['rel_path']}?w=360&v={v_c}"
+
+    # Fallback cover from first character image if series has no cover yet
+    for item in merged.values():
+        s_key = str(item["series_id"]) if item["series_id"] is not None else "global"
+        b = series_buckets.get(s_key)
+        if b and not b["cover_url"] and item["kind"] == "image" and item["category"] == "characters":
+            v_c = int(item["mtime"]) if item["mtime"] else 1
+            b["cover_url"] = f"/media/{item['rel_path']}?w=360&v={v_c}"
+
+    for b in series_buckets.values():
+        b["size_mb"] = round(b["bytes"] / 1048576, 2)
+
+    series_groups = sorted(
+        series_buckets.values(),
+        key=lambda x: (1 if x["key"] == "global" else 0, -(x["series_id"] or 0)),
+    )
+
+    # Compute category stats scoped to active series_filter so tab counts match selected series!
+    cat_stats: dict[str, dict[str, Any]] = {
+        k: {**meta, "count": 0, "nas_count": 0, "local_count": 0, "bytes": 0, "size_mb": 0.0}
+        for k, meta in NAS_CATEGORIES.items()
+    }
+    scoped_items: list[dict[str, Any]] = []
+    for item in merged.values():
+        s_key = str(item["series_id"]) if item["series_id"] is not None else "global"
+        if series_filter != "all" and s_key != series_filter:
+            continue
+        scoped_items.append(item)
+        c = item["category"]
         if c in cat_stats:
             cat_stats[c]["count"] += 1
-            cat_stats[c]["bytes"] += sz
+            cat_stats[c]["bytes"] += item["size"]
             if item["on_nas"]:
                 cat_stats[c]["nas_count"] += 1
             if item["on_local"]:
@@ -966,7 +1018,7 @@ def list_media_catalog(
     loc_filter = location.strip().lower() if location else "all"
 
     filtered: list[dict[str, Any]] = []
-    for item in merged.values():
+    for item in scoped_items:
         if cat_filter != "all" and item["category"] != cat_filter:
             continue
         if loc_filter == "nas" and not item["on_nas"]:
@@ -977,7 +1029,7 @@ def list_media_catalog(
             continue
         filtered.append(item)
 
-    filtered.sort(key=lambda x: (-x["mtime"], x["rel_path"]))
+    filtered.sort(key=lambda x: (1 if x["series_id"] is None else 0, -(x["series_id"] or 0), -x["mtime"], x["rel_path"]))
     total_filtered = len(filtered)
     per_page = max(12, min(120, int(per_page)))
     total_pages = max(1, (total_filtered + per_page - 1) // per_page)
@@ -991,6 +1043,7 @@ def list_media_catalog(
         it["thumb_url"] = f"/media/{it['rel_path']}?w=360&v={v}" if it["kind"] == "image" else it["url"]
         it["size_kb"] = round(it["size"] / 1024, 1)
         it["size_mb"] = round(it["size"] / 1048576, 2)
+        it["series_key"] = str(it["series_id"]) if it["series_id"] is not None else "global"
 
     # Thumbnail cache stats
     thumb_dir = root / ".thumb_cache"
@@ -1008,10 +1061,13 @@ def list_media_catalog(
     return {
         "items": page_items,
         "total_filtered": total_filtered,
+        "scoped_total": len(scoped_items),
+        "scoped_mb": round(sum(x["size"] for x in scoped_items) / 1048576, 2),
         "page": page,
         "per_page": per_page,
         "total_pages": total_pages,
         "categories": list(cat_stats.values()),
+        "series_groups": series_groups,
         "summary": {
             "total_files": len(merged),
             "nas_files": nas_files,

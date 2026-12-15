@@ -172,16 +172,52 @@
   </div>
 </section>
 
+<!-- Group by Series Strip -->
+<section class="mt-16" aria-label="Series filter">
+  <div class="row" style="justify-content:space-between;margin-bottom:8px">
+    <strong style="font-size:13.5px">{{ L('Browse by Series', 'จัดกลุ่มตามซีรีส์ / เรื่อง') }}</strong>
+    <span class="tiny">{{ catalog.series_groups|length }} {{ L('groups', 'กลุ่ม') }}</span>
+  </div>
+  <div class="nas-series-strip" id="nas-series-strip">
+    <button type="button" class="nas-series-card {% if active_series == 'all' %}is-active{% endif %}" data-series="all">
+      <div class="nas-series-thumb nas-series-thumb-all">ALL</div>
+      <div class="nas-series-info">
+        <div class="nas-series-title">{{ L('All Series & Shared Audio', 'ทุกเรื่องทั้งหมด') }}</div>
+        <div class="nas-series-meta">{{ sm.total_files }} {{ L('files', 'ไฟล์') }} · {{ sm.total_mb }} MB</div>
+      </div>
+    </button>
+    {% for sg in catalog.series_groups %}
+    <button type="button" class="nas-series-card {% if active_series == sg.key %}is-active{% endif %}" data-series="{{ sg.key }}">
+      {% if sg.cover_url %}
+        <img class="nas-series-thumb" src="{{ sg.cover_url }}" alt="" loading="lazy" decoding="async">
+      {% else %}
+        <div class="nas-series-thumb nas-series-thumb-all">{{ 'SFX' if sg.key == 'global' else ('#' ~ sg.series_id) }}</div>
+      {% endif %}
+      <div class="nas-series-info">
+        <div class="nas-series-title" title="{{ sg.title_th if lang == 'th' else sg.title_en }}">{{ sg.title_th if lang == 'th' else sg.title_en }}</div>
+        <div class="nas-series-meta">{{ sg.count }} {{ L('files', 'ไฟล์') }} · {{ sg.size_mb }} MB</div>
+        <div class="nas-series-cats">
+          {% if sg.cats.episodes %}{{ sg.cats.episodes }} {{ L('ep', 'ตอน') }}{% endif %}
+          {% if sg.cats.characters %}{% if sg.cats.episodes %} · {% endif %}{{ sg.cats.characters }} {{ L('cast', 'ตัวละคร') }}{% endif %}
+          {% if sg.cats.storyboards %}{% if sg.cats.episodes or sg.cats.characters %} · {% endif %}{{ sg.cats.storyboards }} {{ L('sb', 'SB') }}{% endif %}
+          {% if sg.cats.audio %}{% if sg.cats.episodes or sg.cats.characters or sg.cats.storyboards %} · {% endif %}{{ sg.cats.audio }} {{ L('audio', 'เสียง') }}{% endif %}
+        </div>
+      </div>
+    </button>
+    {% endfor %}
+  </div>
+</section>
+
 <!-- Category Tabs -->
-<nav class="nas-cat-tabs mt-16" id="nas-cat-tabs" aria-label="Media categories">
+<nav class="nas-cat-tabs mt-12" id="nas-cat-tabs" aria-label="Media categories">
   <button type="button" class="nas-cat-pill {% if active_category == 'all' %}is-active{% endif %}" data-cat="all">
-    <span class="nas-cat-name">{{ L('All Media', 'ทั้งหมด') }}</span>
-    <span class="nas-cat-meta">{{ sm.total_files }} · {{ sm.total_mb }} MB</span>
+    <span class="nas-cat-name">{{ L('All Categories', 'ทุกหมวดหมู่') }}</span>
+    <span class="nas-cat-meta" id="cat-meta-all">{{ catalog.scoped_total }} · {{ catalog.scoped_mb }} MB</span>
   </button>
   {% for cat in catalog.categories %}
   <button type="button" class="nas-cat-pill {% if active_category == cat.key %}is-active{% endif %}" data-cat="{{ cat.key }}">
     <span class="nas-cat-name">{{ cat.label_th if lang == 'th' else cat.label_en }}</span>
-    <span class="nas-cat-meta">{{ cat.count }} · {{ cat.size_mb }} MB</span>
+    <span class="nas-cat-meta" id="cat-meta-{{ cat.key }}">{{ cat.count }} · {{ cat.size_mb }} MB</span>
   </button>
   {% endfor %}
 </nav>
@@ -204,10 +240,20 @@
   </div>
 </div>
 
-<!-- Media Browser Grid -->
+<!-- Media Browser Grid (Grouped by Series when viewing All) -->
 <section class="nas-media-grid mt-12" id="nas-media-grid" data-csrf="{{ csrf }}">
   {% if catalog['items'] %}
+    {% set ns = namespace(last_s='') %}
     {% for it in catalog['items'] %}
+      {% if active_series == 'all' and it.series_key != ns.last_s %}
+        {% set ns.last_s = it.series_key %}
+        <div class="nas-group-divider">
+          <strong>{{ it.series_title }}</strong>
+          {% if it.series_id %}
+            <a class="tiny" href="/studio/series/{{ it.series_id }}">{{ L('Open Series ->', 'เปิดหน้าซีรีส์ ->') }}</a>
+          {% endif %}
+        </div>
+      {% endif %}
     <article class="ios-card nas-media-card" data-rel="{{ it.rel_path }}">
       <div class="nas-media-preview">
         {% if it.kind == 'image' %}
@@ -269,10 +315,12 @@
   const searchInput = document.getElementById("nas-search-input");
   const locSelect = document.getElementById("nas-loc-select");
   const catTabs = document.getElementById("nas-cat-tabs");
+  const seriesStrip = document.getElementById("nas-series-strip");
   const migBtn = document.getElementById("btn-nas-migrate-all");
   const migCard = document.getElementById("nas-mig-card");
 
   const state = {
+    series_id: {{ active_series|tojson }},
     category: {{ active_category|tojson }},
     location: {{ active_location|tojson }},
     q: {{ q|tojson }},
@@ -312,12 +360,27 @@
     if (locMb) locMb.innerHTML = `${sm.local_mb ?? 0} <span class="nas-stat-unit">MB</span>`;
 
     const catMap = {};
-    (data.categories || []).forEach((c) => { catMap[c.key] = isTh ? c.label_th : c.label_en; });
+    const metaAll = document.getElementById("cat-meta-all");
+    if (metaAll) metaAll.textContent = `${data.scoped_total ?? 0} · ${data.scoped_mb ?? 0} MB`;
+    (data.categories || []).forEach((c) => {
+      catMap[c.key] = isTh ? c.label_th : c.label_en;
+      const cm = document.getElementById(`cat-meta-${c.key}`);
+      if (cm) cm.textContent = `${c.count} · ${c.size_mb} MB`;
+    });
 
     if (!data.items || !data.items.length) {
       grid.innerHTML = `<div class="ios-card nas-empty-state"><strong>${isTh ? "ไม่พบไฟล์สื่อในหมวดหมู่นี้" : "No media files in this filter"}</strong></div>`;
     } else {
+      let lastSeriesKey = null;
       grid.innerHTML = data.items.map((it) => {
+        let divider = "";
+        if (state.series_id === "all" && it.series_key !== lastSeriesKey) {
+          lastSeriesKey = it.series_key;
+          const openLink = it.series_id
+            ? `<a class="tiny" href="/studio/series/${it.series_id}">${isTh ? "เปิดหน้าซีรีส์ ->" : "Open Series ->"}</a>`
+            : "";
+          divider = `<div class="nas-group-divider"><strong>${esc(it.series_title || "")}</strong>${openLink}</div>`;
+        }
         let preview = "";
         if (it.kind === "image") {
           preview = `<img src="${esc(it.thumb_url)}" data-zoom-src="${esc(it.url)}" data-zoomable alt="${esc(it.name)}" loading="lazy" decoding="async">`;
@@ -334,7 +397,7 @@
         const syncBtn = (!it.on_nas && it.on_local)
           ? `<button type="button" class="btn-ios-quiet btn-small js-nas-sync" data-rel="${esc(it.rel_path)}">${isTh ? "ย้ายขึ้น NAS" : "Move to NAS"}</button>`
           : "";
-        return `
+        return `${divider}
           <article class="ios-card nas-media-card" data-rel="${esc(it.rel_path)}">
             <div class="nas-media-preview">${preview}<span class="nas-loc-badge ${locClass}">${locText}</span></div>
             <div class="nas-media-body">
@@ -368,6 +431,7 @@
   async function loadCatalog(page) {
     if (page) state.page = page;
     const qs = new URLSearchParams({
+      series_id: state.series_id,
       category: state.category,
       location: state.location,
       q: state.q,
@@ -378,6 +442,17 @@
     if (!res.ok) return;
     const data = await res.json();
     renderCatalog(data);
+  }
+
+  if (seriesStrip) {
+    seriesStrip.addEventListener("click", (e) => {
+      const btn = e.target.closest(".nas-series-card");
+      if (!btn) return;
+      seriesStrip.querySelectorAll(".nas-series-card").forEach((b) => b.classList.remove("is-active"));
+      btn.classList.add("is-active");
+      state.series_id = btn.dataset.series || "all";
+      loadCatalog(1);
+    });
   }
 
   if (catTabs) {
