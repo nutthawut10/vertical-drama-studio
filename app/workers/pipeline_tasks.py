@@ -1219,8 +1219,22 @@ def _render_scenes(job_id: int) -> None:
                 else:
                     scene_video_model = sc_model_hint if (scene.video_provider in ("vast_wan_22", "colab_l4") and not job_backend_override) else locked_video_model
                 eff_lipsync_eng = (locked_lipsync if locked_lipsync != "off" else "latentsync") if (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) else "off"
-                from app.services.storyboard_gen import resolve_scene_storyboard_paths
-                sb_kfs = resolve_scene_storyboard_paths(series.id, episode.id, scene.id)
+                from app.services.storyboard_gen import ensure_scene_3frame_storyboards
+                sb_kfs = ensure_scene_3frame_storyboards(
+                    series_id=series.id,
+                    episode_id=episode.id,
+                    scene_id=scene.id,
+                    api_key=secrets.get("ai_gateway", ""),
+                    prompt=scene_prompt,
+                    aspect_ratio=gen_aspect,
+                    reference_image_path=char_portrait_ref or effective_ref,
+                    shot_plan=shot_beats,
+                    target_frames=3,
+                    on_progress=lambda msg, _s=scene: _update_scene_note(db, _s, msg),
+                    cancel_check=lambda _j=job_id: _cancel_requested(_j),
+                )
+                if sb_kfs:
+                    effective_ref = sb_kfs[0]
                 ok, note = try_generate_colab_video(
                     api_key=secrets.get("ai_gateway", ""),
                     cancel_check=lambda _j=job_id: _cancel_requested(_j),
@@ -1572,8 +1586,22 @@ def _render_scenes_split_cluster(
                     )
                     use_chain = bool(audio_cfg.get("chain_frames", True)) and wf_node.get("transition_to_next", "last_frame_chain") == "last_frame_chain"
                     eff_lipsync_eng = (locked_lipsync if locked_lipsync != "off" else "latentsync") if (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) else "off"
-                    from app.services.storyboard_gen import resolve_scene_storyboard_paths
-                    sb_kfs = resolve_scene_storyboard_paths(series_id, episode_id, scene.id)
+                    from app.services.storyboard_gen import ensure_scene_3frame_storyboards
+                    sb_kfs = ensure_scene_3frame_storyboards(
+                        series_id=series_id,
+                        episode_id=episode_id,
+                        scene_id=scene.id,
+                        api_key=secrets.get("ai_gateway", ""),
+                        prompt=scene_prompt,
+                        aspect_ratio=gen_aspect,
+                        reference_image_path=char_portrait_ref or effective_ref,
+                        shot_plan=shot_beats,
+                        target_frames=3,
+                        on_progress=lambda msg, _sid=sid, _tag=srv_tag: _update_scene_note_by_id(_sid, f"[{_tag}] {msg}"),
+                        cancel_check=lambda _j=job_id: _cancel_requested(_j),
+                    )
+                    if sb_kfs:
+                        effective_ref = sb_kfs[0]
                     ok, note = try_generate_colab_video(
                         api_key=secrets.get("ai_gateway", ""),
                         cancel_check=lambda _j=job_id: _cancel_requested(_j),

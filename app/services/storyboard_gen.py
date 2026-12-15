@@ -478,3 +478,101 @@ def resolve_scene_storyboard_paths(series_id: int, episode_id: int, scene_id: in
         if p.is_file():
             out.append(p)
     return out
+
+
+def ensure_scene_3frame_storyboards(
+    *,
+    series_id: int,
+    episode_id: int,
+    scene_id: int,
+    api_key: str,
+    prompt: str,
+    aspect_ratio: str = "9:16",
+    reference_image_path: Path | None = None,
+    shot_plan: list[str] | None = None,
+    target_frames: int = 3,
+    on_progress: Any = None,
+    cancel_check: Any = None,
+) -> list[Path]:
+    """Auto-generate any missing storyboard frames (slots 1..3: Opening / Mid Peak / Ending Beat)
+    before video rendering, locking face/outfit/room consistency to Frame 1 & character portrait,
+    and offloading to NAS automatically so Multi-Shot I2V uses all 3 frames in the final video.
+    """
+    from app.services.nas_storage import archive_if_configured, ensure_local_file, has_nas_file
+
+    root = settings.storage_path.resolve()
+    want_slots = tuple(range(1, max(1, min(3, int(target_frames or 3))) + 1))
+    slot_paths: dict[int, Path] = {}
+
+    # 1. Fetch any existing frames from local disk or NAS
+    for slot in want_slots:
+        p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
+        if not p.is_file():
+            try:
+                rel = p.resolve().relative_to(root).as_posix()
+                if has_nas_file(rel):
+                    ensure_local_file(rel, p)
+            except Exception:
+                pass
+        if p.is_file() and p.stat().st_size >= 4000:
+            slot_paths[slot] = p
+
+    # Fast path: all 3 frames already exist!
+    if len(slot_paths) >= len(want_slots) or not (api_key or "").strip():
+        return [slot_paths[s] for s in want_slots if s in slot_paths]
+
+    base_prompt = adapt_storyboard_prompt_aspect((prompt or "").strip(), aspect_ratio)
+    beats = list(shot_plan or [])
+
+    for slot in want_slots:
+        if slot in slot_paths:
+            continue
+        if callable(cancel_check) and cancel_check():
+            break
+        meta = STORYBOARD_FRAME_BEATS.get(slot, STORYBOARD_FRAME_BEATS[1])
+        beat_hint = ""
+        if slot - 1 < len(beats) and str(beats[slot - 1] or "").strip():
+            beat_hint = f" Specific shot beat: {str(beats[slot - 1]).strip()}."
+        frame_prompt = f"{base_prompt.rstrip('. ')}. {meta['directive']}{beat_hint}"
+
+        # Anchor Frame 2 & 3 to Frame 1 (if available) or character portrait for rock-solid face + outfit + room continuity
+        ref_for_slot = slot_paths.get(1) if (slot > 1 and 1 in slot_paths) else reference_image_path
+        if callable(on_progress):
+            try:
+                on_progress(f"กำลังเจน Storyboard อัตโนมัติ {meta['label_th']} ({slot}/{len(want_slots)})...")
+            except Exception:
+                pass
+        try:
+            res = generate_storyboard_image(
+                api_key=api_key,
+                prompt=frame_prompt[:1480],
+                image_target="gateway_imagen",
+                aspect_ratio=aspect_ratio,
+                reference_image_path=ref_for_slot,
+            )
+            if res.get("ok") and res.get("image_bytes"):
+                p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(res["image_bytes"])
+                slot_paths[slot] = p
+                try:
+                    archive_if_configured(p)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    # Re-ensure local presence in case keep_local=False archived and removed local copy
+    out: list[Path] = []
+    for slot in want_slots:
+        p = storyboard_frame_path(series_id, episode_id, scene_id, slot)
+        if not p.is_file():
+            try:
+                rel = p.resolve().relative_to(root).as_posix()
+                if has_nas_file(rel):
+                    ensure_local_file(rel, p)
+            except Exception:
+                pass
+        if p.is_file() and p.stat().st_size >= 4000:
+            out.append(p)
+    return out
