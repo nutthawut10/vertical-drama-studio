@@ -215,6 +215,129 @@ def _wrap_subtitle_2lines(text: str, max_chars_per_line: int = 16) -> str:
     return f"{line1}\\N{line2}" if (line1 and line2) else (line1 or line2)
 
 
+_SUB_HIGHLIGHT_KEYWORDS = (
+    "ย้อนเวลา", "พันล้าน", "หมื่นล้าน", "ทรยศ", "หักหลัง", "แก้แค้น", "ล้างแค้น",
+    "ความลับ", "พินัยกรรม", "บัลลังก์", "เซ็นซะ", "หุบปาก", "แต่งงาน", "ประมูล",
+    "คำสาบาน", "ราชินี", "อาณาจักร", "เพนต์เฮาส์", "ชดใช้", "ล่มสลาย", "หลักฐาน",
+    "รักคุณ", "จูบ", "หึง", "แค้น", "ตาย", "ช็อก", "โง่", "นรินทร์กรุ๊ป", "อคิราห์",
+    "revenge", "betrayal", "billion", "secret", "empire", "promise",
+)
+
+
+def _highlight_ass_keywords(wrapped: str) -> str:
+    """Emphasize high-impact Thai/EN drama keywords in metallic cinema gold (ReelShort style)."""
+    out = wrapped
+    # ASS BGR color for rich cinema gold (#FFD86B -> &H006BD8FF&)
+    for kw in _SUB_HIGHLIGHT_KEYWORDS:
+        if kw in out:
+            out = out.replace(kw, f"{{\\c&H006BD8FF&\\b1}}{kw}{{\\r}}", 1)
+            break
+    return f"{{\\fad(90,70)}}{out}"
+
+
+def prepare_clean_lipsync_wav(src_audio: Path, dst_wav: Path) -> Path:
+    """Apply VAD-like noise/silence gate + vocal clarity EQ before sending audio to Lip-Sync
+    so the character's mouth closes cleanly during breath pauses without jitter.
+    """
+    dst_wav.parent.mkdir(parents=True, exist_ok=True)
+    af = (
+        "highpass=f=85,"
+        "agate=threshold=0.014:ratio=4:attack=12:release=140,"
+        "equalizer=f=3200:t=q:w=1.2:g=2.0,"
+        "alimiter=limit=0.95"
+    )
+    try:
+        _run(
+            [
+                ffmpeg_path(), "-y",
+                "-i", str(src_audio),
+                "-af", af,
+                "-ac", "1", "-ar", "16000",
+                "-c:a", "pcm_s16le",
+                str(dst_wav),
+            ]
+        )
+        if dst_wav.is_file() and dst_wav.stat().st_size > 1000:
+            return dst_wav
+    except Exception:
+        pass
+    return src_audio
+
+
+def _build_intro_card_clip(cover_img: Path, dst_mp4: Path, width: int, height: int, dur: float = 1.6) -> bool:
+    """Render a sleek 1.6s Cinema Intro Title Card from the Episode Highlight Cover."""
+    if not cover_img.is_file():
+        return False
+    fade_out_st = max(0.2, dur - 0.35)
+    vf = (
+        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+        f"crop={width}:{height},fps=30,setsar=1,"
+        f"fade=t=in:st=0:d=0.30,fade=t=out:st={fade_out_st:.2f}:d=0.35"
+    )
+    try:
+        _run(
+            [
+                ffmpeg_path(), "-y",
+                "-loop", "1", "-t", f"{dur:.2f}", "-i", str(cover_img),
+                "-f", "lavfi", "-t", f"{dur:.2f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                "-vf", vf,
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
+                "-shortest", str(dst_mp4),
+            ]
+        )
+        return dst_mp4.is_file() and dst_mp4.stat().st_size > 2000
+    except Exception:
+        return False
+
+
+def _build_outro_card_clip(hook_text: str, dst_mp4: Path, width: int, height: int, dur: float = 2.0) -> bool:
+    """Render a 2.0s Obsidian-Gold Cliffhanger Outro Card using bundled Prompt-Bold font."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        from app.services.cover_generator import _load_font, _wrap_prompt_text
+
+        img = Image.new("RGB", (width, height), (9, 11, 18))
+        draw = ImageDraw.Draw(img)
+        # Subtle gold hairline frame
+        draw.rectangle([22, 22, width - 23, height - 23], outline=(218, 170, 82), width=2)
+        is_wide = width > height
+        f_head = _load_font(int(width * (0.068 if not is_wide else 0.046)), "bold")
+        f_sub = _load_font(int(width * (0.036 if not is_wide else 0.024)), "semibold")
+        f_brand = _load_font(int(width * (0.026 if not is_wide else 0.017)), "regular")
+
+        head = "ติดตามตอนต่อไป..."
+        hw = draw.textlength(head, font=f_head)
+        cy = int(height * 0.42)
+        draw.text(((width - hw) / 2, cy), head, font=f_head, fill=(252, 224, 146))
+        # Gold accent bar
+        bar_w = int(width * 0.18)
+        draw.rounded_rectangle(
+            [(width - bar_w) / 2, cy + int(width * (0.09 if not is_wide else 0.06)), (width + bar_w) / 2, cy + int(width * (0.09 if not is_wide else 0.06)) + 5],
+            radius=3,
+            fill=(218, 170, 82),
+        )
+        if hook_text:
+            lines = _wrap_prompt_text(draw, hook_text, f_sub, int(width * 0.80), max_lines=2)
+            ly = cy + int(width * (0.12 if not is_wide else 0.08))
+            for ln in lines:
+                lw = draw.textlength(ln, font=f_sub)
+                draw.text(((width - lw) / 2, ly), ln, font=f_sub, fill=(226, 232, 240))
+                ly += int(width * (0.052 if not is_wide else 0.034))
+        brand = "DRAMA STUDIO · REBORN EMPIRE"
+        bw = draw.textlength(brand, font=f_brand)
+        draw.text(((width - bw) / 2, int(height * 0.86)), brand, font=f_brand, fill=(148, 163, 184))
+
+        tmp_png = dst_mp4.with_suffix(".outro.png")
+        img.save(tmp_png, format="PNG")
+        ok = _build_intro_card_clip(tmp_png, dst_mp4, width, height, dur=dur)
+        tmp_png.unlink(missing_ok=True)
+        return ok
+    except Exception:
+        return False
+
+
 def _ass_for(
     lines: list[tuple[float, float, str]],
     width: int,
@@ -258,8 +381,9 @@ def _ass_for(
         wrapped = _wrap_subtitle_2lines(safe, max_chars_per_line=max_cpl).strip()
         if not wrapped:
             continue
+        styled_text = _highlight_ass_keywords(wrapped)
         events.append(
-            f"Dialogue: 0,{_ts(start)},{_ts(end)},Default,,0,0,0,,{wrapped}"
+            f"Dialogue: 0,{_ts(start)},{_ts(end)},Default,,0,0,0,,{styled_text}"
         )
     body = "\n".join(events)
     return f"""[Script Info]
@@ -613,6 +737,8 @@ def burn_master(
     size: tuple[int, int],
     subtitle_style: dict | None = None,
     watermark_path: Path | None = None,
+    intro_cover_path: Path | None = None,
+    outro_hook: str = "",
 ) -> None:
     from app.services.subtitle_style import DEFAULT_STYLE, clean_subtitle_text
 
@@ -627,18 +753,29 @@ def burn_master(
         scaled: list[Path] = []
         real_durations: list[float] = []
         width, height = size
+
+        # Optional 1.6s Cinema Intro Card from Episode Highlight Cover
+        intro_offset = 0.0
+        intro_mp4 = work / "00_intro.mp4"
+        if intro_cover_path is not None and intro_cover_path.is_file():
+            if _build_intro_card_clip(intro_cover_path, intro_mp4, width, height, dur=1.6):
+                intro_offset = probe_duration(intro_mp4) or 1.6
+
+        # Unified Cinema Color Match + subtle micro-sharpen across all scenes so cuts feel cohesive
+        cinema_grade = "eq=contrast=1.04:saturation=1.06:gamma=0.99,unsharp=5:5:0.35:5:5:0.0"
+
         for index, clip in enumerate(clips):
-            out = work / f"{index:02d}.mp4"
+            out = work / f"{index + 1:02d}.mp4"
             audio_ok = has_audio(clip)
             args = [ffmpeg_path(), "-y", "-i", str(clip)]
             if not audio_ok:
                 # every segment must carry an audio track, otherwise the concat step drops/desyncs sound
                 args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
             args += [
-                "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,setsar=1",
+                "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,setsar=1,{cinema_grade}",
                 "-map", "0:v:0", "-map", "0:a:0" if audio_ok else "1:a:0",
-                "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-ar", "44100", "-ac", "2",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
             ]
             if not audio_ok:
                 args += ["-shortest"]
@@ -648,9 +785,23 @@ def burn_master(
             measured = probe_duration(out)
             fallback = float(durations[index]) if index < len(durations) else 4.0
             real_durations.append(measured if measured > 0.3 else fallback)
+
+        # Optional 2.0s Cliffhanger Outro Card ("ติดตามตอนต่อไป...")
+        outro_mp4 = work / "99_outro.mp4"
+        has_outro = False
+        if outro_hook or intro_offset > 0:
+            has_outro = _build_outro_card_clip(outro_hook, outro_mp4, width, height, dur=2.0)
+
+        concat_segments: list[Path] = []
+        if intro_offset > 0:
+            concat_segments.append(intro_mp4)
+        concat_segments.extend(scaled)
+        if has_outro:
+            concat_segments.append(outro_mp4)
+
         concat_list = work / "list.txt"
         concat_list.write_text(
-            "".join("file '" + p.resolve().as_posix().replace("'", "'\\''") + "'\n" for p in scaled),
+            "".join("file '" + p.resolve().as_posix().replace("'", "'\\''") + "'\n" for p in concat_segments),
             encoding="utf-8",
         )
         merged = work / "merged.mp4"
@@ -660,7 +811,7 @@ def burn_master(
         hide_speaker = bool(st.get("hide_speaker", True))
         sub_enabled = bool(st.get("enabled", True))
         max_cpl = 16 if height >= width else 32
-        cursor = 0.0
+        cursor = intro_offset
         cues: list[tuple[float, float, str]] = []
         audio_synced_scenes = 0
         for clip_file, text, duration in zip(scaled, dialogues, real_durations):
@@ -706,10 +857,27 @@ def burn_master(
                 )
             except Exception:
                 pass
+        # Broadcast Audio Mastering (-14 LUFS streaming standard + warm vocal presence EQ)
+        master_af = (
+            "highpass=f=70,"
+            "equalizer=f=240:t=q:w=1.0:g=1.2,"
+            "equalizer=f=3400:t=q:w=1.2:g=1.8,"
+            "loudnorm=I=-14:TP=-1.5:LRA=11"
+        )
+        audio_out_args = ["-af", master_af, "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k"]
+
         burn_cues = cues if sub_enabled else []
         has_wm = watermark_path is not None and watermark_path.is_file() and watermark_path.stat().st_size > 0
         if not burn_cues and not has_wm:
-            shutil.copyfile(merged, destination)
+            _run(
+                [
+                    ffmpeg_path(), "-y", "-i", str(merged),
+                    "-map", "0:v:0", "-map", "0:a:0?",
+                    "-c:v", "copy",
+                    *audio_out_args,
+                    "-movflags", "+faststart", str(destination),
+                ]
+            )
             return
         fonts = subtitle_fonts_dir()
         ass_filter = ""
@@ -730,7 +898,7 @@ def burn_master(
                     "-filter_complex", fc,
                     "-map", "[vout]", "-map", "0:a:0?",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                    "-c:a", "copy", "-movflags", "+faststart", str(destination),
+                    *audio_out_args, "-movflags", "+faststart", str(destination),
                 ]
             )
         elif has_wm:
@@ -744,7 +912,7 @@ def burn_master(
                     "-filter_complex", fc,
                     "-map", "[vout]", "-map", "0:a:0?",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                    "-c:a", "copy", "-movflags", "+faststart", str(destination),
+                    *audio_out_args, "-movflags", "+faststart", str(destination),
                 ]
             )
         else:
@@ -754,7 +922,7 @@ def burn_master(
                     "-vf", ass_filter,
                     "-map", "0:v:0", "-map", "0:a:0?",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                    "-c:a", "copy", "-movflags", "+faststart", str(destination),
+                    *audio_out_args, "-movflags", "+faststart", str(destination),
                 ]
             )
     finally:

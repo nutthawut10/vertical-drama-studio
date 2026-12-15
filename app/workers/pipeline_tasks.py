@@ -276,12 +276,17 @@ def try_lip_sync_via_gateway(
 
     send_video = video_path
     send_audio = audio_path
+    tmp_clean_wav: Path | None = None
     tmp_trim: Path | None = None
     tmp_slim: Path | None = None
     tmp_slim_720: Path | None = None
     tmp_pad_audio: Path | None = None
     tmp_out: Path | None = None
     try:
+        # VAD-like silence gate + vocal clarity EQ so mouth closes cleanly on breath pauses
+        from app.services.ffmpeg_composer import prepare_clean_lipsync_wav
+        tmp_clean_wav = destination.with_suffix(".lipsync_gated.wav")
+        send_audio = prepare_clean_lipsync_wav(audio_path, tmp_clean_wav)
         if aud_dur >= 1.5 and vid_dur > aud_dur + 0.65:
             trim_to = round(aud_dur + 0.35, 3)
             tmp_trim = destination.with_suffix(".lipsync_trim.mp4")
@@ -393,7 +398,7 @@ def try_lip_sync_via_gateway(
             last_err = str(data.get("note") or data.get("detail") or "not_applied")[:80]
         return False, "", last_err or "unavailable"
     finally:
-        for _tmp in (tmp_trim, tmp_slim, tmp_slim_720, tmp_pad_audio, tmp_out):
+        for _tmp in (tmp_clean_wav, tmp_trim, tmp_slim, tmp_slim_720, tmp_pad_audio, tmp_out):
             if _tmp is not None:
                 _tmp.unlink(missing_ok=True)
 
@@ -1793,6 +1798,20 @@ def _merge(job_id: int) -> None:
                     custom_bgm_path=folder / "custom_bgm.mp3",
                 )
 
+        # Resolve episode highlight covers (local or NAS) for 1.6s Cinema Intro Card + 2.0s Cliffhanger Outro Card
+        from app.services.cover_generator import episode_cover_path
+        ep_cov_9 = episode_cover_path(episode.series_id, episode.id, "9x16")
+        ep_cov_16 = episode_cover_path(episode.series_id, episode.id, "16x9")
+        for _cp_img in (ep_cov_9, ep_cov_16):
+            if not _cp_img.is_file():
+                try:
+                    ensure_local_file(_cp_img.resolve().relative_to(root).as_posix(), _cp_img)
+                except Exception:
+                    pass
+        intro_9 = ep_cov_9 if (ep_cov_9.is_file() and not local_preview) else None
+        intro_16 = ep_cov_16 if (ep_cov_16.is_file() and not local_preview) else None
+        ep_outro_hook = (episode.cliffhanger_hook or "").strip() if not local_preview else ""
+
         outputs_to_upload: list[Path] = []
         if aspect_mode == "16:9":
             burn_master(
@@ -1803,6 +1822,8 @@ def _merge(job_id: int) -> None:
                 (1280, 720),
                 subtitle_style=sub_style,
                 watermark_path=wm_path,
+                intro_cover_path=intro_16,
+                outro_hook=ep_outro_hook,
             )
             _apply_bgm(out_16_9)
             episode.final_video_16_9 = str(out_16_9)
@@ -1819,6 +1840,8 @@ def _merge(job_id: int) -> None:
                 (720, 1280),
                 subtitle_style=sub_style,
                 watermark_path=wm_path,
+                intro_cover_path=intro_9,
+                outro_hook=ep_outro_hook,
             )
             _apply_bgm(master)
             burn_master(
@@ -1829,6 +1852,8 @@ def _merge(job_id: int) -> None:
                 (1280, 720),
                 subtitle_style=sub_style,
                 watermark_path=wm_path,
+                intro_cover_path=intro_16,
+                outro_hook=ep_outro_hook,
             )
             _apply_bgm(out_16_9)
             # Also produce 4:5 from vertical master
@@ -1848,6 +1873,8 @@ def _merge(job_id: int) -> None:
                 (720, 1280),
                 subtitle_style=sub_style,
                 watermark_path=wm_path,
+                intro_cover_path=intro_9,
+                outro_hook=ep_outro_hook,
             )
             _apply_bgm(master)
             export_ratios(master, out_4_5, out_16_9)
