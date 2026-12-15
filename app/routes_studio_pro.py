@@ -2007,7 +2007,7 @@ def rerender_episode_fresh(
                 sc.render_note = "รอเรนเดอร์ใหม่ทั้งหมด (Fresh Render)"
         db.flush()
 
-        q = quality if quality in {"tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "ss_cinema", "production", "fast"} else "tela_h3_ref2va"
+        q = quality if quality in {"rtx4090_48gb_cinema", "tela_h3_ref2va", "tela_h3_fl2va", "a100_cinema", "ss_cinema", "production", "fast"} else "tela_h3_ref2va"
         _cp = load_compute_prefs(user.id)
         chosen_bk = (server_target or "").strip().lower() or _cp.get("video_target", "split")
         eff_aspect = normalize_aspect_mode(aspect_mode) if aspect_mode.strip() else str(_cp.get("aspect_mode") or "9:16")
@@ -2019,7 +2019,7 @@ def rerender_episode_fresh(
             flash(request, message, "warn")
         else:
             db.commit()
-            srv_lbl = {"auto": "Auto", "split": "Vast หลัก + Colab ช่วย", "colab": "Colab Pro+ GPU (A100/L4)", "vast": "Vast.ai A100/5090"}.get(chosen_bk, chosen_bk)
+            srv_lbl = {"auto": "Auto", "split": "Vast หลัก + Colab ช่วย", "colab": "Colab Pro+ GPU (A100/L4)", "vast": "Vast.ai Cloud GPU (RTX 4090 / A100 / L40S)"}.get(chosen_bk, chosen_bk)
             asp_lbl = {"9:16": "แนวตั้ง 9:16", "16:9": "แนวนอน 16:9", "both": "ทั้งสองแนว 9:16 + 16:9"}.get(eff_aspect, eff_aspect)
             flash(request, f"ล้างแคชเดิมและเข้าคิวเรนเดอร์ใหม่ ({asp_lbl}) บน {srv_lbl} แล้ว (เก็บคลิปเก่าใน History ให้เรียบร้อย)", "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)

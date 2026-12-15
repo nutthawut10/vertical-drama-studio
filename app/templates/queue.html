@@ -152,7 +152,7 @@
         <td>
           <span class="badge {% if job.current_step == 'ready' %}green{% elif job.current_step == 'failed' %}red{% elif job.current_step == 'cancelled' %}gray{% elif job.completed_at is none %}orange{% else %}gray{% endif %}">{{ L(step_en, step_th) }}</span>
           <div class="tiny" style="margin-top:2px">
-            {% if not jm.is_local %}{{ {'tela_h3_ref2va':'Tela H3 Ref2VA','tela_h3_fl2va':'Tela H3 FL2VA','a100_cinema':'A100 14B','ss_cinema':'LTX I2V','production':'Production','fast':'Fast'}.get(jm.quality, jm.quality) }} · {% endif %}<code>{{ asp_lbl }}</code>
+            {% if not jm.is_local %}{{ {'rtx4090_48gb_cinema':'RTX 4090 48GB · Tela','tela_h3_ref2va':'Tela H3 Ref2VA','tela_h3_fl2va':'Tela H3 FL2VA','a100_cinema':'A100 14B','ss_cinema':'LTX I2V','production':'Production','fast':'Fast'}.get(jm.quality, jm.quality) }} · {% endif %}<code>{{ asp_lbl }}</code>
           </div>
         </td>
         <td>

@@ -6,6 +6,7 @@ import io
 import json
 import math
 import shutil
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -25,18 +26,20 @@ from app.services.ffmpeg_composer import (
 
 GATEWAY_ORIGIN = "https://ai.nutthawut.dev"
 
+_GW_HTTP_LOCK = threading.Lock()
 _GW_HTTP_CLIENT: httpx.Client | None = None
 
 
 def _gw_http() -> httpx.Client:
     """Shared keep-alive HTTP client to eliminate repeated TLS handshakes across video polls & downloads."""
     global _GW_HTTP_CLIENT
-    if _GW_HTTP_CLIENT is None or _GW_HTTP_CLIENT.is_closed:
-        _GW_HTTP_CLIENT = httpx.Client(
-            limits=httpx.Limits(max_keepalive_connections=16, max_connections=32, keepalive_expiry=60.0),
-            follow_redirects=True,
-        )
-    return _GW_HTTP_CLIENT
+    with _GW_HTTP_LOCK:
+        if _GW_HTTP_CLIENT is None or _GW_HTTP_CLIENT.is_closed:
+            _GW_HTTP_CLIENT = httpx.Client(
+                limits=httpx.Limits(max_keepalive_connections=16, max_connections=32, keepalive_expiry=60.0),
+                follow_redirects=True,
+            )
+        return _GW_HTTP_CLIENT
 
 QUALITY_SETTINGS: dict[str, dict[str, float | int | bool]] = {
     "fast": {"steps": 20, "guidance_scale": 5.0, "i2v_guidance_scale": 2.9, "max_shot_sec": 2.8, "hd": False},
@@ -551,7 +554,12 @@ def _generate_single_shot(
         if status in {"failed", "cancelled", "expired"}:
             err = str(body.get("error") or status)[:140]
             node_err = str(body.get("node_name") or "GPU Node")
-            return False, f"{node_err} จบงานไม่สำเร็จ ({err})", job_id, status != "cancelled"
+            err_low = err.lower()
+            is_deterministic_worker_bug = any(
+                tok in err_low
+                for tok in ("has no attribute", "no module named", "importerror", "syntaxerror", "nameerror")
+            )
+            return False, f"{node_err} จบงานไม่สำเร็จ ({err})", job_id, (status != "cancelled" and not is_deterministic_worker_bug)
         if status != "completed":
             continue
 

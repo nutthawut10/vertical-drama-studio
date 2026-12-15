@@ -112,6 +112,8 @@
       <button class="btn-ios-quiet btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{{ L('Local Preview', 'พรีวิวในเครื่อง') }}</button>
     </form>
     {% set cur_aspect = (compute_prefs.get('aspect_mode', '9:16') if compute_prefs else '9:16') %}
+    {% set cur_gpu_prof = (compute_prefs.get('vast_gpu_profile', 'rtx_4090_48gb') if compute_prefs else 'rtx_4090_48gb') %}
+    {% set cur_quality = 'rtx4090_48gb_cinema' if cur_gpu_prof in ['rtx_4090_48gb', 'l40s_48gb'] else 'tela_h3_ref2va' %}
     <form method="post" action="/studio/episodes/{{ episode.id }}/render-colab" class="sh-render-form">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <select id="render-aspect-select" name="aspect_mode" aria-label="{{ L('Video Format', 'รูปแบบวิดีโอ') }}" class="sh-quality-sel" style="max-width:210px" onchange="var r=document.getElementById('rerender-aspect-input');if(r)r.value=this.value;">
@@ -120,8 +122,8 @@
         <option value="both" {% if cur_aspect == 'both' %}selected{% endif %}>{{ L('Both 9:16 + 16:9 (Dual)', 'ทั้งสองแนว 9:16 + 16:9') }}</option>
       </select>
       <select id="render-quality-select" name="quality" aria-label="คุณภาพการเรนเดอร์" class="sh-quality-sel" onchange="var r=document.getElementById('rerender-quality-input');if(r)r.value=this.value;">
-        <option value="rtx4090_48gb_cinema">RTX 4090 48GB / L40S · Tela 14-Step 720p 24fps (Vast.ai แนะนำ)</option>
-        <option value="tela_h3_ref2va" selected>Tela MiniMax-H3 Ref2VA (INT4 · L4/A100 Character Lock)</option>
+        <option value="rtx4090_48gb_cinema" {% if cur_quality == 'rtx4090_48gb_cinema' %}selected{% endif %}>RTX 4090 48GB / L40S · Tela 14-Step 720p 24fps (Vast.ai แนะนำ)</option>
+        <option value="tela_h3_ref2va" {% if cur_quality == 'tela_h3_ref2va' %}selected{% endif %}>Tela MiniMax-H3 Ref2VA (INT4 · L4/A100 Character Lock)</option>
         <option value="tela_h3_fl2va">Tela MiniMax-H3 FL2VA (INT4 · L4/A100 Keyframe I2V)</option>
         <option value="a100_cinema">Wan 2.1/2.2 14B Cinema (Vast/Colab A100)</option>
         <option value="ss_cinema">LTX-Video Fast I2V (A100/L4)</option>
@@ -133,7 +135,7 @@
     {% if not is_busy and (cnt.clips > 0 or episode.status in ['ready', 'published', 'failed']) %}
     <form method="post" action="/studio/episodes/{{ episode.id }}/rerender" class="sh-act-full" data-confirm="{{ L('Re-render all approved scenes from scratch? Existing clips will be archived in version history.', 'เรนเดอร์ใหม่ทุกฉากตั้งแต่ต้นหรือไม่? (ระบบจะเก็บคลิปเดิมไว้ใน History ให้อัตโนมัติ)') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" id="rerender-quality-input" name="quality" value="tela_h3_ref2va">
+      <input type="hidden" id="rerender-quality-input" name="quality" value="{{ cur_quality }}">
       <input type="hidden" id="rerender-aspect-input" name="aspect_mode" value="{{ cur_aspect }}">
       <button class="btn-ios-quiet btn-small" type="submit" {% if not can_render %}disabled title="{{ render_tip }}"{% endif %}>{{ L('Re-Render All', 'เรนเดอร์ใหม่ทั้งหมด') }}</button>
     </form>

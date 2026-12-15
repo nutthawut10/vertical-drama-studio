@@ -2863,7 +2863,13 @@ def rerender_scene(
             prefs = load_compute_prefs(user.id)
             bk = str(prefs.get("video_target") or prefs.get("backend") or "vast").strip().lower()
             vm = str(prefs.get("video_model") or "tela-minimax-h3-ref2va").strip().lower()
-            q = "tela_h3_ref2va" if "ref2va" in vm else ("tela_h3_fl2va" if "fl2va" in vm else "a100_cinema")
+            gp = str(prefs.get("vast_gpu_profile") or "rtx_4090_48gb").strip().lower()
+            if "ref2va" in vm:
+                q = "rtx4090_48gb_cinema" if gp in ("rtx_4090_48gb", "l40s_48gb") else "tela_h3_ref2va"
+            elif "fl2va" in vm:
+                q = "tela_h3_fl2va"
+            else:
+                q = "a100_cinema"
             task_mode_ov = format_render_task_id(q, bk, req_am)
         message = _queue_episode(db, user, episode, scene.id, task_mode=task_mode_ov)
         if message:

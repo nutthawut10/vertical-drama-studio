@@ -1364,12 +1364,24 @@ def _render_scenes(job_id: int) -> None:
                         nxt_stxt = voice_sample_ref_text(series.id, nxt_cid) if nxt_cid else ""
                         nxt_wf = _wf_nodes.get(nxt_sc.id, {})
                         nxt_beats = [str(b) for b in (nxt_wf.get("shot_beats") or []) if str(b).strip()]
+                        nxt_loc_id = str(nxt_wf.get("location_id") or "")
+                        nxt_loc_obj = _wf_locs_map.get(nxt_loc_id) if nxt_loc_id else None
+                        nxt_loc_txt = str((nxt_loc_obj or {}).get("prompt_anchor") or (nxt_loc_obj or {}).get("description") or "").strip()
+                        nxt_app_txt = str(appearances.get(nxt_cid, "") or "").strip() if nxt_cid else ""
+                        nxt_rich_prompt = " ".join(
+                            part for part in (
+                                (nxt_sc.visual_prompt or "").strip(),
+                                f"Location: {nxt_loc_txt}." if nxt_loc_txt else "",
+                                f"Character ({nxt_cname}): {nxt_app_txt}." if (nxt_cname and nxt_app_txt) else "",
+                                f"Visual style: {series.visual_style}." if (series.visual_style or "").strip() else "",
+                            ) if part
+                        )
                         prefetch_futures[nxt_sc.id] = prefetch_exec.submit(
                             _run_lookahead_prefetch,
                             nxt_scene_id=nxt_sc.id,
                             nxt_order=nxt_sc.scene_order,
                             nxt_dialogue=nxt_sc.dialogue_text or "",
-                            nxt_visual_prompt=nxt_sc.visual_prompt or "",
+                            nxt_visual_prompt=nxt_rich_prompt or (nxt_sc.visual_prompt or ""),
                             nxt_resolved_cid=nxt_cid,
                             nxt_voice_id=nxt_vid,
                             nxt_char_name=nxt_cname,
@@ -1411,7 +1423,7 @@ def _render_scenes(job_id: int) -> None:
                 if ok and ref_slot_used:
                     used_ref_tag = (
                         f"portrait:{ref_slot_used.split('+', 1)[-1]}"
-                        if (quality == "tela_h3_ref2va" and char_portrait_ref is not None and char_portrait_ref.is_file())
+                        if (quality in ("tela_h3_ref2va", "rtx4090_48gb_cinema") and char_portrait_ref is not None and char_portrait_ref.is_file())
                         else ref_slot_used
                     )
                     note = f"{note} · ref:{used_ref_tag}"
@@ -1531,7 +1543,12 @@ def _render_scenes(job_id: int) -> None:
             voice_label = voice_display_label(spoken, voice_id)
             scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
             scene.status = "completed"
-            sigs[str(scene.id)] = sig
+            # Only cache scene signature when GPU render succeeded (or explicit local preview);
+            # NEVER cache fallback animatic clips after a GPU error or future renders will skip GPU!
+            if ok or local_only:
+                sigs[str(scene.id)] = sig
+            else:
+                sigs.pop(str(scene.id), None)
             _save_sigs(folder, sigs)
             progress = 30 + int(50 * index / total)
             db.refresh(job)
@@ -1542,7 +1559,7 @@ def _render_scenes(job_id: int) -> None:
             job.progress_percent = progress
             db.commit()
         finally:
-            prefetch_exec.shutdown(wait=False)
+            prefetch_exec.shutdown(wait=False, cancel_futures=True)
         episode.actual_cost_usd = actual
         db.commit()
     finally:
@@ -1684,7 +1701,7 @@ def _render_scenes_split_cluster(
                 else:
                     eff_video_model = (
                         "tela-minimax-h3-ref2va"
-                        if run_quality == "tela_h3_ref2va"
+                        if run_quality in ("tela_h3_ref2va", "rtx4090_48gb_cinema")
                         else ("tela-minimax-h3-fl2va" if run_quality == "tela_h3_fl2va" else locked_video_model)
                     )
                     scene.status = "generating"
@@ -1828,7 +1845,7 @@ def _render_scenes_split_cluster(
                     if ok and ref_slot_used:
                         used_ref_tag = (
                             f"portrait:{ref_slot_used.split('+', 1)[-1]}"
-                            if (run_quality == "tela_h3_ref2va" and char_portrait_ref is not None and char_portrait_ref.is_file())
+                            if (run_quality in ("tela_h3_ref2va", "rtx4090_48gb_cinema") and char_portrait_ref is not None and char_portrait_ref.is_file())
                             else ref_slot_used
                         )
                         note = f"[{srv_tag} · {eff_video_model}] {note} · ref:{used_ref_tag}"
@@ -1925,7 +1942,10 @@ def _render_scenes_split_cluster(
                     scene.status = "completed"
                     db.commit()
                     with state_lock:
-                        sigs[str(scene.id)] = sig
+                        if ok:
+                            sigs[str(scene.id)] = sig
+                        else:
+                            sigs.pop(str(scene.id), None)
                         _save_sigs(folder, sigs)
 
                 with state_lock:

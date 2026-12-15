@@ -48,6 +48,12 @@ def _safe_int(val, default: int = 0) -> int:
 
 def _infer_gpu_tier(gpu_info: str, vram_total_mb: int) -> str:
     upper = (gpu_info or "").upper()
+    if "4090" in upper:
+        return "RTX 4090 48GB" if vram_total_mb >= 44000 else "RTX 4090"
+    if "L40S" in upper:
+        return "L40S 48GB"
+    if "5090" in upper:
+        return "RTX 5090"
     if vram_total_mb >= 36000 or "A100" in upper:
         return "A100"
     if vram_total_mb >= 18000 or "L4" in upper:
