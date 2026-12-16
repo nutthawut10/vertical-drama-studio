@@ -2335,58 +2335,133 @@ def reassemble_episode_route(
 
         folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
         folder.mkdir(parents=True, exist_ok=True)
+        bg_file = folder / ".bg_task.json"
+        if bg_file.is_file():
+            try:
+                cur_bg = json.loads(bg_file.read_text(encoding="utf-8"))
+                if cur_bg.get("state") == "running" and (time.time() - float(cur_bg.get("started_at") or 0)) < 1800:
+                    msg = f"กำลังทำงานพื้นหลังอยู่แล้ว: {cur_bg.get('label') or 'ประกอบวิดีโอ'}"
+                    if wants_json:
+                        return JSONResponse({"ok": True, "background": True, "message": msg})
+                    flash(request, msg, "info")
+                    return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+            except Exception:
+                pass
+
         master = folder / "final_9x16.mp4"
         out_4_5 = folder / "final_4x5.mp4"
         out_16_9 = folder / "final_16x9.mp4"
-
         sub_style = load_episode_subtitle_style(episode.series_id, episode.id)
         burn_subs = bool(sub_style.get("enabled", True))
         wm_path = settings.storage_path / f"series_{episode.series_id}" / "channel_logo.png"
+        audio_cfg = load_episode_audio_settings(episode.series_id, episode.id)
+        ep_id = episode.id
         clips = [Path(s.clip_path) for s in ready_scenes]
-        try:
-            burn_master(
-                clips,
-                [s.dialogue_text or "" for s in ready_scenes] if burn_subs else [],
-                [max(1, int(round(probe_duration(Path(s.clip_path)) or (s.duration_sec or 4)))) for s in ready_scenes],
-                master,
-                (1080, 1920),
-                subtitle_style=sub_style,
-                watermark_path=wm_path,
+        dlgs = [s.dialogue_text or "" for s in ready_scenes] if burn_subs else []
+        durs = [max(1, int(round(probe_duration(Path(s.clip_path)) or (s.duration_sec or 4)))) for s in ready_scenes]
+
+        def _write_bg(state: str, label: str, progress: int, message: str = "", started_at: float | None = None) -> None:
+            now_ts = time.time()
+            bg_file.write_text(
+                json.dumps(
+                    {
+                        "state": state,
+                        "action": "reassemble",
+                        "label": label,
+                        "progress": progress,
+                        "started_at": started_at or now_ts,
+                        "updated_at": now_ts,
+                        "message": message,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
             )
-            audio_cfg = load_episode_audio_settings(episode.series_id, episode.id)
-            if audio_cfg.get("bgm_mood", "none") != "none":
-                mix_bgm_ducking(
+
+        t_start = time.time()
+        _write_bg("running", "กำลังประกอบวิดีโอใหม่ (Full HD 1080p + ซับ + โลโก้)...", 15, started_at=t_start)
+
+        def _bg_reassemble() -> None:
+            from app.database import SessionLocal as _BgSL
+            bg_db = _BgSL()
+            try:
+                _write_bg("running", "กำลังรวมคลิป + เบิร์นซับ Prompt + โลโก้ (1080×1920)...", 35, started_at=t_start)
+                burn_master(
+                    clips,
+                    dlgs,
+                    durs,
                     master,
-                    master,
-                    str(audio_cfg["bgm_mood"]),
-                    float(audio_cfg.get("bgm_volume", 0.16)),
-                    bool(audio_cfg.get("auto_duck", True)),
-                    custom_bgm_path=folder / "custom_bgm.mp3",
+                    (1080, 1920),
+                    subtitle_style=sub_style,
+                    watermark_path=wm_path if wm_path.is_file() else None,
                 )
-            export_ratios(master, out_4_5, out_16_9)
-        except Exception as exc:
-            msg = f"ประกอบวิดีโอไม่สำเร็จ ({exc.__class__.__name__}: {str(exc)[:120]})"
-            if wants_json:
-                return JSONResponse({"ok": False, "error": msg}, status_code=500)
-            flash(request, msg, "danger")
-            return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+                if audio_cfg.get("bgm_mood", "none") != "none":
+                    _write_bg("running", "กำลังมิกซ์เพลงประกอบ (BGM ducking)...", 80, started_at=t_start)
+                    mix_bgm_ducking(
+                        master,
+                        master,
+                        str(audio_cfg["bgm_mood"]),
+                        float(audio_cfg.get("bgm_volume", 0.16)),
+                        bool(audio_cfg.get("auto_duck", True)),
+                        custom_bgm_path=folder / "custom_bgm.mp3",
+                    )
+                bg_ep = bg_db.get(Episode, ep_id)
+                if bg_ep is not None:
+                    bg_ep.final_video_9_16 = str(master) if master.is_file() else None
+                    bg_ep.final_video_4_5 = str(out_4_5) if out_4_5.is_file() else None
+                    bg_ep.final_video_16_9 = str(out_16_9) if out_16_9.is_file() else None
+                    bg_ep.status = "ready"
+                    bg_db.commit()
+                try:
+                    from app.services.nas_storage import upload_many
+                    rel_m = master.resolve().relative_to(settings.storage_path.resolve()).as_posix()
+                    upload_many([(master, rel_m)])
+                except Exception:
+                    pass
+                _write_bg("done", "ประกอบวิดีโอ Full HD 1080×1920 เสร็จแล้ว!", 100, f"รวม {len(clips)} ฉากเรียบร้อย พร้อมเปิดดูทันที", started_at=t_start)
+            except Exception as exc:
+                _write_bg("error", "ประกอบวิดีโอไม่สำเร็จ", 0, f"{exc.__class__.__name__}: {str(exc)[:140]}", started_at=t_start)
+            finally:
+                bg_db.close()
 
-        episode.final_video_9_16 = str(master)
-        episode.final_video_4_5 = str(out_4_5)
-        episode.final_video_16_9 = str(out_16_9)
-        episode.status = "ready"
-        db.commit()
-
-        rel_m = _rel(str(master))
-        video_url = f"/media/{rel_m}?v={int(time.time())}" if rel_m else ""
+        import threading as _bg_th
+        _bg_th.Thread(target=_bg_reassemble, daemon=True).start()
+        msg = f"ส่งงานประกอบวิดีโอใหม่ ({len(clips)} ฉาก, Full HD 1080×1920) ไปทำในพื้นหลังแล้ว — ปิดหน้าเว็บหรือทำงานอื่นต่อได้ครับ"
         if wants_json:
-            return JSONResponse({
-                "ok": True,
-                "clip_count": len(clips),
-                "video_url": video_url,
-            })
-        flash(request, f"ประกอบวิดีโอใหม่จาก {len(clips)} ฉากเสร็จเรียบร้อยแล้ว (9:16 · 4:5 · 16:9 พร้อมดาวน์โหลด)", "ok")
+            return JSONResponse({"ok": True, "background": True, "clip_count": len(clips), "message": msg})
+        flash(request, msg, "ok")
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
+    finally:
+        db.close()
+
+
+@router.get("/studio/episodes/{episode_id}/bg-status")
+def episode_bg_status_route(request: Request, episode_id: int):
+    """Return live status of any background task (reassemble / audio / etc.) running on the VPS for this episode."""
+    from app.main import _own_episode, current_user, db_session
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            return JSONResponse({"ok": False, "state": "idle"}, status_code=401)
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            return JSONResponse({"ok": False, "state": "idle"}, status_code=404)
+        bg_file = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id) / ".bg_task.json"
+        if not bg_file.is_file():
+            return JSONResponse({"ok": True, "state": "idle"})
+        try:
+            data = json.loads(bg_file.read_text(encoding="utf-8"))
+        except Exception:
+            return JSONResponse({"ok": True, "state": "idle"})
+        now_ts = time.time()
+        started = float(data.get("started_at") or now_ts)
+        updated = float(data.get("updated_at") or started)
+        if data.get("state") == "done" and (now_ts - updated) > 120:
+            return JSONResponse({"ok": True, "state": "idle"})
+        data["elapsed_s"] = max(0, int(now_ts - started))
+        data["ok"] = True
+        return JSONResponse(data)
     finally:
         db.close()
 

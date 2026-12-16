@@ -765,7 +765,7 @@ def reburn_subtitles_on_video(
                     ffmpeg_path(), "-y", "-i", str(src_video), "-i", str(watermark_path),
                     "-filter_complex", fc,
                     "-map", "[vout]", "-map", "0:a:0?",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
                     "-c:a", "copy", "-movflags", "+faststart", str(tmp),
                 ]
             )
@@ -775,7 +775,7 @@ def reburn_subtitles_on_video(
                     ffmpeg_path(), "-y", "-i", str(src_video),
                     "-vf", ass_filter,
                     "-map", "0:v:0", "-map", "0:a:0?",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
                     "-c:a", "copy", "-movflags", "+faststart", str(tmp),
                 ]
             )
@@ -828,8 +828,8 @@ def burn_master(
             if _build_intro_card_clip(intro_cover_path, intro_mp4, width, height, dur=1.6):
                 intro_offset = probe_duration(intro_mp4) or 1.6
 
-        # Unified Cinema Color Match + ARRI-style subtle fine film grain (reduces AI plastic sheen) + micro-sharpen
-        cinema_grade = "eq=contrast=1.04:saturation=1.06:gamma=0.99,unsharp=5:5:0.35:5:5:0.0,noise=alls=3:allf=t"
+        # Unified Cinema Color Match + micro-sharpen (fast on VPS CPU; avoids slow software temporal grain)
+        cinema_grade = "eq=contrast=1.04:saturation=1.06:gamma=0.99,unsharp=5:5:0.35:5:5:0.0"
 
         for index, clip in enumerate(clips):
             out = work / f"{index + 1:02d}.mp4"
@@ -990,7 +990,7 @@ def burn_master(
                     ffmpeg_path(), "-y", "-i", str(merged), "-i", str(watermark_path),
                     "-filter_complex", fc,
                     "-map", "[vout]", "-map", "0:a:0?",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
                     *audio_out_args, "-movflags", "+faststart", str(destination),
                 ]
             )
@@ -1004,7 +1004,7 @@ def burn_master(
                     ffmpeg_path(), "-y", "-i", str(merged), "-i", str(watermark_path),
                     "-filter_complex", fc,
                     "-map", "[vout]", "-map", "0:a:0?",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
                     *audio_out_args, "-movflags", "+faststart", str(destination),
                 ]
             )
@@ -1014,7 +1014,7 @@ def burn_master(
                     ffmpeg_path(), "-y", "-i", str(merged),
                     "-vf", ass_filter,
                     "-map", "0:v:0", "-map", "0:a:0?",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
                     *audio_out_args, "-movflags", "+faststart", str(destination),
                 ]
             )

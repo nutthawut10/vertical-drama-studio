@@ -1764,3 +1764,48 @@ document.addEventListener("submit", (ev) => {
     window.__actionProgTimer = setInterval(tick, 1000);
   }
 });
+
+/* Poll VPS background task status (reassemble / audio / etc.) so banner persists across page reloads */
+(function () {
+  const progCard = document.getElementById("progress-card");
+  const epId = progCard && progCard.dataset ? progCard.dataset.episode : "";
+  if (!epId) return;
+  const banner = document.getElementById("action-progress-banner");
+  const label = document.getElementById("action-prog-label");
+  const timer = document.getElementById("action-prog-timer");
+  const fill = document.getElementById("action-prog-fill");
+  if (!banner || !label || !timer || !fill) return;
+  let wasRunning = false;
+  const fmt = (sec) => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+  const poll = async () => {
+    try {
+      const r = await fetch(`/studio/episodes/${epId}/bg-status`, { credentials: "same-origin" });
+      if (!r.ok) return;
+      const d = await r.json();
+      if (!d || d.state === "idle") return;
+      banner.hidden = false;
+      label.textContent = d.label || "กำลังทำงานพื้นหลัง...";
+      timer.textContent = fmt(Number(d.elapsed_s || 0));
+      fill.style.width = Math.max(8, Math.min(100, Number(d.progress || 15))) + "%";
+      if (d.state === "running") {
+        wasRunning = true;
+        banner.style.background = "rgba(37,99,235,0.08)";
+        banner.style.borderColor = "rgba(37,99,235,0.28)";
+        setTimeout(poll, 2500);
+      } else if (d.state === "done") {
+        banner.style.background = "rgba(16,185,129,0.10)";
+        banner.style.borderColor = "rgba(16,185,129,0.35)";
+        if (d.message) label.textContent = `${d.label} — ${d.message}`;
+        if (wasRunning) {
+          wasRunning = false;
+          setTimeout(() => window.location.reload(), 1200);
+        }
+      } else if (d.state === "error") {
+        banner.style.background = "rgba(239,68,68,0.10)";
+        banner.style.borderColor = "rgba(239,68,68,0.35)";
+        label.textContent = `${d.label}${d.message ? ": " + d.message : ""}`;
+      }
+    } catch (_) {}
+  };
+  poll();
+})();
