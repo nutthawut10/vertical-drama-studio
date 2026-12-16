@@ -937,6 +937,8 @@ def queue_delete_job(request: Request, job_id: int, csrf: str = Form("")):
 
 @router.post("/queue/jobs/bulk-delete")
 def queue_bulk_delete(request: Request, job_ids: str = Form(""), csrf: str = Form("")):
+    import time
+    from sqlalchemy.exc import OperationalError
     from app.main import check_csrf, current_user, db_session, flash, go_login
     from app.models import Episode, SeriesProject
 
@@ -946,29 +948,45 @@ def queue_bulk_delete(request: Request, job_ids: str = Form(""), csrf: str = For
         user = current_user(request, db)
         if user is None:
             return go_login()
-        parsed = []
-        for part in (job_ids or "").split(","):
-            s = part.strip()
-            if s.isdigit():
-                parsed.append(int(s))
+        parsed = sorted({int(part.strip()) for part in (job_ids or "").split(",") if part.strip().isdigit()})
         if not parsed:
             flash(request, "กรุณาเลือกรายการที่ต้องการลบก่อน", "warn")
             return RedirectResponse("/queue", status_code=303)
-        rows = (
-            db.query(RenderJob)
-            .join(Episode)
-            .join(SeriesProject)
-            .filter(SeriesProject.user_id == user.id, RenderJob.id.in_(parsed))
-            .all()
-        )
-        ep_to_cancel = {r.episode_id for r in rows if r.completed_at is None and r.current_step not in ("ready", "failed", "cancelled")}
-        for eid in ep_to_cancel:
-            cancel_episode_jobs(db, eid)
         deleted = 0
-        for r in rows:
-            db.delete(r)
-            deleted += 1
-        db.commit()
+        for attempt in range(4):
+            try:
+                rows = (
+                    db.query(RenderJob)
+                    .join(Episode)
+                    .join(SeriesProject)
+                    .filter(SeriesProject.user_id == user.id, RenderJob.id.in_(parsed))
+                    .order_by(RenderJob.id.asc())
+                    .all()
+                )
+                if not rows:
+                    deleted = 0
+                    break
+                target_ids = [r.id for r in rows]
+                ep_to_cancel = sorted(
+                    {r.episode_id for r in rows if r.completed_at is None and r.current_step not in ("ready", "failed", "cancelled")}
+                )
+                for eid in ep_to_cancel:
+                    cancel_episode_jobs(db, eid)
+                deleted = (
+                    db.query(RenderJob)
+                    .filter(RenderJob.id.in_(target_ids))
+                    .delete(synchronize_session=False)
+                )
+                db.commit()
+                break
+            except OperationalError as exc:
+                db.rollback()
+                if "1213" in str(exc) or "deadlock" in str(exc).lower():
+                    if attempt < 3:
+                        time.sleep(0.15 * (attempt + 1))
+                        continue
+                flash(request, "ฐานข้อมูลกำลังยุ่ง (Deadlock) กรุณากดลบอีกครั้งครับ", "warn")
+                return RedirectResponse("/queue", status_code=303)
         flash(request, f"ลบรายการที่เลือกแล้ว {deleted} รายการ", "ok")
         return RedirectResponse("/queue", status_code=303)
     finally:
