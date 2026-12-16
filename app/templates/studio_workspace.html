@@ -174,6 +174,11 @@
       {% endif %}
     </div>
     <div class="row" style="gap:6px;flex-wrap:wrap">
+      {% set final_dl_rel = videos.get("9:16") or videos.get("16:9") or videos.get("4:5") %}
+      {% set final_dl_tag = "9x16" if videos.get("9:16") else ("16x9" if videos.get("16:9") else "4x5") %}
+      {% if final_dl_rel %}
+      <a class="btn-ios-primary btn-small" href="/media/{{ final_dl_rel }}{{ vq }}" download="ep{{ episode.episode_number }}_final_{{ final_dl_tag }}.mp4" title="{{ L('Download final rendered video for this episode', 'ดาวน์โหลดวิดีโอตัวเต็ม (Final Video) ของตอนนี้') }}">{{ L('Download Final', 'ดาวน์โหลด Final') }}</a>
+      {% endif %}
       {% if cnt.clips > 0 %}
       <form method="post" action="/studio/episodes/{{ episode.id }}/reassemble" style="margin:0" data-prog-action="กำลังประกอบวิดีโอใหม่ (Full HD 1080p + ซับ + โลโก้)..." data-prog-est="15">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -457,10 +462,10 @@
       <a class="aspect-btn" href="/studio/episodes/{{ episode.id }}/subtitles.ass" download title="{{ L('Download Prompt Font ASS Subtitle', 'ดาวน์โหลดซับฟอนต์ Prompt .ass') }}">.ass</a>
     </div>
     {% if videos.get("9:16") or videos.get("4:5") or videos.get("16:9") %}
-    <div class="row mt-8" style="justify-content:center" aria-label="Downloads">
-      {% if videos.get("9:16") %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos.get('9:16') }}{{ vq }}" download>9:16</a>{% endif %}
-      {% if videos.get("4:5") %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos.get('4:5') }}{{ vq }}" download>4:5</a>{% endif %}
-      {% if videos.get("16:9") %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos.get('16:9') }}{{ vq }}" download>16:9</a>{% endif %}
+    <div class="row mt-8" style="justify-content:center;flex-wrap:wrap;gap:6px" aria-label="Final Video Downloads">
+      {% if videos.get("9:16") %}<a class="btn-ios-primary btn-small" href="/media/{{ videos.get('9:16') }}{{ vq }}" download="ep{{ episode.episode_number }}_final_9x16.mp4" title="{{ L('Download Final Video 9:16', 'ดาวน์โหลดวิดีโอ Final 9:16') }}">{{ L('Download Final 9:16', 'ดาวน์โหลด Final 9:16') }}</a>{% endif %}
+      {% if videos.get("4:5") %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos.get('4:5') }}{{ vq }}" download="ep{{ episode.episode_number }}_final_4x5.mp4" title="{{ L('Download Final Video 4:5', 'ดาวน์โหลดวิดีโอ Final 4:5') }}">{{ L('Final 4:5', 'ดาวน์โหลด 4:5') }}</a>{% endif %}
+      {% if videos.get("16:9") %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos.get('16:9') }}{{ vq }}" download="ep{{ episode.episode_number }}_final_16x9.mp4" title="{{ L('Download Final Video 16:9', 'ดาวน์โหลดวิดีโอ Final 16:9') }}">{{ L('Final 16:9', 'ดาวน์โหลด 16:9') }}</a>{% endif %}
     </div>
     {% endif %}
   </section>
