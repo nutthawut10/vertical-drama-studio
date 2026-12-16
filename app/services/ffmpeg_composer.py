@@ -223,25 +223,14 @@ def _wrap_subtitle_2lines(text: str, max_chars_per_line: int = 22) -> str:
             mid = idx + 1
             break
 
-    # Prefer pythainlp word boundaries (with custom drama dict) so Thai words never split mid-word
+    # Prefer phrase-aware Thai word boundaries (with custom drama dict) so lines break naturally
     split_at = None
     try:
-        from app.services.subtitle_style import thai_word_tokenize
+        from app.services.subtitle_style import best_thai_phrase_split
 
-        tokens = thai_word_tokenize(s)
-        pos = 0
-        best_pos = None
-        best_dist = 10**9
-        for tok in tokens[:-1]:
-            pos += len(tok)
-            if pos < 4 or pos > len(s) - 3:
-                continue
-            d = abs(pos - mid)
-            if d < best_dist:
-                best_dist = d
-                best_pos = pos
-        if best_pos is not None and best_dist <= max(12, len(s) // 3):
-            split_at = best_pos
+        cand = best_thai_phrase_split(s, mid, min_head_vis=5, min_tail_vis=4)
+        if cand is not None and abs(cand - mid) <= max(14, len(s) // 2):
+            split_at = cand
     except Exception:
         pass
 
@@ -428,14 +417,14 @@ def _ass_for(
         shadow_w = 0.0 if st.get("box") else 1.2
     # Scale font size, stroke, and margins proportionally to PlayResY (bold mobile-first ReelShort sizing: ~87px on 1080x1920!)
     res_scale = max(0.75, float(height) / 1280.0) if height >= width else max(0.75, float(height) / 720.0)
-    base_fs = max(56, int(st.get("font_size") or 58))
-    font_size = max(44, int(round(base_fs * res_scale)))
+    base_fs = max(50, int(st.get("font_size") or 54))
+    font_size = max(44, min(78, int(round(base_fs * res_scale)))) if height >= width else max(44, int(round(base_fs * res_scale)))
     outline_w = round(max(3.8, outline_w) * res_scale, 1)
     shadow_w = round(max(1.4, shadow_w) * res_scale, 1) if not st.get("box") else 0.0
-    margin_lr = max(56, int(round(width * 0.068)))
+    margin_lr = max(56, int(round(width * 0.064)))
     scaled_margin_v = max(60, int(round(bottom_margin * res_scale))) if bottom_margin < 260 else bottom_margin
     hide_speaker = bool(st.get("hide_speaker", True))
-    max_cpl = 21 if height >= width else 36
+    max_cpl = 22 if height >= width else 38
     events = []
     for start, end, text in lines:
         cleaned = clean_subtitle_text(text, hide_speaker=hide_speaker)
@@ -633,8 +622,8 @@ def _align_scene_cues(
     speech_spans = detect_speech_segments(
         audio_path,
         detect_dur,
-        noise_db=-32.0 if is_clean_voice else -34.0,
-        min_silence_sec=0.20 if is_clean_voice else 0.28,
+        noise_db=-40.0 if is_clean_voice else -36.0,
+        min_silence_sec=0.38 if is_clean_voice else 0.35,
     )
     audio_synced = bool(speech_spans)
     if not speech_spans:
@@ -684,13 +673,25 @@ def _align_scene_cues(
         # Keep cue cleanly bounded and readable
         if local_end < local_start + 0.45:
             local_end = min(dur, local_start + 0.45)
-        abs_start = scene_offset + max(0.0, local_start - 0.05)
-        abs_end = scene_offset + min(dur, local_end + 0.08)
+        abs_start = scene_offset + max(0.0, local_start - 0.06)
+        abs_end = scene_offset + min(dur, local_end + 0.12)
         if cues and abs_start < cues[-1][1]:
             abs_start = cues[-1][1]
-        if abs_end <= abs_start + 0.25:
-            abs_end = min(scene_offset + dur, abs_start + 0.45)
+        if abs_end <= abs_start + 0.40:
+            abs_end = min(scene_offset + dur, abs_start + 0.80)
         cues.append((round(abs_start, 3), round(abs_end, 3), chunk))
+
+    # Production-class reading-time & linger pass: never let cues flash off in < 1.3s when gap space exists
+    scene_end = scene_offset + dur
+    for idx in range(len(cues)):
+        st_t, en_t, txt = cues[idx]
+        next_limit = (cues[idx + 1][0] - 0.03) if idx + 1 < len(cues) else (scene_end - 0.04)
+        vis_chars = max(1, len(txt.replace(" ", "")))
+        min_read = max(1.35, min(3.4, vis_chars / 11.5))
+        desired_end = max(en_t + 0.45, st_t + min_read)
+        new_end = min(next_limit, desired_end)
+        if new_end > en_t:
+            cues[idx] = (st_t, round(new_end, 3), txt)
     return cues, audio_synced
 
 
@@ -965,7 +966,7 @@ def burn_master(
         st["font_family"] = str(st.get("font_family") or "Prompt").strip() or "Prompt"
         hide_speaker = bool(st.get("hide_speaker", True))
         sub_enabled = bool(st.get("enabled", True))
-        max_cpl = 21 if height >= width else 36
+        max_cpl = 22 if height >= width else 38
         cursor = intro_offset
         cues: list[tuple[float, float, str]] = []
         audio_synced_scenes = 0

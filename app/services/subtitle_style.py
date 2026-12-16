@@ -212,8 +212,46 @@ _CUSTOM_THAI_WORDS = (
     "พันล้าน",
     "เซ็นซะ",
     "หุบปาก",
+    "แขกผู้ใหญ่",
+    "โอนสิทธิ์",
+    "งานหมั้น",
+    "หน้าตา",
+    "ซีดเซียว",
+    "ผู้หญิง",
+    "โดยชอบธรรม",
+    "ความรัก",
+    "ความลับ",
+    "เพื่อนรัก",
+    "น่าเบื่อ",
+    "น่าประทับใจ",
+    "ตระกูลฉัน",
+    "ทางผ่าน",
+    "ฝันร้าย",
+    "วิญญาณ",
+    "คำสาบาน",
+    "ห้องบอลรูม",
+    "พิธีเซ็นสัญญา",
+    "ฤกษ์มงคล",
+    "เอกสาร",
+    "สารเลว",
+    "สำนึก",
+    "หรือเปล่า",
+    "เป็นอะไร",
+    "ไร้เดียงสา",
+    "วินาทีสุดท้าย",
+    "เพ้อเจ้อ",
 )
 _THAI_DICT_TRIE = None
+_GOOD_SPLIT_BEFORE = frozenset({
+    "แต่", "เพราะ", "หรือ", "และ", "ถ้า", "แล้ว", "ส่วน", "เมื่อ", "เพื่อ", "ว่า", "ก็",
+    "ฉัน", "คุณ", "ผม", "เธอ", "เขา", "เรา", "มัน", "ไม่", "จน", "โดย", "ช่าง", "คิด",
+    "รีบ", "ลง", "ไป", "จะ", "ต้อง", "ให้", "กับ", "ใน", "ที่", "จาก", "ถึง",
+})
+_DANGLING_TAIL_TOKENS = frozenset({
+    "ของ", "ใน", "ที่", "เป็น", "อย่าง", "คน", "การ", "ความ", "งาน", "แขก", "โอน",
+    "ผู้", "จะ", "ได้", "มา", "ไป", "ให้", "กับ", "และ", "หรือ", "แต่", "ว่า", "ก็",
+    "ช่าง", "เธอ", "ฉัน", "คุณ", "ผม", "เรา", "มัน", "ยัง", "ไม่", "อัน",
+})
 
 
 def thai_word_tokenize(text: str) -> list[str]:
@@ -232,6 +270,52 @@ def thai_word_tokenize(text: str) -> list[str]:
     if _THAI_DICT_TRIE:
         return _th_tok(text, engine="newmm", custom_dict=_THAI_DICT_TRIE)
     return _th_tok(text, engine="newmm")
+
+
+def best_thai_phrase_split(
+    text: str,
+    target_pos: int,
+    *,
+    min_head_vis: int = 5,
+    min_tail_vis: int = 4,
+    max_head_vis: int | None = None,
+) -> int | None:
+    """Pick the most natural Thai phrase boundary near target_pos (preferring spaces/clauses, avoiding dangling prepositions)."""
+    comb = frozenset("\u0e31\u0e34\u0e35\u0e36\u0e37\u0e38\u0e39\u0e3a\u0e47\u0e48\u0e49\u0e4a\u0e4b\u0e4c\u0e4d\u0e4e")
+
+    def _vlen(s: str) -> int:
+        return sum(1 for ch in s if ch not in comb)
+
+    toks = thai_word_tokenize(text)
+    if len(toks) < 2:
+        return None
+    pos = 0
+    best_p: int | None = None
+    best_score = 10**9
+    for idx in range(len(toks) - 1):
+        tk = toks[idx]
+        nxt = toks[idx + 1]
+        pos += len(tk)
+        head_v = _vlen(text[:pos])
+        tail_v = _vlen(text[pos:])
+        if head_v < min_head_vis or tail_v < min_tail_vis:
+            continue
+        if max_head_vis is not None and head_v > max_head_vis:
+            continue
+        score = float(abs(pos - target_pos))
+        # Strong bonus for natural space or punctuation boundary
+        if tk.isspace() or tk.endswith((" ", ",", "…", ".", "!", "?")) or nxt.isspace():
+            score -= 16.0
+        # Bonus for splitting right before a clause/pronoun starter
+        if nxt.strip() in _GOOD_SPLIT_BEFORE:
+            score -= 8.0
+        # Strong penalty for leaving a dangling preposition/modifier at the end of a line/cue
+        if tk.strip() in _DANGLING_TAIL_TOKENS:
+            score += 14.0
+        if score < best_score:
+            best_score = score
+            best_p = pos
+    return best_p
 
 
 def segment_dialogue_into_cues(
@@ -274,18 +358,13 @@ def segment_dialogue_into_cues(
                     break
             cut = None
             try:
-                toks = thai_word_tokenize(rem)
-                pos, best_p, best_d = 0, None, 10**9
-                for tk in toks[:-1]:
-                    pos += len(tk)
-                    if _vlen(rem[:pos]) < 6 or _vlen(rem[pos:]) < 4:
-                        continue
-                    if _vlen(rem[:pos]) <= max_cue_vis:
-                        d = abs(pos - target)
-                        if d < best_d:
-                            best_d, best_p = d, pos
-                if best_p is not None:
-                    cut = best_p
+                cut = best_thai_phrase_split(
+                    rem,
+                    target,
+                    min_head_vis=6,
+                    min_tail_vis=4,
+                    max_head_vis=max_cue_vis,
+                )
             except Exception:
                 pass
             if cut is None:
