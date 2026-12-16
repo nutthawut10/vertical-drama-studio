@@ -938,10 +938,10 @@ def mix_scene_soundscape(
         else:
             mix_labels.append("[vo_raw]")
 
-    # Stem 2: Continuous Stereo Ambience Bed (gently sidechain-ducked under voice so pauses breathe naturally!)
+    # Stem 2: Continuous Stereo Ambience Bed (gentle 60ms micro-fades so ambience flows smoothly across same-location cuts!)
     if idx_amb is not None:
-        amb_in_d = min(0.45, target_dur * 0.25)
-        amb_out_d = min(0.85, target_dur * 0.40)
+        amb_in_d = min(0.06, target_dur * 0.05)
+        amb_out_d = min(0.08, target_dur * 0.08)
         amb_fade_out = max(0.0, target_dur - amb_out_d)
         fc_parts.append(
             f"[{idx_amb}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
@@ -983,13 +983,13 @@ def mix_scene_soundscape(
         mix_labels.append(f"[{lbl}]")
 
     if len(mix_labels) == 1:
-        fc_parts.append(f"{mix_labels[0]}loudnorm=I=-14:TP=-1.5:LRA=9,alimiter=limit=0.95[aout]")
+        fc_parts.append(f"{mix_labels[0]}alimiter=limit=0.95[aout]")
     else:
-        # FFmpeg 4.4.2-compatible unity-gain mix + Broadcast -14 LUFS loudness mastering on every scene clip!
+        # FFmpeg 4.4.2-compatible unity-gain mix (preserve natural whisper-to-scream dynamics; single loudnorm runs in final master!)
         n_in = len(mix_labels)
         fc_parts.append(
             f"{''.join(mix_labels)}amix=inputs={n_in}:duration=first:dropout_transition=0,"
-            f"volume={n_in:.1f},loudnorm=I=-14:TP=-1.5:LRA=9,alimiter=limit=0.95[aout]"
+            f"volume={n_in:.1f},alimiter=limit=0.95[aout]"
         )
 
     tmp = destination.with_suffix(".scape.tmp.mp4")

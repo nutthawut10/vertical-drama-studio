@@ -340,49 +340,148 @@ def _build_intro_card_clip(cover_img: Path, dst_mp4: Path, width: int, height: i
         return False
 
 
-def _build_outro_card_clip(hook_text: str, dst_mp4: Path, width: int, height: int, dur: float = 2.0) -> bool:
-    """Render a 2.0s Obsidian-Gold Cliffhanger Outro Card using bundled Prompt-Bold font."""
+def _build_cold_open_badge_png(episode_number: int, width: int, height: int, dst_png: Path) -> bool:
+    """Render a sleek 1.8s transparent-background EP.XX corner badge PNG for Cold-Open."""
     try:
-        from PIL import Image, ImageDraw, ImageFont
+        from PIL import Image, ImageDraw
+        from app.services.cover_generator import _load_font
+
+        canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(canvas)
+        is_wide = width > height
+        f_ep = _load_font(max(24, int(width * (0.036 if not is_wide else 0.024))), "bold")
+        label = f"EP.{int(episode_number):02d}"
+        tw = int(draw.textlength(label, font=f_ep))
+        th = max(28, int(width * (0.040 if not is_wide else 0.026)))
+        pad_x = max(18, int(width * 0.022))
+        pad_y = max(10, int(height * 0.008))
+        bx0 = max(32, int(width * 0.038))
+        by0 = max(44, int(height * 0.042))
+        bx1 = bx0 + tw + pad_x * 2
+        by1 = by0 + th + pad_y * 2
+        draw.rounded_rectangle([bx0, by0, bx1, by1], radius=14, fill=(10, 12, 20, 210), outline=(218, 170, 82, 235), width=2)
+        draw.text((bx0 + pad_x, by0 + pad_y - 2), label, font=f_ep, fill=(252, 224, 146, 255))
+        canvas.save(dst_png, format="PNG")
+        return dst_png.is_file() and dst_png.stat().st_size > 500
+    except Exception:
+        return False
+
+
+def _is_major_transition(prev_loc: str, curr_loc: str) -> bool:
+    """Detect major location or time-jump transitions between consecutive scenes."""
+    p = (prev_loc or "").lower().strip()
+    c = (curr_loc or "").lower().strip()
+    if not p or not c:
+        return False
+    jump_markers = (
+        "3 ปี", "ย้อน", "flashback", "years earlier", "three years", "next morning",
+        "วันรุ่งขึ้น", "คืนนั้น", "ต่อมา", "hospital", "ballroom", "penthouse",
+        "pool", "tarmac", "war room", "study", "rooftop", "mansion", "villa",
+    )
+    for m in jump_markers:
+        if (m in c) != (m in p):
+            return True
+    p_words = {w for w in p.replace(",", " ").replace(".", " ").split() if len(w) > 3}
+    c_words = {w for w in c.replace(",", " ").replace(".", " ").split() if len(w) > 3}
+    if p_words and c_words:
+        overlap = len(p_words & c_words) / max(1, min(len(p_words), len(c_words)))
+        if overlap < 0.15:
+            return True
+    return False
+
+
+def _build_outro_card_clip(
+    hook_text: str,
+    dst_mp4: Path,
+    width: int,
+    height: int,
+    dur: float = 2.0,
+    last_frame_src: Path | None = None,
+) -> bool:
+    """Render a 2.0s Dynamic Cliffhanger Outro Card (blurred/darkened last frame + subtle zoom + next-episode hook)."""
+    try:
+        from PIL import Image, ImageDraw
         from app.services.cover_generator import _load_font, _wrap_prompt_text
 
-        img = Image.new("RGB", (width, height), (9, 11, 18))
-        draw = ImageDraw.Draw(img)
-        # Subtle gold hairline frame
-        draw.rectangle([22, 22, width - 23, height - 23], outline=(218, 170, 82), width=2)
         is_wide = width > height
+        # Render transparent typography overlay first
+        overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        draw.rectangle([22, 22, width - 23, height - 23], outline=(218, 170, 82, 210), width=2)
         f_head = _load_font(int(width * (0.068 if not is_wide else 0.046)), "bold")
         f_sub = _load_font(int(width * (0.036 if not is_wide else 0.024)), "semibold")
         f_brand = _load_font(int(width * (0.026 if not is_wide else 0.017)), "regular")
 
         head = "ติดตามตอนต่อไป..."
         hw = draw.textlength(head, font=f_head)
-        cy = int(height * 0.42)
-        draw.text(((width - hw) / 2, cy), head, font=f_head, fill=(252, 224, 146))
-        # Gold accent bar
+        cy = int(height * 0.40)
+        draw.text(((width - hw) / 2 + 2, cy + 3), head, font=f_head, fill=(0, 0, 0, 210))
+        draw.text(((width - hw) / 2, cy), head, font=f_head, fill=(252, 224, 146, 255))
         bar_w = int(width * 0.18)
-        draw.rounded_rectangle(
-            [(width - bar_w) / 2, cy + int(width * (0.09 if not is_wide else 0.06)), (width + bar_w) / 2, cy + int(width * (0.09 if not is_wide else 0.06)) + 5],
-            radius=3,
-            fill=(218, 170, 82),
-        )
+        bar_y = cy + int(width * (0.09 if not is_wide else 0.06))
+        draw.rounded_rectangle([(width - bar_w) / 2, bar_y, (width + bar_w) / 2, bar_y + 5], radius=3, fill=(218, 170, 82, 255))
         if hook_text:
             lines = _wrap_prompt_text(draw, hook_text, f_sub, int(width * 0.80), max_lines=2)
             ly = cy + int(width * (0.12 if not is_wide else 0.08))
             for ln in lines:
                 lw = draw.textlength(ln, font=f_sub)
-                draw.text(((width - lw) / 2, ly), ln, font=f_sub, fill=(226, 232, 240))
+                draw.text(((width - lw) / 2 + 1, ly + 2), ln, font=f_sub, fill=(0, 0, 0, 200))
+                draw.text(((width - lw) / 2, ly), ln, font=f_sub, fill=(241, 245, 249, 255))
                 ly += int(width * (0.052 if not is_wide else 0.034))
         brand = "DRAMA STUDIO · REBORN EMPIRE"
         bw = draw.textlength(brand, font=f_brand)
-        draw.text(((width - bw) / 2, int(height * 0.86)), brand, font=f_brand, fill=(148, 163, 184))
+        draw.text(((width - bw) / 2, int(height * 0.86)), brand, font=f_brand, fill=(203, 213, 225, 220))
 
+        # Try dynamic blurred/darkened last frame + subtle zoom
+        last_frame_png = dst_mp4.with_suffix(".lastframe.png")
+        overlay_png = dst_mp4.with_suffix(".outro_ov.png")
+        overlay.save(overlay_png, format="PNG")
+        if last_frame_src is not None and last_frame_src.is_file():
+            try:
+                _run([
+                    ffmpeg_path(), "-y", "-sseof", "-0.15", "-i", str(last_frame_src),
+                    "-frames:v", "1", str(last_frame_png),
+                ])
+            except Exception:
+                last_frame_png.unlink(missing_ok=True)
+
+        if last_frame_png.is_file() and last_frame_png.stat().st_size > 1000:
+            frames_n = max(30, int(round(dur * 30)))
+            fade_out_st = max(0.2, dur - 0.35)
+            fc = (
+                f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+                f"boxblur=18:4,eq=brightness=-0.22:saturation=0.72,"
+                f"zoompan=z='min(zoom+0.0014,1.08)':d={frames_n}:s={width}x{height}:fps=30[bg];"
+                f"[bg][1:v]overlay=0:0,fade=t=in:st=0:d=0.25,fade=t=out:st={fade_out_st:.2f}:d=0.35,setsar=1[vout]"
+            )
+            _run([
+                ffmpeg_path(), "-y",
+                "-i", str(last_frame_png),
+                "-loop", "1", "-t", f"{dur:.2f}", "-i", str(overlay_png),
+                "-f", "lavfi", "-t", f"{dur:.2f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                "-filter_complex", fc,
+                "-map", "[vout]", "-map", "2:a:0",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
+                "-t", f"{dur:.2f}", str(dst_mp4),
+            ])
+            last_frame_png.unlink(missing_ok=True)
+            overlay_png.unlink(missing_ok=True)
+            if dst_mp4.is_file() and dst_mp4.stat().st_size > 2000:
+                return True
+
+        # Fallback to obsidian-gold card
+        bg = Image.new("RGBA", (width, height), (9, 11, 18, 255))
+        comp = Image.alpha_composite(bg, overlay).convert("RGB")
         tmp_png = dst_mp4.with_suffix(".outro.png")
-        img.save(tmp_png, format="PNG")
+        comp.save(tmp_png, format="PNG")
         ok = _build_intro_card_clip(tmp_png, dst_mp4, width, height, dur=dur)
         tmp_png.unlink(missing_ok=True)
+        overlay_png.unlink(missing_ok=True)
+        last_frame_png.unlink(missing_ok=True)
         return ok
     except Exception:
+        return False
         return False
 
 
@@ -692,7 +791,18 @@ def _align_scene_cues(
         new_end = min(next_limit, desired_end)
         if new_end > en_t:
             cues[idx] = (st_t, round(new_end, 3), txt)
-    return cues, audio_synced
+
+    # Merge <0.85s single-word/short flash cues into adjacent cue when gap/length permits
+    merged_cues: list[tuple[float, float, str]] = []
+    for st_t, en_t, txt in cues:
+        dur_c = en_t - st_t
+        if merged_cues and dur_c < 0.85 and len(txt.replace(" ", "")) <= 14:
+            p_st, p_en, p_txt = merged_cues[-1]
+            if (st_t - p_en) <= 0.45 and len((p_txt + " " + txt).replace(" ", "")) <= max_chars_per_line * 2 + 4:
+                merged_cues[-1] = (p_st, en_t, f"{p_txt} {txt}".strip())
+                continue
+        merged_cues.append((st_t, en_t, txt))
+    return merged_cues, audio_synced
 
 
 def auto_generate_episode_subtitles(
@@ -795,12 +905,12 @@ def reburn_subtitles_on_video(
         if has_wm:
             width, height = probe_dimensions(src_video)
             wm_src = _prepare_trimmed_watermark(watermark_path, destination.parent)
-            wm_w = max(360, int(round(width * (0.40 if height >= width else 0.26))))
+            wm_w = max(240, int(round(width * (0.26 if height >= width else 0.18))))
             wm_px = max(32, int(round(width * 0.032)))
-            wm_py = max(34, int(round(height * 0.024)))
+            wm_py = max(44, int(round(height * 0.042)))
             fc = (
                 f"[0:v]{ass_filter}[vsub];"
-                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.96[wm];"
+                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.82[wm];"
                 f"[vsub][wm]overlay=W-w-{wm_px}:{wm_py}[vout]"
             )
             _run(
@@ -808,7 +918,8 @@ def reburn_subtitles_on_video(
                     ffmpeg_path(), "-y", "-i", str(src_video), "-i", str(wm_src),
                     "-filter_complex", fc,
                     "-map", "[vout]", "-map", "0:a:0?",
-                    "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-maxrate", "6000k", "-bufsize", "12000k",
+                    "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                     "-c:a", "copy", "-movflags", "+faststart", str(tmp),
                 ]
             )
@@ -818,7 +929,8 @@ def reburn_subtitles_on_video(
                     ffmpeg_path(), "-y", "-i", str(src_video),
                     "-vf", ass_filter,
                     "-map", "0:v:0", "-map", "0:a:0?",
-                    "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-maxrate", "6000k", "-bufsize", "12000k",
+                    "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                     "-c:a", "copy", "-movflags", "+faststart", str(tmp),
                 ]
             )
@@ -850,6 +962,10 @@ def burn_master(
     intro_cover_path: Path | None = None,
     outro_hook: str = "",
     voice_paths: list[Path | None] | None = None,
+    cold_open: bool = False,
+    episode_number: int = 1,
+    scene_locations: list[str] | None = None,
+    skip_loudnorm: bool = False,
 ) -> None:
     from app.services.subtitle_style import DEFAULT_STYLE, clean_subtitle_text
 
@@ -865,16 +981,22 @@ def burn_master(
         real_durations: list[float] = []
         width, height = size
 
-        # Optional 1.6s Cinema Intro Card from Episode Highlight Cover
+        # Cold-Open (starts directly on Scene 1 with 1.8s EP.XX badge) OR 1.6s Cinema Intro Card
         intro_offset = 0.0
         intro_mp4 = work / "00_intro.mp4"
-        if intro_cover_path is not None and intro_cover_path.is_file():
+        cold_badge_png = work / "00_ep_badge.png"
+        has_cold_badge = False
+        if cold_open:
+            has_cold_badge = _build_cold_open_badge_png(episode_number, width, height, cold_badge_png)
+        elif intro_cover_path is not None and intro_cover_path.is_file():
             if _build_intro_card_clip(intro_cover_path, intro_mp4, width, height, dur=1.6):
                 intro_offset = probe_duration(intro_mp4) or 1.6
 
         # Unified Cinema Color Match + micro-sharpen (fast on VPS CPU; avoids slow software temporal grain)
         cinema_grade = "eq=contrast=1.04:saturation=1.06:gamma=0.99,unsharp=5:5:0.35:5:5:0.0"
 
+        v_list_pre = voice_paths if voice_paths is not None else [None] * len(clips)
+        locs = scene_locations or [""] * len(clips)
         for index, clip in enumerate(clips):
             out = work / f"{index + 1:02d}.mp4"
             info = _probe_video_stream(clip)
@@ -883,16 +1005,40 @@ def burn_master(
             if src_w == 0 and src_h == 0:
                 audio_ok = has_audio(clip)
                 src_w, src_h = probe_dimensions(clip)
+            raw_dur = probe_duration(clip)
+            vp_curr = v_list_pre[index] if index < len(v_list_pre) else None
+            v_dur = probe_duration(vp_curr) if (vp_curr is not None and vp_curr.is_file()) else 0.0
+            # Trim trailing dead-air to 0.18s max tail pad after voice ends
+            trim_dur = raw_dur
+            if v_dur > 0.35 and raw_dur > v_dur + 0.22:
+                trim_dur = max(0.8, v_dur + 0.18)
+            need_trim = trim_dur > 0.3 and raw_dur > 0.3 and (raw_dur - trim_dur) > 0.04
+            dip_in = index > 0 and _is_major_transition(locs[index - 1] if index - 1 < len(locs) else "", locs[index] if index < len(locs) else "")
+            dip_out = (index + 1 < len(clips)) and _is_major_transition(locs[index] if index < len(locs) else "", locs[index + 1] if index + 1 < len(locs) else "")
+
             can_stream_copy = (
                 src_w == width
                 and src_h == height
                 and info["codec_name"] == "h264"
                 and info["pix_fmt"] == "yuv420p"
                 and info["audio_codec"] == "aac"
+                and not need_trim
+                and not dip_in
+                and not dip_out
             )
+            if can_stream_copy and not audio_ok:
+                can_stream_copy = False
+
+            seg_dur = trim_dur if need_trim else (raw_dur if raw_dur > 0.3 else float(durations[index] if index < len(durations) else 4.0))
             if can_stream_copy:
-                # Fast path: clip already matches target resolution/codec/pix_fmt with AAC audio
-                _run([ffmpeg_path(), "-y", "-i", str(clip), "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", str(out)])
+                # Apply 20ms audio crossfade at cuts (fast audio-only re-encode, video copied)
+                af_xfade = f"afade=t=in:st=0:d=0.02,afade=t=out:st={max(0.05, seg_dur - 0.02):.3f}:d=0.02"
+                _run([
+                    ffmpeg_path(), "-y", "-i", str(clip),
+                    "-map", "0:v:0", "-map", "0:a:0",
+                    "-c:v", "copy", "-af", af_xfade, "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
+                    str(out),
+                ])
             else:
                 orient_mismatch = (
                     src_w > 0
@@ -901,15 +1047,20 @@ def burn_master(
                 )
                 args = [ffmpeg_path(), "-y", "-i", str(clip)]
                 if not audio_ok:
-                    # every segment must carry an audio track, otherwise the concat step drops/desyncs sound
                     args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
+                fade_filters: list[str] = []
+                if dip_in:
+                    fade_filters.append("fade=t=in:st=0:d=0.15")
+                if dip_out:
+                    fade_filters.append(f"fade=t=out:st={max(0.1, seg_dur - 0.15):.3f}:d=0.15")
+                fade_chain = ("," + ",".join(fade_filters)) if fade_filters else ""
+                af_xfade = f"afade=t=in:st=0:d=0.02,afade=t=out:st={max(0.05, seg_dur - 0.02):.3f}:d=0.02"
                 if orient_mismatch:
-                    # Dual-format safety: blurred cinema pillarbox/letterbox preserves full actor framing (never chops faces!)
                     fc_seg = (
                         f"[0:v]split[bg][fg];"
                         f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},boxblur=20:5,eq=brightness=-0.12[bgb];"
                         f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease[fgs];"
-                        f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2,fps=30,setsar=1,{cinema_grade}[vseg]"
+                        f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2,fps=30,setsar=1,{cinema_grade}{fade_chain}[vseg]"
                     )
                     args += [
                         "-filter_complex", fc_seg,
@@ -917,10 +1068,13 @@ def burn_master(
                     ]
                 else:
                     args += [
-                        "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,setsar=1,{cinema_grade}",
+                        "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,setsar=1,{cinema_grade}{fade_chain}",
                         "-map", "0:v:0", "-map", "0:a:0" if audio_ok else "1:a:0",
                     ]
+                if need_trim:
+                    args += ["-t", f"{trim_dur:.3f}"]
                 args += [
+                    "-af", af_xfade,
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
                 ]
@@ -933,11 +1087,21 @@ def burn_master(
             fallback = float(durations[index]) if index < len(durations) else 4.0
             real_durations.append(measured if measured > 0.3 else fallback)
 
-        # Optional 2.0s Cliffhanger Outro Card ("ติดตามตอนต่อไป...")
+        # Optional 2.0s Dynamic Cliffhanger Outro Card ("ติดตามตอนต่อไป...")
         outro_mp4 = work / "99_outro.mp4"
         has_outro = False
-        if outro_hook or intro_offset > 0:
-            has_outro = _build_outro_card_clip(outro_hook, outro_mp4, width, height, dur=2.0)
+        outro_dur = 0.0
+        if outro_hook or intro_offset > 0 or cold_open:
+            has_outro = _build_outro_card_clip(
+                outro_hook,
+                outro_mp4,
+                width,
+                height,
+                dur=2.0,
+                last_frame_src=scaled[-1] if scaled else None,
+            )
+            if has_outro:
+                outro_dur = probe_duration(outro_mp4) or 2.0
 
         concat_segments: list[Path] = []
         if intro_offset > 0:
@@ -1016,25 +1180,30 @@ def burn_master(
                 )
             except Exception:
                 pass
-        # Broadcast Audio Mastering (-14 LUFS streaming standard + warm vocal presence EQ)
-        # Broadcast cinema audio mastering: vocal presence + subtle spatial room warmth (aecho) + -14 LUFS loudnorm
+        # Broadcast Audio Mastering (-14 LUFS streaming standard + warm vocal presence EQ, natural LRA=7)
+        # When BGM is mixed immediately after, defer loudnorm to mix_bgm_ducking so there is only ONE loudnorm pass.
         master_af = (
             "highpass=f=70,"
             "equalizer=f=240:t=q:w=1.0:g=1.2,"
-            "equalizer=f=3400:t=q:w=1.2:g=1.8,"
-            "aecho=0.8:0.88:28:0.12,"
-            "loudnorm=I=-14:TP=-1.5:LRA=11"
+            "equalizer=f=3400:t=q:w=1.2:g=1.8"
+            + ("" if skip_loudnorm else ",loudnorm=I=-14:TP=-1.5:LRA=7")
         )
         audio_out_args = ["-af", master_af, "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k"]
+        delivery_v_args = [
+            "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+            "-maxrate", "6000k", "-bufsize", "12000k",
+            "-pix_fmt", "yuv420p",
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        ]
 
         burn_cues = cues if sub_enabled else []
         has_wm = watermark_path is not None and watermark_path.is_file() and watermark_path.stat().st_size > 0
-        if not burn_cues and not has_wm:
+        if not burn_cues and not has_wm and not has_cold_badge:
             _run(
                 [
                     ffmpeg_path(), "-y", "-i", str(merged),
                     "-map", "0:v:0", "-map", "0:a:0?",
-                    "-c:v", "copy",
+                    *delivery_v_args,
                     *audio_out_args,
                     "-movflags", "+faststart", str(destination),
                 ]
@@ -1048,53 +1217,57 @@ def burn_master(
             ass.write_text(_ass_for(burn_cues, width, height, margin, style=st), encoding="utf-8")
             ass_filter = f"ass=filename={_ffmpeg_filter_path(ass)}:fontsdir={_ffmpeg_filter_path(fonts)}"
         wm_src = _prepare_trimmed_watermark(watermark_path, work) if has_wm else watermark_path
-        wm_w = max(360, int(round(width * (0.40 if height >= width else 0.26))))
+        wm_w = max(240, int(round(width * (0.26 if height >= width else 0.18))))
         wm_px = max(32, int(round(width * 0.032)))
-        wm_py = max(34, int(round(height * 0.024)))
-        if has_wm and burn_cues:
-            fc = (
-                f"[0:v]{ass_filter}[vsub];"
-                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.96[wm];"
-                f"[vsub][wm]overlay=W-w-{wm_px}:{wm_py}[vout]"
-            )
-            _run(
-                [
-                    ffmpeg_path(), "-y", "-i", str(merged), "-i", str(wm_src),
-                    "-filter_complex", fc,
-                    "-map", "[vout]", "-map", "0:a:0?",
-                    "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                    *audio_out_args, "-movflags", "+faststart", str(destination),
-                ]
-            )
-        elif has_wm:
-            fc = (
-                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.96[wm];"
-                f"[0:v][wm]overlay=W-w-{wm_px}:{wm_py}[vout]"
-            )
-            _run(
-                [
-                    ffmpeg_path(), "-y", "-i", str(merged), "-i", str(wm_src),
-                    "-filter_complex", fc,
-                    "-map", "[vout]", "-map", "0:a:0?",
-                    "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                    *audio_out_args, "-movflags", "+faststart", str(destination),
-                ]
-            )
-        else:
-            _run(
-                [
-                    ffmpeg_path(), "-y", "-i", str(merged),
-                    "-vf", ass_filter,
-                    "-map", "0:v:0", "-map", "0:a:0?",
-                    "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                    *audio_out_args, "-movflags", "+faststart", str(destination),
-                ]
-            )
+        wm_py = max(44, int(round(height * 0.042)))
+        total_dur = intro_offset + sum(real_durations) + outro_dur
+        wm_end = max(intro_offset + 0.1, total_dur - outro_dur)
+        wm_enable = f":enable='between(t,{intro_offset:.3f},{wm_end:.3f})'"
+
+        ff_inputs = [ffmpeg_path(), "-y", "-i", str(merged)]
+        fc_parts: list[str] = []
+        v_cur = "[0:v]"
+        if burn_cues:
+            fc_parts.append(f"{v_cur}{ass_filter}[vsub]")
+            v_cur = "[vsub]"
+        next_in = 1
+        if has_wm:
+            ff_inputs += ["-i", str(wm_src)]
+            fc_parts.append(f"[{next_in}:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.82[wm]")
+            fc_parts.append(f"{v_cur}[wm]overlay=W-w-{wm_px}:{wm_py}{wm_enable}[vwm]")
+            v_cur = "[vwm]"
+            next_in += 1
+        if has_cold_badge:
+            ff_inputs += ["-i", str(cold_badge_png)]
+            fc_parts.append(f"{v_cur}[{next_in}:v]overlay=0:0:enable='between(t,0.150,1.950)'[vbadge]")
+            v_cur = "[vbadge]"
+            next_in += 1
+        # Rename final label to [vout]
+        if fc_parts:
+            last_part = fc_parts[-1]
+            last_bracket = last_part.rfind("[")
+            fc_parts[-1] = last_part[:last_bracket] + "[vout]"
+        _run(
+            [
+                *ff_inputs,
+                "-filter_complex", ";".join(fc_parts),
+                "-map", "[vout]", "-map", "0:a:0?",
+                *delivery_v_args,
+                *audio_out_args, "-movflags", "+faststart", str(destination),
+            ]
+        )
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def export_ratios(master_9_16: Path, out_4_5: Path | None, out_16_9: Path | None = None) -> None:
+def export_ratios(
+    master_9_16: Path,
+    out_4_5: Path | None,
+    out_16_9: Path | None = None,
+    watermark_path: Path | None = None,
+    intro_offset: float = 0.0,
+    outro_dur: float = 0.0,
+) -> None:
     burn_from_existing: list[tuple[Path, tuple[int, int]]] = []
     if out_4_5 is not None:
         burn_from_existing.append((out_4_5, (1080, 1350)))
@@ -1103,28 +1276,48 @@ def export_ratios(master_9_16: Path, out_4_5: Path | None, out_16_9: Path | None
     for dest, (width, height) in burn_from_existing:
         dest.parent.mkdir(parents=True, exist_ok=True)
         if width > height:
-            vf = (
-                f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x111111"
+            fc = (
+                f"[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x111111[vout]"
             )
         else:
-            vf = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"
+            # 4:5 cinema pillarbox preserves full 9:16 frame (top-right watermark + bottom subtitles) without slicing!
+            fc = (
+                f"[0:v]split[bg][fg];"
+                f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},boxblur=20:5,eq=brightness=-0.14[bgb];"
+                f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease[fgs];"
+                f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2[vout]"
+            )
         _run(
             [
                 ffmpeg_path(),
                 "-y",
                 "-i",
                 str(master_9_16),
-                "-vf",
-                vf,
+                "-filter_complex",
+                fc,
+                "-map",
+                "[vout]",
+                "-map",
+                "0:a:0?",
                 "-c:v",
                 "libx264",
                 "-preset",
                 "medium",
                 "-crf",
                 "20",
+                "-maxrate",
+                "6000k",
+                "-bufsize",
+                "12000k",
                 "-pix_fmt",
                 "yuv420p",
+                "-colorspace",
+                "bt709",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
                 "-c:a",
                 "aac",
                 "-b:a",

@@ -1557,6 +1557,7 @@ def _render_episode_cover_canvas(
     genre: str,
     ratio: str,
     series_id: int,
+    include_watermark: bool = False,
 ) -> Image.Image:
     is_wide = ratio == "16x9"
     w, h = COVER_SIZES[ratio]
@@ -1641,22 +1642,23 @@ def _render_episode_cover_canvas(
     ty_sub = py0 + int((pill_h - int(w * (0.032 if not is_wide else 0.02))) * 0.46)
     draw.text((tx_sub, ty_sub), ep_sub_text, font=f_badge_sub, fill=(226, 232, 240, 230))
 
-    # 2. Channel / Drama Studio Watermark top-right
-    wm_file = settings.storage_path / f"series_{series_id}" / "channel_logo.png"
-    if not wm_file.is_file():
-        wm_file = Path(__file__).resolve().parent.parent / "static" / "img" / "logo-watermark.png"
-    if wm_file.is_file():
-        try:
-            with Image.open(wm_file) as wm_src:
-                wm_img = wm_src.convert("RGBA")
-                target_w = int(w * (0.22 if not is_wide else 0.14))
-                scale = target_w / max(1, wm_img.width)
-                target_h = max(1, int(wm_img.height * scale))
-                wm_resized = wm_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
-                canvas.alpha_composite(wm_resized, (w - target_w - pad_x, pad_y))
-                draw = ImageDraw.Draw(canvas)
-        except Exception:
-            pass
+    # 2. Channel / Drama Studio Watermark top-right (disabled by default to avoid double-logo collision in video intro)
+    if include_watermark:
+        wm_file = settings.storage_path / f"series_{series_id}" / "channel_logo.png"
+        if not wm_file.is_file():
+            wm_file = Path(__file__).resolve().parent.parent / "static" / "img" / "logo-watermark.png"
+        if wm_file.is_file():
+            try:
+                with Image.open(wm_file) as wm_src:
+                    wm_img = wm_src.convert("RGBA")
+                    target_w = int(w * (0.22 if not is_wide else 0.14))
+                    scale = target_w / max(1, wm_img.width)
+                    target_h = max(1, int(wm_img.height * scale))
+                    wm_resized = wm_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                    canvas.alpha_composite(wm_resized, (w - target_w - pad_x, pad_y))
+                    draw = ImageDraw.Draw(canvas)
+            except Exception:
+                pass
 
     # 3. Bottom Editorial Typography (Series eyebrow + Episode Title + Highlight Hook in Prompt Font)
     max_text_w = w - pad_x * 2
@@ -1719,6 +1721,7 @@ def generate_episode_cover(
     episode: Any,
     *,
     ratios: Sequence[str] = ("9x16", "16x9"),
+    include_watermark: bool = False,
 ) -> dict[str, Any]:
     """Automatically generate 9:16 and 16:9 Episode Highlight Covers using Prompt font and offload to NAS."""
     from app.services.nas_storage import upload_file_async
@@ -1754,6 +1757,7 @@ def generate_episode_cover(
             genre=genre,
             ratio=norm,
             series_id=series_id,
+            include_watermark=include_watermark,
         )
         dest = episode_cover_path(series_id, episode_id, norm)
         _save_jpeg_atomic(canvas, dest)

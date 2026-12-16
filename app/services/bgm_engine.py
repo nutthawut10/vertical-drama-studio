@@ -12,31 +12,73 @@ BGM_MOODS: dict[str, dict[str, str]] = {
     "custom": {"label": "เพลงที่อัปโหลดเอง (Custom MP3)", "expr": ""},
     "action_hunter": {
         "label": "แอ็กชันฮันเตอร์ / ปลุกพลัง (Action Hunter)",
-        "expr": "0.38*sin(2*PI*55*t)*(0.55+0.45*sin(2*PI*1.25*t))+0.26*sin(2*PI*82.4*t)+0.22*sin(2*PI*110*t)*(0.5+0.5*sin(2*PI*2.5*t))+0.14*sin(2*PI*164.8*t)",
+        # Driving A-minor cello pulse + brassy 5th + plucked arpeggio with rhythmic tension
+        "expr": (
+            "0.30*sin(2*PI*55*t)*(0.5+0.5*exp(-3.0*mod(t,0.5)))"
+            "+0.20*sin(2*PI*110*t)+0.14*sin(2*PI*164.81*t)"
+            "+0.12*(sin(2*PI*220*t)+0.4*sin(2*PI*440*t))*exp(-4.0*mod(t,0.5))"
+            "+0.10*sin(2*PI*261.63*t)*exp(-2.8*mod(t+0.25,1.0))"
+        ),
     },
     "epic_climax": {
         "label": "ไคลแม็กซ์ / เผด็จศึก (Epic Climax)",
-        "expr": "0.42*sin(2*PI*49*t)*(0.6+0.4*sin(2*PI*1.5*t))+0.28*sin(2*PI*73.4*t)+0.22*sin(2*PI*98*t)+0.16*sin(2*PI*146.8*t)*(0.5+0.5*sin(2*PI*0.75*t))",
+        # Sweeping D-minor orchestral string pad + cello swell + octave piano strike
+        "expr": (
+            "0.32*sin(2*PI*73.42*t)*(0.6+0.4*sin(2*PI*0.25*t))"
+            "+0.22*sin(2*PI*146.83*t)+0.16*sin(2*PI*220*t)"
+            "+0.14*(sin(2*PI*293.66*t)+0.35*sin(2*PI*587.33*t))*exp(-2.4*mod(t,1.5))"
+            "+0.10*sin(2*PI*349.23*t)*(0.5+0.5*sin(2*PI*0.5*t))"
+        ),
     },
     "tense": {
         "label": "ตึงเครียด / ระทึก (Tense)",
-        "expr": "0.35*sin(2*PI*55*t)*(0.6+0.4*sin(2*PI*0.35*t))+0.25*sin(2*PI*82.4*t)+0.18*sin(2*PI*110*t)*(0.5+0.5*sin(2*PI*0.7*t))+0.12*sin(2*PI*116.5*t)",
+        # Suspenseful minor-second cello drone + soft muted piano pulse
+        "expr": (
+            "0.28*sin(2*PI*55*t)*(0.65+0.35*sin(2*PI*0.2*t))"
+            "+0.18*sin(2*PI*110*t)+0.12*sin(2*PI*164.81*t)"
+            "+0.11*(sin(2*PI*220*t)+0.3*sin(2*PI*440*t))*exp(-3.5*mod(t,1.0))"
+            "+0.08*sin(2*PI*233.08*t)*exp(-3.2*mod(t+0.5,2.0))"
+        ),
     },
     "revenge": {
         "label": "แก้แค้น / ดุดัน (Revenge)",
-        "expr": "0.40*sin(2*PI*49*t)*(0.65+0.35*sin(2*PI*0.5*t))+0.25*sin(2*PI*73.4*t)+0.20*sin(2*PI*98*t)*(0.5+0.5*sin(2*PI*1.0*t))+0.10*sin(2*PI*146.8*t)",
+        # Dark lakorn cello + rich minor chord strings + expressive piano motif (D3-F3-A3-D4)
+        "expr": (
+            "0.30*sin(2*PI*73.42*t)*(0.6+0.4*sin(2*PI*0.25*t))"
+            "+0.20*sin(2*PI*146.83*t)+0.15*sin(2*PI*220*t)"
+            "+0.14*(sin(2*PI*293.66*t)+0.35*sin(2*PI*587.33*t))*exp(-2.6*mod(t,2.0))"
+            "+0.11*(sin(2*PI*349.23*t)+0.25*sin(2*PI*698.46*t))*exp(-2.8*mod(t+1.0,2.0))"
+        ),
     },
     "romantic": {
         "label": "โรแมนติก / อบอุ่น (Romantic)",
-        "expr": "0.30*sin(2*PI*130.8*t)+0.25*sin(2*PI*164.8*t)+0.22*sin(2*PI*196*t)+0.18*sin(2*PI*246.9*t)*(0.7+0.3*sin(2*PI*0.25*t))",
+        # Warm Cmaj7 / Am9 piano-string pad with gentle harp-like decay
+        "expr": (
+            "0.24*sin(2*PI*130.81*t)*(0.7+0.3*sin(2*PI*0.18*t))"
+            "+0.18*sin(2*PI*196.00*t)+0.14*sin(2*PI*246.94*t)"
+            "+0.14*(sin(2*PI*329.63*t)+0.3*sin(2*PI*659.25*t))*exp(-2.0*mod(t,2.0))"
+            "+0.10*(sin(2*PI*392.00*t)+0.25*sin(2*PI*783.99*t))*exp(-2.2*mod(t+1.0,2.0))"
+        ),
     },
     "sad": {
         "label": "เศร้า / ดราม่า (Sad)",
-        "expr": "0.34*sin(2*PI*110*t)+0.26*sin(2*PI*130.8*t)+0.22*sin(2*PI*164.8*t)*(0.6+0.4*sin(2*PI*0.2*t))+0.12*sin(2*PI*220*t)",
+        # Tender A-minor cello & grieving piano motif with long natural decay
+        "expr": (
+            "0.26*sin(2*PI*110.00*t)*(0.65+0.35*sin(2*PI*0.15*t))"
+            "+0.18*sin(2*PI*164.81*t)+0.14*sin(2*PI*261.63*t)"
+            "+0.15*(sin(2*PI*329.63*t)+0.3*sin(2*PI*659.25*t))*exp(-1.8*mod(t,2.5))"
+            "+0.10*(sin(2*PI*293.66*t)+0.25*sin(2*PI*587.33*t))*exp(-2.0*mod(t+1.25,2.5))"
+        ),
     },
     "mystery": {
         "label": "ลึกลับ / หักมุม (Mystery)",
-        "expr": "0.32*sin(2*PI*65.4*t)*(0.6+0.4*sin(2*PI*0.3*t))+0.22*sin(2*PI*98*t)+0.18*sin(2*PI*123.5*t)+0.16*sin(2*PI*155.6*t)*(0.5+0.5*sin(2*PI*0.4*t))",
+        # Enigmatic C-minor / diminished harmonic pad + delicate celesta-like shimmer
+        "expr": (
+            "0.26*sin(2*PI*65.41*t)*(0.65+0.35*sin(2*PI*0.2*t))"
+            "+0.18*sin(2*PI*130.81*t)+0.14*sin(2*PI*196.00*t)"
+            "+0.12*(sin(2*PI*311.13*t)+0.35*sin(2*PI*622.25*t))*exp(-2.5*mod(t,2.0))"
+            "+0.09*sin(2*PI*493.88*t)*exp(-3.0*mod(t+1.0,2.0))"
+        ),
     },
 }
 
@@ -129,14 +171,18 @@ def ensure_bgm_track(mood: str, duration_sec: float = 36.0) -> Path | None:
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         return None
-    out = settings.storage_path / "bgm" / f"{mood}.mp3"
+    out = settings.storage_path / "bgm" / f"{mood}_v2.mp3"
     if out.is_file() and out.stat().st_size > 10_000:
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp.mp3")
     dur = max(12.0, min(120.0, float(duration_sec)))
-    # Smooth ambient synth pad with lowpass warmth & gentle reverb-like echo
-    af = f"lowpass=f=520,aecho=0.8:0.85:420:0.35,afade=t=in:st=0:d=2.0,afade=t=out:st={dur-2.5:.1f}:d=2.5,volume=0.85"
+    # Warm cinematic lakorn strings/piano pad with stereo chorus & hall ambience
+    af = (
+        f"lowpass=f=1850,chorus=0.5:0.7:45|60:0.35|0.25:0.25|0.35:2|2.3,"
+        f"aecho=0.8:0.88:320|480:0.32|0.22,"
+        f"afade=t=in:st=0:d=2.0,afade=t=out:st={dur-2.5:.1f}:d=2.5,volume=0.82"
+    )
     try:
         subprocess.run(
             [
@@ -198,13 +244,13 @@ def mix_bgm_ducking(
                 f"{bgm_chain}[bgm];"
                 f"[0:a]aformat=sample_rates=44100:channel_layouts=stereo,asplit=2[vo_main][vo_sc];"
                 f"[bgm][vo_sc]sidechaincompress=threshold=0.04:ratio=6:attack=60:release=420[bgm_duck];"
-                f"[vo_main][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2,volume=2.0,alimiter=limit=0.95[aout]"
+                f"[vo_main][bgm_duck]amix=inputs=2:duration=first:dropout_transition=2,volume=2.0,loudnorm=I=-14:TP=-1.5:LRA=7[aout]"
             )
         elif has_audio(video_path):
             fc = (
                 f"{bgm_chain}[bgm];"
                 f"[0:a]aformat=sample_rates=44100:channel_layouts=stereo[vo_main];"
-                f"[vo_main][bgm]amix=inputs=2:duration=first:dropout_transition=2,volume=2.0,alimiter=limit=0.95[aout]"
+                f"[vo_main][bgm]amix=inputs=2:duration=first:dropout_transition=2,volume=2.0,loudnorm=I=-14:TP=-1.5:LRA=7[aout]"
             )
         else:
             fc = f"{bgm_chain}[aout]"

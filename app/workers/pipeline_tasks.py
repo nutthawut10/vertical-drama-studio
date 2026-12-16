@@ -69,25 +69,79 @@ _last_db_check: dict[int, float] = {}
 _last_auto_resume_ts: float = 0.0
 
 
+_SHOT_PROGRESSION_TEMPLATES = (
+    "Medium/Establishing framing showing character posture, wardrobe, and full environment set, neutral closed resting lips",
+    "Close-up Emotion/Speaking framing on face and expressive eyes, subtle micro-expression, neutral closed resting lips (clean canvas for lip-sync)",
+    "Reaction/Prop Insert framing with subtle camera push-in on emotional reaction or key hand prop, neutral resting expression",
+)
+
+
 def _extract_shot_plan_beats(scene: EpisodeScene) -> list[str]:
     raw = getattr(scene, "shot_plan_data", None)
-    if not raw:
-        return []
+    beats: list[str] = []
+    if raw:
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else raw
+            items = data.get("shots") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+            for idx, it in enumerate(items or []):
+                cam_stage = _SHOT_PROGRESSION_TEMPLATES[idx % len(_SHOT_PROGRESSION_TEMPLATES)]
+                if isinstance(it, str) and it.strip():
+                    b = it.strip()
+                    if "lip" not in b.lower() and "mouth" not in b.lower():
+                        b = f"{b}, neutral closed resting lips"
+                    beats.append(b[:240])
+                elif isinstance(it, dict):
+                    desc = str(it.get("visual") or it.get("action") or it.get("prompt") or it.get("description") or "").strip()
+                    cam = str(it.get("camera") or "").strip()
+                    if desc:
+                        combined = f"{desc} ({cam})" if cam else f"{desc} ({cam_stage.split(' showing ')[0]})"
+                        if "lip" not in combined.lower() and "mouth" not in combined.lower():
+                            combined = f"{combined}, neutral closed resting lips"
+                        beats.append(combined[:240])
+        except Exception:
+            beats = []
+    if not beats:
+        vis = (scene.visual_prompt or "").strip()[:120]
+        if vis:
+            beats = [
+                f"{vis} — {_SHOT_PROGRESSION_TEMPLATES[0]}"[:240],
+                f"{vis} — {_SHOT_PROGRESSION_TEMPLATES[1]}"[:240],
+                f"{vis} — {_SHOT_PROGRESSION_TEMPLATES[2]}"[:240],
+            ]
+    return beats
+
+
+def _validate_final_video_qa(video_path: Path | None) -> tuple[bool, str]:
+    """Pre-publish QA guard: never mark an episode ready if final_9x16.mp4 is a placeholder (<15 MB or <800 kbps)."""
+    if video_path is None or not video_path.is_file():
+        return False, "missing final_9x16.mp4"
+    size_bytes = video_path.stat().st_size
+    if size_bytes < 15 * 1024 * 1024:
+        return False, f"final_9x16.mp4 too small ({size_bytes / (1024 * 1024):.1f} MB < 15 MB)"
     try:
-        data = json.loads(raw) if isinstance(raw, str) else raw
-        items = data.get("shots") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-        beats: list[str] = []
-        for it in (items or []):
-            if isinstance(it, str) and it.strip():
-                beats.append(it.strip()[:240])
-            elif isinstance(it, dict):
-                desc = str(it.get("visual") or it.get("action") or it.get("prompt") or it.get("description") or "").strip()
-                cam = str(it.get("camera") or "").strip()
-                if desc:
-                    beats.append(f"{desc} ({cam})"[:240] if cam else desc[:240])
-        return beats
+        import shutil as _sh
+        import subprocess as _sp
+
+        ffprobe = _sh.which("ffprobe") or "ffprobe"
+        res = _sp.run(
+            [
+                ffprobe, "-v", "error",
+                "-show_entries", "format=duration,bit_rate",
+                "-of", "json", str(video_path),
+            ],
+            capture_output=True, text=True, timeout=15,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            fmt = (json.loads(res.stdout).get("format") or {})
+            dur = float(fmt.get("duration") or 0.0)
+            br = float(fmt.get("bit_rate") or 0.0)
+            if br <= 0 and dur > 0:
+                br = (size_bytes * 8.0) / dur
+            if br > 0 and br < 800_000:
+                return False, f"final_9x16.mp4 bitrate too low ({br / 1000:.0f} kbps < 800 kbps)"
     except Exception:
-        return []
+        pass
+    return True, "ok"
 
 
 def _prepare_scene_keyframe_and_context(
@@ -603,7 +657,8 @@ def _restore_episode_status(db: Session, episode: Episode) -> None:
     if active:
         return
     if episode.status in {"queued", "rendering"}:
-        episode.status = "ready" if episode.final_video_9_16 else "draft"
+        qa_ok, _ = _validate_final_video_qa(Path(episode.final_video_9_16) if episode.final_video_9_16 else None)
+        episode.status = "ready" if qa_ok else "draft"
 
 
 def _reset_generating_scenes(db: Session, episode_id: int) -> None:
@@ -1770,8 +1825,12 @@ def _render_scenes(job_id: int) -> None:
                     note = f"{note} · {sc_tag}"
             else:
                 mix_voice(raw, audio if voiced_ok else None, voiced)
-            _keep_primary_9x16 = voiced.name.endswith("_16x9.mp4") and (voiced.parent / f"scene_{scene.scene_order:02d}.mp4").is_file()
-            if not _is_secondary_aspect and not _keep_primary_9x16:
+            _is_16x9_clip = voiced.name.endswith("_16x9.mp4")
+            _primary_9x16_path = voiced.parent / f"scene_{scene.scene_order:02d}.mp4"
+            _keep_primary_9x16 = _is_16x9_clip and (
+                _primary_9x16_path.is_file() or (scene.clip_path and not str(scene.clip_path).endswith("_16x9.mp4"))
+            )
+            if not _is_secondary_aspect and not _is_16x9_clip:
                 scene.clip_path = str(voiced)
                 scene.audio_path = str(audio) if voiced_ok else None
                 voice_label = "ใช้เสียงเดิมที่เจนไว้" if spoken == "cached-existing" else voice_display_label(spoken, voice_id)
@@ -1780,8 +1839,8 @@ def _render_scenes(job_id: int) -> None:
             elif ok:
                 if "+16:9" not in (scene.render_note or ""):
                     scene.render_note = ((scene.render_note or "") + " · +16:9")[:255]
-                if _keep_primary_9x16:
-                    scene.clip_path = str(voiced.parent / f"scene_{scene.scene_order:02d}.mp4")
+                if _keep_primary_9x16 and _primary_9x16_path.is_file():
+                    scene.clip_path = str(_primary_9x16_path)
                     scene.status = "completed"
             # Only cache scene signature when GPU render succeeded (or explicit local preview);
             # NEVER cache fallback animatic clips after a GPU error or future renders will skip GPU!
@@ -2196,8 +2255,12 @@ def _render_scenes_split_cluster(
                     )
                     if ok_sc and sc_tag and "ใช้เสียงเดิม" not in sc_tag and "ผสมเสียงพากย์" not in sc_tag:
                         note = f"{note} · {sc_tag}"
-                    _keep_primary_9x16 = voiced.name.endswith("_16x9.mp4") and (voiced.parent / f"scene_{scene.scene_order:02d}.mp4").is_file()
-                    if not is_secondary_aspect and not _keep_primary_9x16:
+                    _is_16x9_clip = voiced.name.endswith("_16x9.mp4")
+                    _primary_9x16_path = voiced.parent / f"scene_{scene.scene_order:02d}.mp4"
+                    _keep_primary_9x16 = _is_16x9_clip and (
+                        _primary_9x16_path.is_file() or (scene.clip_path and not str(scene.clip_path).endswith("_16x9.mp4"))
+                    )
+                    if not is_secondary_aspect and not _is_16x9_clip:
                         scene.clip_path = str(voiced)
                         scene.audio_path = str(audio) if voiced_ok else None
                         scene.scene_cost_usd = Decimal("0")
@@ -2207,8 +2270,8 @@ def _render_scenes_split_cluster(
                     elif ok:
                         if "+16:9" not in (scene.render_note or ""):
                             scene.render_note = ((scene.render_note or "") + " · +16:9")[:255]
-                        if _keep_primary_9x16:
-                            scene.clip_path = str(voiced.parent / f"scene_{scene.scene_order:02d}.mp4")
+                        if _keep_primary_9x16 and _primary_9x16_path.is_file():
+                            scene.clip_path = str(_primary_9x16_path)
                             scene.status = "completed"
                     db.commit()
                     with state_lock:
@@ -2339,7 +2402,21 @@ def _merge(job_id: int) -> None:
                     pass
         intro_9 = ep_cov_9 if (ep_cov_9.is_file() and not local_preview) else None
         intro_16 = ep_cov_16 if (ep_cov_16.is_file() and not local_preview) else None
-        ep_outro_hook = (episode.cliffhanger_hook or "").strip() if not local_preview else ""
+        # Query next episode's cliffhanger hook / title for Dynamic Outro instead of repeating current episode's summary
+        ep_outro_hook = ""
+        if not local_preview:
+            next_ep = (
+                db.query(Episode)
+                .filter(Episode.series_id == episode.series_id, Episode.episode_number == episode.episode_number + 1)
+                .first()
+            )
+            if next_ep is not None:
+                ep_outro_hook = (next_ep.cliffhanger_hook or next_ep.title or "").strip()
+            if not ep_outro_hook:
+                ep_outro_hook = (episode.cliffhanger_hook or "").strip()
+        cold_open_mode = not local_preview
+        ep_num_val = int(getattr(episode, "episode_number", 1) or 1)
+        scene_locations = [str(getattr(s, "visual_prompt", "") or "")[:120] for s in scenes]
 
         outputs_to_upload: list[Path] = []
         if aspect_mode == "16:9":
@@ -2354,6 +2431,10 @@ def _merge(job_id: int) -> None:
                 intro_cover_path=intro_16,
                 outro_hook=ep_outro_hook,
                 voice_paths=voice_paths_for_sub,
+                cold_open=cold_open_mode,
+                episode_number=ep_num_val,
+                scene_locations=scene_locations,
+                skip_loudnorm=use_bgm,
             )
             _apply_bgm(out_16_9)
             episode.final_video_16_9 = str(out_16_9) if out_16_9.is_file() else None
@@ -2386,6 +2467,10 @@ def _merge(job_id: int) -> None:
                 intro_cover_path=intro_9,
                 outro_hook=ep_outro_hook,
                 voice_paths=voice_paths_for_sub,
+                cold_open=cold_open_mode,
+                episode_number=ep_num_val,
+                scene_locations=scene_locations,
+                skip_loudnorm=use_bgm,
             )
             _apply_bgm(master)
             burn_master(
@@ -2399,10 +2484,14 @@ def _merge(job_id: int) -> None:
                 intro_cover_path=intro_16,
                 outro_hook=ep_outro_hook,
                 voice_paths=voice_paths_for_sub,
+                cold_open=cold_open_mode,
+                episode_number=ep_num_val,
+                scene_locations=scene_locations,
+                skip_loudnorm=use_bgm,
             )
             _apply_bgm(out_16_9)
             # Also produce 4:5 from vertical master (skip redundant 16:9 re-encode)
-            export_ratios(master, out_4_5, None)
+            export_ratios(master, out_4_5, None, watermark_path=wm_path, intro_offset=0.0 if cold_open_mode else 1.6, outro_dur=2.0 if ep_outro_hook else 0.0)
             episode.final_video_9_16 = str(master) if master.is_file() else None
             episode.final_video_4_5 = str(out_4_5) if out_4_5.is_file() else None
             episode.final_video_16_9 = str(out_16_9) if out_16_9.is_file() else None
@@ -2419,9 +2508,13 @@ def _merge(job_id: int) -> None:
                 intro_cover_path=intro_9,
                 outro_hook=ep_outro_hook,
                 voice_paths=voice_paths_for_sub,
+                cold_open=cold_open_mode,
+                episode_number=ep_num_val,
+                scene_locations=scene_locations,
+                skip_loudnorm=use_bgm,
             )
             _apply_bgm(master)
-            export_ratios(master, out_4_5, out_16_9)
+            export_ratios(master, out_4_5, out_16_9, watermark_path=wm_path, intro_offset=0.0 if cold_open_mode else 1.6, outro_dur=2.0 if ep_outro_hook else 0.0)
             episode.final_video_9_16 = str(master) if master.is_file() else None
             episode.final_video_4_5 = str(out_4_5) if out_4_5.is_file() else None
             episode.final_video_16_9 = str(out_16_9) if out_16_9.is_file() else None
@@ -2448,12 +2541,24 @@ def _finish(job_id: int) -> None:
         job = db.get(RenderJob, job_id)
         if job.current_step in _CANCEL_STEPS:
             raise JobCancelled(_CANCEL_NOTE)
-        job.current_step = "ready"
-        job.progress_percent = 100
-        job.completed_at = datetime.utcnow()
-        job.error_log = None
-        job.episode.status = "ready"
         episode = job.episode
+        qa_target = Path(episode.final_video_9_16) if (episode and episode.final_video_9_16) else None
+        qa_ok, qa_reason = _validate_final_video_qa(qa_target)
+        if not qa_ok and episode and episode.final_video_16_9 and not episode.final_video_9_16:
+            # 16:9-only job with no 9:16 master yet: validate 16:9 instead
+            qa_ok, qa_reason = _validate_final_video_qa(Path(episode.final_video_16_9))
+        job.completed_at = datetime.utcnow()
+        if qa_ok:
+            job.current_step = "ready"
+            job.progress_percent = 100
+            job.error_log = None
+            if episode is not None:
+                episode.status = "ready"
+        else:
+            job.current_step = "failed"
+            job.error_log = f"QA guard blocked publish: {qa_reason}"
+            if episode is not None:
+                episode.status = "draft"
         series = episode.series if episode else None
         uid = series.user_id if series else None
         ep_title = episode.title if episode else f"Episode #{job.episode_id}"

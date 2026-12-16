@@ -64,19 +64,19 @@ NEGATIVE_PROMPT_DEFAULT = (
 )
 
 _SHOT_ANGLES = (
-    "upright level-horizon vertical 9:16 speaking close-up matching the keyframe, natural lip articulation, authentic eye focus and breathing, subtle organic handheld micro-movement",
-    "upright level-horizon reactive eye and micro-expression beat, crisp gaze shift and subtle eyebrow or jaw tension, steady close handheld framing, no zoom-out",
-    "upright level-horizon slight framing shift to natural upper-body acting, subtle shoulder turn and relaxed conversational head gesture, identical background, no wide-zoom teleport",
-    "upright level-horizon reverse-beat intense listening reaction, natural blinking and quiet breathing, steady close-medium framing, identical environment",
-    "upright level-horizon poised dramatic close-up finish, gentle micro push-in on expressive eyes, authentic unguarded human emotion, identical lighting and background",
+    "upright level-horizon vertical 9:16 medium establishing shot showing full upper-body posture, wardrobe, and environment set, neutral closed resting lips, steady framing, subtle organic handheld micro-movement",
+    "upright level-horizon vertical 9:16 intimate close-up on face and expressive eyes, authentic micro-expression and breathing, neutral closed resting lips (clean canvas for lip-sync), no exaggerated mouth opening",
+    "upright level-horizon vertical 9:16 reaction beat or dramatic prop and hands insert with subtle push-in, neutral resting expression, identical lighting and setting",
+    "upright level-horizon vertical 9:16 reverse-beat listening reaction, natural blinking and quiet breathing, neutral closed resting lips, steady close-medium framing, identical environment",
+    "upright level-horizon vertical 9:16 poised dramatic close-up finish, gentle micro push-in on expressive eyes, neutral closed resting lips, identical lighting and background",
 )
 
 _GLAM_SHOT_ANGLES = (
-    "upright level-horizon vertical 9:16 full-body luxury walk and sculpted silhouette entering the warm golden-hour marble and teakwood interior, graceful stride, flowing satin or bespoke tailored suit drape, smooth steadicam follow",
-    "upright level-horizon vertical 9:16 soft-focus beauty close-up matching the keyframe, luminous glass-skin, glossy hair catchlight, delicate speaking lip articulation and soft creamy 85mm f/1.4 bokeh",
-    "upright level-horizon vertical 9:16 romantic tension gaze beat, magnetic eye contact, subtle chin tilt and poised breath, warm amber highlight glow, steady intimate close framing, no zoom-out",
-    "upright level-horizon vertical 9:16 elegant framing shift to poised upper-body high-fashion stance, subtle shoulder angle and refined conversational gesture, identical luxury interior, smooth gentle glide",
-    "upright level-horizon vertical 9:16 poised dramatic hold finish, slow graceful micro push-in on luminous expressive eyes, timeless C-Drama / K-Drama luxury allure, identical warm golden-hour lighting and background",
+    "upright level-horizon vertical 9:16 medium establishing luxury shot showing sculpted silhouette, tailored wardrobe, and warm golden-hour marble and teakwood interior, neutral closed resting lips, smooth steadicam follow",
+    "upright level-horizon vertical 9:16 soft-focus beauty close-up on face and luminous eyes, glass-skin catchlight, neutral closed resting lips (clean canvas for lip-sync), soft creamy 85mm f/1.4 bokeh",
+    "upright level-horizon vertical 9:16 dramatic reaction or luxury prop/hands insert with slow push-in, poised breath, warm amber highlight glow, neutral resting expression, identical luxury interior",
+    "upright level-horizon vertical 9:16 elegant upper-body high-fashion stance, subtle shoulder angle and refined gesture, neutral closed resting lips, identical luxury interior, smooth gentle glide",
+    "upright level-horizon vertical 9:16 poised dramatic hold finish, slow graceful micro push-in on luminous expressive eyes, neutral closed resting lips, identical warm golden-hour lighting and background",
 )
 
 
@@ -273,7 +273,7 @@ def enhance_prompt_via_gateway(
         "CRITICAL FOR IMAGE-TO-VIDEO: The input image ALREADY defines the exact face, clothing, camera framing, and background. "
         "Keep UPRIGHT vertical 9:16 portrait orientation with level horizon at all times — NEVER rotate sideways or upside down, "
         "DO NOT change camera angle drastically, DO NOT zoom out from a close-up, and DO NOT invent extra people, disembodied hands, or props not already in the scene. "
-        "Match the actor's facial expression and natural relaxed body language directly to the Thai dialogue emotion (speaking jaw/lips, blinking, breathing, subtle head turn, gentle ambient motion like rain or hair) with a steady or slow-pushing camera. "
+        "Match the actor's facial expression and natural relaxed body language directly to the Thai dialogue emotion (neutral closed resting lips as a clean canvas for lip-sync, blinking, breathing, subtle head turn, gentle ambient motion like rain or hair) with a steady or slow-pushing camera. "
         if is_i2v
         else "Keep UPRIGHT vertical 9:16 portrait orientation with level horizon, exact setting and character appearance, ONE clear coherent physical action matching the dialogue emotion, and smooth steady camera motion without inventing extra people or random props. "
     )
@@ -798,7 +798,7 @@ def try_generate_colab_video(
                 shot_prompt = f"{base_en_prompt} Action: {beat}. Motion: {angle}. {frame_orient}, identical setting and props."[:860]
             else:
                 shot_prompt = f"{base_en_prompt} Motion: {angle}. {frame_orient}, identical setting and props."[:860]
-            shot_seed = (base_seed + idx * 17) & 0x7FFFFFFF
+            shot_seed = (base_seed + idx * 7919) & 0x7FFFFFFF
             shot_raw = work_dir / f"shot_{idx + 1:02d}_raw.mp4"
             shot_up = work_dir / f"shot_{idx + 1:02d}.mp4"
 
