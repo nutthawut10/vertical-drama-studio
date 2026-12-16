@@ -358,10 +358,34 @@ def episode_render_state(request: Request, episode_id: int):
                     dph_thb = round(dph_usd * fx_rate, 1) if (dph_usd is not None and dph_usd > 0) else None
                     vram_used_mb = _safe_float(online_node.get("vram_used_mb")) or _safe_float(vst.get("vram_used_mb"))
                     vram_used_gb = round(vram_used_mb / 1024.0, 1) if (vram_used_mb is not None and vram_used_mb > 0) else None
-                    w_task = str(online_node.get("current_task") or online_node.get("worker_stage") or online_node.get("status_detail") or vst.get("current_task") or "").strip()
+                    raw_stage = str(
+                        online_node.get("active_stage")
+                        or online_node.get("current_task")
+                        or online_node.get("worker_stage")
+                        or online_node.get("status_detail")
+                        or vst.get("current_task")
+                        or ""
+                    ).strip()
+                    w_task = ""
                     w_pct = _safe_float(online_node.get("progress_pct"))
                     if w_pct is None:
                         w_pct = _safe_float(online_node.get("task_progress"))
+                    if raw_stage and raw_stage.lower() != "idle":
+                        if raw_stage.lower().startswith("dl:") or "dl progress" in raw_stage.lower():
+                            w_task = f"กำลังโหลดไฟล์โมเดล GPU: {raw_stage}"
+                            m_pct = _re.search(r"(\d{1,3})\s*%", raw_stage)
+                            if m_pct and w_pct is None:
+                                w_pct = float(min(100, int(m_pct.group(1))))
+                        else:
+                            stage_map = {
+                                "video_wan22_a100": "GPU กำลังเรนเดอร์วิดีโอ (Wan2.2 / Tela I2V)",
+                                "video_tela": "GPU กำลังเรนเดอร์วิดีโอ (Tela MiniMax-H3)",
+                                "lip_sync": "GPU กำลังทำ Lip-Sync + Pose Guard + CodeFormer",
+                                "upscale": "GPU กำลัง Upscale Full HD 1080p",
+                                "tts": "GPU กำลังสร้างเสียงพากย์ (F5-TTS-THAI)",
+                                "storyboard": "GPU กำลังเจนภาพ Storyboard",
+                            }
+                            w_task = stage_map.get(raw_stage.lower(), f"GPU: {raw_stage}")
                     gq = online_node.get("gpu_queue_status") if isinstance(online_node.get("gpu_queue_status"), dict) else (vst.get("gpu_queue_status") if isinstance(vst.get("gpu_queue_status"), dict) else {})
                     gpu_q_depth = int((gq.get("queued") or 0) + (gq.get("running") or 0)) if gq else None
                     gpu_telemetry = {
@@ -372,11 +396,12 @@ def episode_render_state(request: Request, episode_id: int):
                         "vram_used_gb": vram_used_gb,
                         "gpu_util_pct": round(gpu_util, 1) if gpu_util is not None else None,
                         "gpu_temp_c": round(gpu_temp, 1) if gpu_temp is not None else None,
+                        "power_w": _safe_float(online_node.get("power_w")),
                         "dph_usd": round(dph_usd, 3) if dph_usd is not None else None,
                         "dph_thb": dph_thb,
                         "tier": _infer_telemetry_tier(gpu_name, vram_total),
                         "aspect_mode": aspect_mode,
-                        "worker_task": w_task[:120],
+                        "worker_task": w_task[:140],
                         "worker_pct": round(w_pct, 1) if w_pct is not None else None,
                         "gpu_queue_depth": gpu_q_depth,
                     }
