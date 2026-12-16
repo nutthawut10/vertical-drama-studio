@@ -177,7 +177,7 @@
       {% if cnt.clips > 0 %}
       <form method="post" action="/studio/episodes/{{ episode.id }}/reassemble" style="margin:0" data-prog-action="กำลังประกอบวิดีโอใหม่ (Full HD 1080p + ซับ + โลโก้)..." data-prog-est="15">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="btn-ios-quiet btn-small" type="submit" {% if is_busy %}disabled{% endif %} title="{{ L('Fast FFmpeg re-assembly of existing scene clips (~10s, no GPU)', 'รวมคลิปฉากที่มีอยู่เป็นวิดีโอเต็มตอนใหม่ทันที (~10 วิ ไม่ต้องเรนเดอร์ GPU ใหม่)') }}">{{ L('Re-Assemble Video (~10s)', 'ประกอบวิดีโอใหม่ (เร็ว ~10 วิ)') }}</button>
+        <button class="btn-ios-quiet btn-small" type="submit" {% if is_busy %}disabled{% endif %} title="{{ L('Background FFmpeg re-assembly of existing scene clips (no GPU)', 'รวมคลิปฉากที่มีอยู่เป็นวิดีโอเต็มตอนใหม่ในพื้นหลัง (ไม่ต้องเปิดหน้าเว็บค้าง ไม่ต้องรัน GPU)') }}">{{ L('Re-Assemble (Background)', 'ประกอบวิดีโอใหม่ (พื้นหลัง)') }}</button>
       </form>
       {% endif %}
       <form method="post" action="/studio/episodes/{{ episode.id }}/storyboard" style="margin:0" data-prog-action="กำลังสร้างภาพ Storyboard ด้วย AI..." data-prog-est="40">
