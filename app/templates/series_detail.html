@@ -52,19 +52,29 @@
 
   <!-- Compact Unified Action Bar -->
   <div class="sd-action-bar">
-    <form method="post" action="/studio/series/{{ series.id }}/render-all" class="row" style="margin:0;gap:5px;flex-wrap:wrap;align-items:center" data-confirm="{{ L('Queue all approved episodes to render on the selected GPU server(s)?', 'ส่งทุกตอนที่อนุมัติแล้วเข้าคิวเรนเดอร์บนเซิร์ฟเวอร์ที่เลือกหรือไม่?') }}">
+    {% set cur_s_quality = (compute_prefs.get('video_quality') if compute_prefs is defined and compute_prefs else '') or ('rtx4090_48gb_cinema' if c_vtarget == 'vast' else 'tela_h3_ref2va') %}
+    <form method="post" action="/studio/series/{{ series.id }}/render-all" class="row" style="margin:0;gap:5px;flex-wrap:wrap;align-items:center" data-confirm="{{ L('Queue all approved episodes to render continuously on the selected GPU server(s)?', 'ส่งทุกตอนที่อนุมัติแล้วเข้าคิวเรนเดอร์ต่อเนื่องบนเซิร์ฟเวอร์ที่เลือกหรือไม่?') }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="quality" value="tela_h3_ref2va">
       <select name="aspect_mode" aria-label="{{ L('Video Format', 'รูปแบบวิดีโอ') }}" style="width:auto;padding:5px 8px;font-size:12px">
-        <option value="9:16" {% if cur_s_aspect == '9:16' %}selected{% endif %}>{{ L('Vertical 9:16', 'แนวตั้ง 9:16') }}</option>
-        <option value="16:9" {% if cur_s_aspect == '16:9' %}selected{% endif %}>{{ L('Landscape 16:9', 'แนวนอน 16:9') }}</option>
-        <option value="both" {% if cur_s_aspect == 'both' %}selected{% endif %}>{{ L('Both 9:16 + 16:9', 'ทั้งสองแนว 9:16+16:9') }}</option>
+        <option value="9:16" {% if cur_s_aspect == '9:16' %}selected{% endif %}>{{ L('Vertical 9:16 (TikTok/Reels)', 'แนวตั้ง 9:16 (TikTok/Reels)') }}</option>
+        <option value="16:9" {% if cur_s_aspect == '16:9' %}selected{% endif %}>{{ L('Landscape 16:9 (YouTube/Cinema)', 'แนวนอน 16:9 (YouTube/Cinema)') }}</option>
+        <option value="both" {% if cur_s_aspect == 'both' %}selected{% endif %}>{{ L('Both 9:16 + 16:9 (Dual)', 'ทั้งสองแนว 9:16 + 16:9') }}</option>
+      </select>
+      <select name="quality" aria-label="{{ L('Render Quality & Model', 'คุณภาพและโมเดลการเรนเดอร์') }}" style="width:auto;max-width:300px;padding:5px 8px;font-size:12px">
+        <option value="rtx4090_48gb_cinema" {% if cur_s_quality == 'rtx4090_48gb_cinema' %}selected{% endif %}>RTX 4090 48GB / L40S · Tela 14-Step 720p 24fps (Vast.ai แนะนำ)</option>
+        <option value="tela_h3_ref2va" {% if cur_s_quality == 'tela_h3_ref2va' %}selected{% endif %}>Tela MiniMax-H3 Ref2VA (INT4 · L4/A100 Character Lock)</option>
+        <option value="tela_h3_fl2va" {% if cur_s_quality == 'tela_h3_fl2va' %}selected{% endif %}>Tela MiniMax-H3 FL2VA (INT4 · L4/A100 Keyframe I2V)</option>
+        <option value="a100_cinema" {% if cur_s_quality == 'a100_cinema' %}selected{% endif %}>Wan 2.1/2.2 14B Cinema (Vast/Colab A100)</option>
+        <option value="ss_cinema" {% if cur_s_quality == 'ss_cinema' %}selected{% endif %}>LTX-Video Fast I2V (A100/L4)</option>
+        <option value="production" {% if cur_s_quality == 'production' %}selected{% endif %}>Production (28 steps)</option>
+        <option value="fast" {% if cur_s_quality == 'fast' %}selected{% endif %}>Fast Draft (20 steps)</option>
       </select>
       <select name="server_target" aria-label="{{ L('Target Render Server', 'เลือกเซิร์ฟเวอร์เรนเดอร์') }}" style="width:auto;padding:5px 8px;font-size:12px">
+        <option value="vast" {% if c_vtarget == 'vast' %}selected{% endif %}>Vast.ai (RTX 4090 / A100)</option>
         <option value="split" {% if c_vtarget == 'split' %}selected{% endif %}>{{ L('Vast + Colab', 'Vast หลัก + Colab ช่วย') }}</option>
         <option value="balance">{{ L('Split 2x Parallel', 'แบ่งตอนรัน 2 เครื่อง') }}</option>
-        <option value="vast" {% if c_vtarget == 'vast' %}selected{% endif %}>Vast.ai A100</option>
         <option value="colab" {% if c_vtarget == 'colab' %}selected{% endif %}>Colab Pro+ (L4/A100)</option>
+        <option value="auto" {% if c_vtarget == 'auto' %}selected{% endif %}>{{ L('Auto (Best Available)', 'Auto เลือกเครื่องว่างอัตโนมัติ') }}</option>
       </select>
       <button class="btn-ios-primary btn-small" type="submit">{{ L('Render Season', 'เรนเดอร์ทั้งซีรีส์') }}</button>
     </form>
