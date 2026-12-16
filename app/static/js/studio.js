@@ -1768,15 +1768,52 @@ document.addEventListener("submit", (ev) => {
 /* Poll VPS background task status (reassemble / audio / etc.) so banner persists across page reloads */
 (function () {
   const progCard = document.getElementById("progress-card");
-  const epId = progCard && progCard.dataset ? progCard.dataset.episode : "";
-  if (!epId) return;
   const banner = document.getElementById("action-progress-banner");
+  const epId = (banner && banner.dataset && banner.dataset.episode) || (progCard && progCard.dataset ? progCard.dataset.episode : "");
+  const csrf = (banner && banner.dataset && banner.dataset.csrf) || "";
+  if (!epId) return;
   const label = document.getElementById("action-prog-label");
   const timer = document.getElementById("action-prog-timer");
   const fill = document.getElementById("action-prog-fill");
+  const killBtn = document.getElementById("action-prog-kill");
+  const dot = document.getElementById("action-prog-dot");
   if (!banner || !label || !timer || !fill) return;
   let wasRunning = false;
+  let pollTimer = null;
   const fmt = (sec) => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+
+  if (killBtn) {
+    killBtn.addEventListener("click", async () => {
+      if (!confirm("ต้องการหยุด (Kill) งานพื้นหลังและโปรเซส FFmpeg ของตอนนี้ทันทีหรือไม่?")) return;
+      killBtn.disabled = true;
+      killBtn.textContent = "กำลังหยุด...";
+      try {
+        const fd = new FormData();
+        fd.append("csrf", csrf);
+        const r = await fetch(`/studio/episodes/${epId}/bg-kill`, {
+          method: "POST",
+          body: fd,
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        });
+        const d = await r.json().catch(() => ({}));
+        if (pollTimer) clearTimeout(pollTimer);
+        if (window.__actionProgTimer) clearInterval(window.__actionProgTimer);
+        wasRunning = false;
+        killBtn.hidden = true;
+        if (dot) dot.style.background = "#ef4444";
+        banner.style.background = "rgba(239,68,68,0.10)";
+        banner.style.borderColor = "rgba(239,68,68,0.35)";
+        fill.style.width = "100%";
+        fill.style.background = "#ef4444";
+        label.textContent = d && d.message ? d.message : "ยกเลิกงานพื้นหลังแล้ว";
+      } catch (_) {
+        killBtn.disabled = false;
+        killBtn.textContent = "หยุด (Kill)";
+      }
+    });
+  }
+
   const poll = async () => {
     try {
       const r = await fetch(`/studio/episodes/${epId}/bg-status`, { credentials: "same-origin" });
@@ -1789,10 +1826,18 @@ document.addEventListener("submit", (ev) => {
       fill.style.width = Math.max(8, Math.min(100, Number(d.progress || 15))) + "%";
       if (d.state === "running") {
         wasRunning = true;
+        if (killBtn) {
+          killBtn.hidden = false;
+          killBtn.disabled = false;
+          killBtn.textContent = "หยุด (Kill)";
+        }
+        if (dot) dot.style.background = "";
+        fill.style.background = "";
         banner.style.background = "rgba(37,99,235,0.08)";
         banner.style.borderColor = "rgba(37,99,235,0.28)";
-        setTimeout(poll, 2500);
+        pollTimer = setTimeout(poll, 2500);
       } else if (d.state === "done") {
+        if (killBtn) killBtn.hidden = true;
         banner.style.background = "rgba(16,185,129,0.10)";
         banner.style.borderColor = "rgba(16,185,129,0.35)";
         if (d.message) label.textContent = `${d.label} — ${d.message}`;
@@ -1800,7 +1845,14 @@ document.addEventListener("submit", (ev) => {
           wasRunning = false;
           setTimeout(() => window.location.reload(), 1200);
         }
+      } else if (d.state === "cancelled") {
+        if (killBtn) killBtn.hidden = true;
+        if (dot) dot.style.background = "#f59e0b";
+        banner.style.background = "rgba(245,158,11,0.10)";
+        banner.style.borderColor = "rgba(245,158,11,0.35)";
+        label.textContent = `${d.label}${d.message ? " — " + d.message : ""}`;
       } else if (d.state === "error") {
+        if (killBtn) killBtn.hidden = true;
         banner.style.background = "rgba(239,68,68,0.10)";
         banner.style.borderColor = "rgba(239,68,68,0.35)";
         label.textContent = `${d.label}${d.message ? ": " + d.message : ""}`;

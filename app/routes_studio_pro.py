@@ -2337,6 +2337,7 @@ def reassemble_episode_route(
         folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
         folder.mkdir(parents=True, exist_ok=True)
         bg_file = folder / ".bg_task.json"
+        cancel_file = folder / ".bg_cancel"
         if bg_file.is_file():
             try:
                 cur_bg = json.loads(bg_file.read_text(encoding="utf-8"))
@@ -2348,6 +2349,10 @@ def reassemble_episode_route(
                     return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
             except Exception:
                 pass
+        try:
+            cancel_file.unlink(missing_ok=True)
+        except Exception:
+            pass
 
         master = folder / "final_9x16.mp4"
         out_4_5 = folder / "final_4x5.mp4"
@@ -2386,6 +2391,8 @@ def reassemble_episode_route(
             from app.database import SessionLocal as _BgSL
             bg_db = _BgSL()
             try:
+                if cancel_file.is_file():
+                    return
                 _write_bg("running", "กำลังรวมคลิป + เบิร์นซับ Prompt + โลโก้ (1080×1920)...", 35, started_at=t_start)
                 burn_master(
                     clips,
@@ -2396,6 +2403,8 @@ def reassemble_episode_route(
                     subtitle_style=sub_style,
                     watermark_path=wm_path if wm_path.is_file() else None,
                 )
+                if cancel_file.is_file():
+                    return
                 if audio_cfg.get("bgm_mood", "none") != "none":
                     _write_bg("running", "กำลังมิกซ์เพลงประกอบ (BGM ducking)...", 80, started_at=t_start)
                     mix_bgm_ducking(
@@ -2406,6 +2415,8 @@ def reassemble_episode_route(
                         bool(audio_cfg.get("auto_duck", True)),
                         custom_bgm_path=folder / "custom_bgm.mp3",
                     )
+                if cancel_file.is_file():
+                    return
                 bg_ep = bg_db.get(Episode, ep_id)
                 if bg_ep is not None:
                     bg_ep.final_video_9_16 = str(master) if master.is_file() else None
@@ -2419,8 +2430,12 @@ def reassemble_episode_route(
                     upload_many([(master, rel_m)])
                 except Exception:
                     pass
+                if cancel_file.is_file():
+                    return
                 _write_bg("done", "ประกอบวิดีโอ Full HD 1080×1920 เสร็จแล้ว!", 100, f"รวม {len(clips)} ฉากเรียบร้อย พร้อมเปิดดูทันที", started_at=t_start)
             except Exception as exc:
+                if cancel_file.is_file():
+                    return
                 _write_bg("error", "ประกอบวิดีโอไม่สำเร็จ", 0, f"{exc.__class__.__name__}: {str(exc)[:140]}", started_at=t_start)
             finally:
                 bg_db.close()
@@ -2458,11 +2473,111 @@ def episode_bg_status_route(request: Request, episode_id: int):
         now_ts = time.time()
         started = float(data.get("started_at") or now_ts)
         updated = float(data.get("updated_at") or started)
-        if data.get("state") == "done" and (now_ts - updated) > 120:
+        if data.get("state") in ("done", "cancelled") and (now_ts - updated) > 120:
             return JSONResponse({"ok": True, "state": "idle"})
         data["elapsed_s"] = max(0, int(now_ts - started))
         data["ok"] = True
         return JSONResponse(data)
+    finally:
+        db.close()
+
+
+def _kill_episode_ffmpeg(folder: Path) -> int:
+    """Safely terminate ffmpeg processes operating strictly on this episode's storage directory."""
+    import os
+    import signal
+
+    needle = str(folder.resolve())
+    matched: list[int] = []
+    proc_root = Path("/proc")
+    if proc_root.is_dir():
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                cmdline = (entry / "cmdline").read_bytes().decode("utf-8", errors="ignore").replace("\x00", " ")
+                if "ffmpeg" in cmdline and needle in cmdline:
+                    pid = int(entry.name)
+                    if pid != os.getpid():
+                        matched.append(pid)
+            except Exception:
+                continue
+    killed = 0
+    for pid in matched:
+        try:
+            os.kill(pid, signal.SIGTERM)
+            killed += 1
+        except Exception:
+            pass
+    if matched:
+        time.sleep(0.6)
+        for pid in matched:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except Exception:
+                pass
+    return killed
+
+
+@router.post("/studio/episodes/{episode_id}/bg-kill")
+def episode_bg_kill_route(request: Request, episode_id: int, csrf: str = Form("")):
+    """Cancel a running background task and terminate its episode-scoped FFmpeg processes."""
+    from app.main import _own_episode, current_user, db_session, flash, verify_csrf
+
+    wants_json = "application/json" in (request.headers.get("accept") or "").lower()
+    if not verify_csrf(request, csrf):
+        if wants_json:
+            return JSONResponse({"ok": False, "error": "เซสชันหมดอายุ กรุณารีเฟรชหน้า"}, status_code=403)
+        flash(request, "เซสชันหมดอายุ กรุณารีเฟรชหน้า", "warn")
+        return RedirectResponse(f"/studio/episodes/{episode_id}", status_code=303)
+
+    db = db_session()
+    try:
+        user = current_user(request, db)
+        if user is None:
+            if wants_json:
+                return JSONResponse({"ok": False, "error": "กรุณาเข้าสู่ระบบ"}, status_code=401)
+            return RedirectResponse("/login", status_code=303)
+        episode = _own_episode(db, user, episode_id)
+        if episode is None:
+            if wants_json:
+                return JSONResponse({"ok": False, "error": "ไม่พบตอน"}, status_code=404)
+            return RedirectResponse("/studio", status_code=303)
+
+        folder = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
+        folder.mkdir(parents=True, exist_ok=True)
+        cancel_file = folder / ".bg_cancel"
+        bg_file = folder / ".bg_task.json"
+        now_ts = time.time()
+        cancel_file.write_text(str(now_ts), encoding="utf-8")
+        killed = _kill_episode_ffmpeg(folder)
+        started_at = now_ts
+        if bg_file.is_file():
+            try:
+                old = json.loads(bg_file.read_text(encoding="utf-8"))
+                started_at = float(old.get("started_at") or now_ts)
+            except Exception:
+                pass
+        msg = f"ยกเลิกงานพื้นหลังเรียบร้อย (หยุดโปรเซส FFmpeg {killed} ตัว)" if killed else "ยกเลิกงานพื้นหลังเรียบร้อยแล้ว"
+        bg_file.write_text(
+            json.dumps(
+                {
+                    "state": "cancelled",
+                    "action": "reassemble",
+                    "label": "หยุดงานพื้นหลังแล้ว",
+                    "progress": 0,
+                    "started_at": started_at,
+                    "updated_at": now_ts,
+                    "message": msg,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        if wants_json:
+            return JSONResponse({"ok": True, "state": "cancelled", "killed": killed, "message": msg})
+        flash(request, msg, "info")
+        return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
     finally:
         db.close()
 

@@ -212,13 +212,16 @@
       </form>
     </div>
   </div>
-  <div id="action-progress-banner" hidden style="margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(15,23,42,0.06);border:1px solid rgba(15,23,42,0.12)">
+  <div id="action-progress-banner" data-episode="{{ episode.id }}" data-csrf="{{ csrf }}" hidden style="margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(15,23,42,0.06);border:1px solid rgba(15,23,42,0.12)">
     <div class="row" style="justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
-      <div class="row" style="gap:8px;align-items:center">
-        <span class="prog-live-dot"></span>
+      <div class="row" style="gap:8px;align-items:center;min-width:0">
+        <span class="prog-live-dot" id="action-prog-dot"></span>
         <strong id="action-prog-label" style="font-size:13px">กำลังทำงาน...</strong>
       </div>
-      <span id="action-prog-timer" class="tiny" style="font-variant-numeric:tabular-nums;font-weight:700">00:00</span>
+      <div class="row" style="gap:8px;align-items:center;flex-shrink:0">
+        <span id="action-prog-timer" class="tiny" style="font-variant-numeric:tabular-nums;font-weight:700">00:00</span>
+        <button type="button" id="action-prog-kill" hidden style="padding:3px 10px;border-radius:999px;border:1px solid rgba(220,38,38,0.45);background:rgba(220,38,38,0.10);color:#b91c1c;font-size:11px;font-weight:700;cursor:pointer" title="ยกเลิกงานพื้นหลังและหยุดโปรเซส FFmpeg ของตอนนี้ทันที">หยุด (Kill)</button>
+      </div>
     </div>
     <div class="progress prog-track" style="height:6px"><span id="action-prog-fill" class="prog-fill" style="width:12%;transition:width 0.6s ease"></span></div>
   </div>
