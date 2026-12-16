@@ -413,7 +413,7 @@
     {% for sc in scenes %}
       {% set cue_ns.items = cue_ns.items + [{"dur": sc.duration_sec or 0, "text": sc.dialogue_text or ""}] %}
     {% endfor %}
-    <div class="phone" id="preview-frame" data-videos='{{ {"9:16": ("/media/" ~ videos["9:16"] ~ vq) if videos["9:16"] else "", "4:5": ("/media/" ~ videos["4:5"] ~ vq) if videos["4:5"] else "", "16:9": ("/media/" ~ videos["16:9"] ~ vq) if videos["16:9"] else ""}|tojson }}' data-cues='{{ cue_ns.items|tojson }}'>
+    <div class="phone" id="preview-frame" data-videos='{{ {"9:16": ("/media/" ~ videos.get("9:16") ~ vq) if videos.get("9:16") else "", "4:5": ("/media/" ~ videos.get("4:5") ~ vq) if videos.get("4:5") else "", "16:9": ("/media/" ~ videos.get("16:9") ~ vq) if videos.get("16:9") else ""}|tojson }}' data-cues='{{ cue_ns.items|tojson }}'>
       {% if video_rel %}
         <video id="preview-video" controls playsinline preload="metadata" aria-label="{{ episode.title }}" src="/media/{{ video_rel }}{{ vq }}"></video>
       {% else %}
@@ -456,11 +456,11 @@
       <a class="aspect-btn" href="/studio/episodes/{{ episode.id }}/auto-subtitles.srt" download title="{{ L('Download Auto Subtitle SRT', 'ดาวน์โหลดซับอัตโนมัติ .srt') }}">.srt</a>
       <a class="aspect-btn" href="/studio/episodes/{{ episode.id }}/subtitles.ass" download title="{{ L('Download Prompt Font ASS Subtitle', 'ดาวน์โหลดซับฟอนต์ Prompt .ass') }}">.ass</a>
     </div>
-    {% if videos["9:16"] or videos["4:5"] or videos["16:9"] %}
+    {% if videos.get("9:16") or videos.get("4:5") or videos.get("16:9") %}
     <div class="row mt-8" style="justify-content:center" aria-label="Downloads">
-      {% if videos["9:16"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['9:16'] }}{{ vq }}" download>9:16</a>{% endif %}
-      {% if videos["4:5"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['4:5'] }}{{ vq }}" download>4:5</a>{% endif %}
-      {% if videos["16:9"] %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos['16:9'] }}{{ vq }}" download>16:9</a>{% endif %}
+      {% if videos.get("9:16") %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos.get('9:16') }}{{ vq }}" download>9:16</a>{% endif %}
+      {% if videos.get("4:5") %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos.get('4:5') }}{{ vq }}" download>4:5</a>{% endif %}
+      {% if videos.get("16:9") %}<a class="btn-ios-quiet btn-small" href="/media/{{ videos.get('16:9') }}{{ vq }}" download>16:9</a>{% endif %}
     </div>
     {% endif %}
   </section>
@@ -481,7 +481,7 @@
             {% endif %}
           </div>
           <div class="row" style="gap:6px;flex-wrap:wrap">
-            <form method="post" action="/studio/episodes/{{ episode.id }}/auto-subtitle" style="margin:0">
+            <form method="post" action="/studio/episodes/{{ episode.id }}/auto-subtitle" style="margin:0" data-prog-action="กำลังสร้างซับไตเติลอัตโนมัติ (Prompt Full HD)..." data-prog-est="25">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="reburn" value="1">
               <button class="btn-ios-primary btn-small" type="submit" {% if not scenes or is_busy %}disabled{% endif %}>{{ L('Auto Subtitle (Prompt)', 'สร้าง Auto Subtitle (Prompt)') }}</button>
@@ -1195,8 +1195,14 @@
           var u9 = shell.getAttribute("data-src-916") || "";
           if (box) { box.classList.add("is-9-16"); box.classList.remove("is-16-9"); }
           if (empty169) empty169.hidden = true;
-          if (vid) { vid.hidden = false; if (u9) { vid.src = u9; vid.load(); } }
-          if (dl && u9) { dl.hidden = false; dl.href = u9; }
+          if (!u9) {
+            if (vid) { vid.pause(); vid.hidden = true; }
+            if (dl) dl.hidden = true;
+            if (statusEl) statusEl.textContent = "ไม่มีคลิป 9:16";
+            return;
+          }
+          if (vid) { vid.hidden = false; vid.src = u9; vid.load(); }
+          if (dl) { dl.hidden = false; dl.href = u9; }
           if (statusEl) statusEl.textContent = "";
           return;
         }

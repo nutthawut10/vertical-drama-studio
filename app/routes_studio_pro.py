@@ -2201,7 +2201,11 @@ def regen_voice_and_remix_route(
                 voice_target=str(c_prefs.get("voice_target") or ""),
             )
         except Exception as exc:
-            return JSONResponse({"ok": False, "error": f"สร้างเสียงไม่สำเร็จ ({exc.__class__.__name__})"}, status_code=500)
+            msg = f"สร้างเสียงไม่สำเร็จ ({exc.__class__.__name__})"
+            if wants_json:
+                return JSONResponse({"ok": False, "error": msg}, status_code=500)
+            flash(request, msg, "danger")
+            return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
         if provider == "silent" or not audio.is_file() or audio.stat().st_size == 0:
             msg = "สร้างเสียงพากย์ใหม่ไม่สำเร็จ"
             if wants_json:
@@ -2368,21 +2372,21 @@ def reassemble_episode_route(
 
         def _write_bg(state: str, label: str, progress: int, message: str = "", started_at: float | None = None) -> None:
             now_ts = time.time()
-            bg_file.write_text(
-                json.dumps(
-                    {
-                        "state": state,
-                        "action": "reassemble",
-                        "label": label,
-                        "progress": progress,
-                        "started_at": started_at or now_ts,
-                        "updated_at": now_ts,
-                        "message": message,
-                    },
-                    ensure_ascii=False,
-                ),
-                encoding="utf-8",
+            payload = json.dumps(
+                {
+                    "state": state,
+                    "action": "reassemble",
+                    "label": label,
+                    "progress": progress,
+                    "started_at": started_at or now_ts,
+                    "updated_at": now_ts,
+                    "message": message,
+                },
+                ensure_ascii=False,
             )
+            tmp_bg = bg_file.with_suffix(".json.tmp")
+            tmp_bg.write_text(payload, encoding="utf-8")
+            tmp_bg.replace(bg_file)
 
         t_start = time.time()
         _write_bg("running", "กำลังประกอบวิดีโอใหม่ (Full HD 1080p + ซับ + โลโก้)...", 15, started_at=t_start)
@@ -2475,6 +2479,8 @@ def episode_bg_status_route(request: Request, episode_id: int):
         updated = float(data.get("updated_at") or started)
         if data.get("state") in ("done", "cancelled") and (now_ts - updated) > 120:
             return JSONResponse({"ok": True, "state": "idle"})
+        if data.get("state") == "running" and (now_ts - updated) > 1800:
+            return JSONResponse({"ok": True, "state": "idle"})
         data["elapsed_s"] = max(0, int(now_ts - started))
         data["ok"] = True
         return JSONResponse(data)
@@ -2554,18 +2560,21 @@ def episode_bg_kill_route(request: Request, episode_id: int, csrf: str = Form(""
         cancel_file.write_text(str(now_ts), encoding="utf-8")
         killed = _kill_episode_ffmpeg(folder)
         started_at = now_ts
+        prev_action = "reassemble"
         if bg_file.is_file():
             try:
                 old = json.loads(bg_file.read_text(encoding="utf-8"))
                 started_at = float(old.get("started_at") or now_ts)
+                prev_action = str(old.get("action") or "reassemble")
             except Exception:
                 pass
         msg = f"ยกเลิกงานพื้นหลังเรียบร้อย (หยุดโปรเซส FFmpeg {killed} ตัว)" if killed else "ยกเลิกงานพื้นหลังเรียบร้อยแล้ว"
-        bg_file.write_text(
+        tmp_bg = bg_file.with_suffix(".json.tmp")
+        tmp_bg.write_text(
             json.dumps(
                 {
                     "state": "cancelled",
-                    "action": "reassemble",
+                    "action": prev_action,
                     "label": "หยุดงานพื้นหลังแล้ว",
                     "progress": 0,
                     "started_at": started_at,
@@ -2576,6 +2585,7 @@ def episode_bg_kill_route(request: Request, episode_id: int, csrf: str = Form(""
             ),
             encoding="utf-8",
         )
+        tmp_bg.replace(bg_file)
         if wants_json:
             return JSONResponse({"ok": True, "state": "cancelled", "killed": killed, "message": msg})
         flash(request, msg, "info")
@@ -3323,12 +3333,19 @@ def generate_episode_cover_route(request: Request, episode_id: int, csrf: str = 
         episode = _own_episode(db, user, episode_id)
         if episode is None or episode.series is None:
             return RedirectResponse("/studio", status_code=303)
-        res = generate_episode_cover(episode.series, episode, ratios=("9x16", "16x9"))
-        flash(
-            request,
-            f"สร้างปกตอนที่ {episode.episode_number} (9:16 + 16:9 · ฟอนต์ {res.get('font', 'Prompt')}) จากภาพ Highlight ({res.get('source', '')}) เรียบร้อยแล้ว",
-            "ok",
-        )
+        try:
+            res = generate_episode_cover(episode.series, episode, ratios=("9x16", "16x9"))
+            flash(
+                request,
+                f"สร้างปกตอนที่ {episode.episode_number} (9:16 + 16:9 · ฟอนต์ {res.get('font', 'Prompt')}) จากภาพ Highlight ({res.get('source', '')}) เรียบร้อยแล้ว",
+                "ok",
+            )
+        except Exception as exc:
+            flash(
+                request,
+                f"สร้างปกตอนที่ {episode.episode_number} ไม่สำเร็จ ({exc.__class__.__name__}: {str(exc)[:100]})",
+                "warn",
+            )
         return RedirectResponse(f"/studio/episodes/{episode.id}", status_code=303)
     finally:
         db.close()

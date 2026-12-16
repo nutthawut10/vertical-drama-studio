@@ -491,7 +491,7 @@
         const oldToast = document.getElementById("preview-ratio-toast");
         if (oldToast) oldToast.textContent = "";
       }
-      const targetSrc = exactSrc || renderedVideos["9:16"] || renderedVideos["16:9"] || "";
+      const targetSrc = exactSrc || renderedVideos["9:16"] || renderedVideos["16:9"] || renderedVideos["4:5"] || "";
       if (!video || !targetSrc) return;
 
       const targetAbs = resolveUrl(targetSrc);
@@ -501,7 +501,13 @@
       const wasPlaying = !video.paused && !video.ended;
       const curTime = video.currentTime || 0;
 
+      if (video.__ratioMetaHandler) {
+        video.removeEventListener("loadedmetadata", video.__ratioMetaHandler);
+        video.__ratioMetaHandler = null;
+      }
+
       const onLoadedMetadata = () => {
+        video.__ratioMetaHandler = null;
         if (curTime > 0 && Number.isFinite(video.duration) && video.duration > 0) {
           video.currentTime = Math.min(curTime, Math.max(0, video.duration - 0.05));
         }
@@ -515,6 +521,7 @@
         }
       };
 
+      video.__ratioMetaHandler = onLoadedMetadata;
       video.addEventListener("loadedmetadata", onLoadedMetadata, { once: true });
       video.src = targetSrc;
       video.load();
@@ -1000,6 +1007,7 @@
     });
     sortable.addEventListener("drop", async (e) => {
       e.preventDefault();
+      if (!dragged) return;
       const ep = sortable.dataset.episode;
       const csrf = sortable.dataset.csrf || "";
       const order = Array.from(sortable.querySelectorAll(".scene-link[data-scene-id]"))
@@ -1733,131 +1741,169 @@
       openLb(unique, startAt);
     });
   })();
-})();
-
-/* Live Action Progress Banner for toolbar & per-scene forms */
-document.addEventListener("submit", (ev) => {
-  const form = ev.target;
-  if (!form || !form.dataset || !form.dataset.progAction) return;
-  const banner = document.getElementById("action-progress-banner");
-  const label = document.getElementById("action-prog-label");
-  const timer = document.getElementById("action-prog-timer");
-  const fill = document.getElementById("action-prog-fill");
-  const est = Math.max(8, Number(form.dataset.progEst || 20));
-  if (banner && label && timer && fill) {
-    banner.hidden = false;
-    label.textContent = form.dataset.progAction;
-    banner.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    const started = Date.now();
-    let pct = 10;
-    fill.style.width = pct + "%";
-    const tick = () => {
-      const s = Math.floor((Date.now() - started) / 1000);
-      const mm = String(Math.floor(s / 60)).padStart(2, "0");
-      const ss = String(s % 60).padStart(2, "0");
-      timer.textContent = `${mm}:${ss}`;
-      pct = Math.min(92, Math.round(10 + 82 * (1 - Math.exp(-s / (est * 0.65)))));
-      fill.style.width = pct + "%";
-    };
-    tick();
-    if (window.__actionProgTimer) clearInterval(window.__actionProgTimer);
-    window.__actionProgTimer = setInterval(tick, 1000);
-  }
-});
-
-/* Poll VPS background task status (reassemble / audio / etc.) so banner persists across page reloads */
-(function () {
-  const progCard = document.getElementById("progress-card");
-  const banner = document.getElementById("action-progress-banner");
-  const epId = (banner && banner.dataset && banner.dataset.episode) || (progCard && progCard.dataset ? progCard.dataset.episode : "");
-  const csrf = (banner && banner.dataset && banner.dataset.csrf) || "";
-  if (!epId) return;
-  const label = document.getElementById("action-prog-label");
-  const timer = document.getElementById("action-prog-timer");
-  const fill = document.getElementById("action-prog-fill");
-  const killBtn = document.getElementById("action-prog-kill");
-  const dot = document.getElementById("action-prog-dot");
-  if (!banner || !label || !timer || !fill) return;
-  let wasRunning = false;
-  let pollTimer = null;
-  const fmt = (sec) => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
-
-  if (killBtn) {
-    killBtn.addEventListener("click", async () => {
-      if (!confirm("ต้องการหยุด (Kill) งานพื้นหลังและโปรเซส FFmpeg ของตอนนี้ทันทีหรือไม่?")) return;
-      killBtn.disabled = true;
-      killBtn.textContent = "กำลังหยุด...";
-      try {
-        const fd = new FormData();
-        fd.append("csrf", csrf);
-        const r = await fetch(`/studio/episodes/${epId}/bg-kill`, {
-          method: "POST",
-          body: fd,
-          credentials: "same-origin",
-          headers: { Accept: "application/json" },
-        });
-        const d = await r.json().catch(() => ({}));
-        if (pollTimer) clearTimeout(pollTimer);
-        if (window.__actionProgTimer) clearInterval(window.__actionProgTimer);
-        wasRunning = false;
+  /* ── Live Action Progress Banner for toolbar & per-scene forms ───────── */
+  document.addEventListener("submit", (ev) => {
+    if (ev.defaultPrevented) return;
+    const form = ev.target;
+    if (!form || !form.dataset || !form.dataset.progAction) return;
+    const banner = document.getElementById("action-progress-banner");
+    const label = document.getElementById("action-prog-label");
+    const timer = document.getElementById("action-prog-timer");
+    const fill = document.getElementById("action-prog-fill");
+    const dot = document.getElementById("action-prog-dot");
+    const killBtn = document.getElementById("action-prog-kill");
+    const est = Math.max(8, Number(form.dataset.progEst || 20));
+    if (banner && label && timer && fill) {
+      banner.hidden = false;
+      banner.style.background = "rgba(37,99,235,0.08)";
+      banner.style.borderColor = "rgba(37,99,235,0.28)";
+      if (dot) dot.style.background = "";
+      fill.style.background = "";
+      if (killBtn) {
         killBtn.hidden = true;
-        if (dot) dot.style.background = "#ef4444";
-        banner.style.background = "rgba(239,68,68,0.10)";
-        banner.style.borderColor = "rgba(239,68,68,0.35)";
-        fill.style.width = "100%";
-        fill.style.background = "#ef4444";
-        label.textContent = d && d.message ? d.message : "ยกเลิกงานพื้นหลังแล้ว";
-      } catch (_) {
         killBtn.disabled = false;
         killBtn.textContent = "หยุด (Kill)";
       }
-    });
-  }
+      label.textContent = form.dataset.progAction;
+      banner.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      const started = Date.now();
+      let pct = 10;
+      fill.style.width = pct + "%";
+      const tick = () => {
+        const s = Math.floor((Date.now() - started) / 1000);
+        const mm = String(Math.floor(s / 60)).padStart(2, "0");
+        const ss = String(s % 60).padStart(2, "0");
+        timer.textContent = `${mm}:${ss}`;
+        pct = Math.min(92, Math.round(10 + 82 * (1 - Math.exp(-s / (est * 0.65)))));
+        fill.style.width = pct + "%";
+      };
+      tick();
+      if (window.__actionProgTimer) clearInterval(window.__actionProgTimer);
+      window.__actionProgTimer = setInterval(tick, 1000);
+    }
+  });
 
-  const poll = async () => {
-    try {
-      const r = await fetch(`/studio/episodes/${epId}/bg-status`, { credentials: "same-origin" });
-      if (!r.ok) return;
-      const d = await r.json();
-      if (!d || d.state === "idle") return;
-      banner.hidden = false;
-      label.textContent = d.label || "กำลังทำงานพื้นหลัง...";
-      timer.textContent = fmt(Number(d.elapsed_s || 0));
-      fill.style.width = Math.max(8, Math.min(100, Number(d.progress || 15))) + "%";
-      if (d.state === "running") {
-        wasRunning = true;
-        if (killBtn) {
-          killBtn.hidden = false;
+  /* ── Poll VPS background task status (reassemble / audio / etc.) ─────── */
+  (function initBgStatusPolling() {
+    const progCard = document.getElementById("progress-card");
+    const banner = document.getElementById("action-progress-banner");
+    const epId = (banner && banner.dataset && banner.dataset.episode) || (progCard && progCard.dataset ? progCard.dataset.episode : "");
+    const csrf = (banner && banner.dataset && banner.dataset.csrf) || "";
+    if (!epId) return;
+    const label = document.getElementById("action-prog-label");
+    const timer = document.getElementById("action-prog-timer");
+    const fill = document.getElementById("action-prog-fill");
+    const killBtn = document.getElementById("action-prog-kill");
+    const dot = document.getElementById("action-prog-dot");
+    if (!banner || !label || !timer || !fill) return;
+    let wasRunning = false;
+    let pollTimer = null;
+    const clearActionTimer = () => {
+      if (window.__actionProgTimer) {
+        clearInterval(window.__actionProgTimer);
+        window.__actionProgTimer = null;
+      }
+    };
+    const fmt = (sec) => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+
+    if (killBtn) {
+      killBtn.addEventListener("click", async () => {
+        if (modalOpen) return;
+        const confirmed = await confirmDialog({
+          title: "ยืนยันการหยุดงาน",
+          message: "ต้องการหยุด (Kill) งานพื้นหลังและโปรเซส FFmpeg ของตอนนี้ทันทีหรือไม่?",
+          tone: "danger",
+        });
+        if (!confirmed) return;
+        killBtn.disabled = true;
+        killBtn.textContent = "กำลังหยุด...";
+        try {
+          const fd = new FormData();
+          fd.append("csrf", csrf);
+          const r = await fetch(`/studio/episodes/${epId}/bg-kill`, {
+            method: "POST",
+            body: fd,
+            credentials: "same-origin",
+            headers: { Accept: "application/json" },
+          });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            killBtn.disabled = false;
+            killBtn.textContent = "หยุด (Kill)";
+            label.textContent = (d && (d.message || d.detail || d.error)) || "ยกเลิกงานไม่สำเร็จ";
+            return;
+          }
+          if (pollTimer) clearTimeout(pollTimer);
+          clearActionTimer();
+          wasRunning = false;
+          killBtn.hidden = true;
+          if (dot) dot.style.background = "#ef4444";
+          banner.style.background = "rgba(239,68,68,0.10)";
+          banner.style.borderColor = "rgba(239,68,68,0.35)";
+          fill.style.width = "100%";
+          fill.style.background = "#ef4444";
+          label.textContent = d && d.message ? d.message : "ยกเลิกงานพื้นหลังแล้ว";
+        } catch (_) {
           killBtn.disabled = false;
           killBtn.textContent = "หยุด (Kill)";
         }
-        if (dot) dot.style.background = "";
-        fill.style.background = "";
-        banner.style.background = "rgba(37,99,235,0.08)";
-        banner.style.borderColor = "rgba(37,99,235,0.28)";
-        pollTimer = setTimeout(poll, 2500);
-      } else if (d.state === "done") {
-        if (killBtn) killBtn.hidden = true;
-        banner.style.background = "rgba(16,185,129,0.10)";
-        banner.style.borderColor = "rgba(16,185,129,0.35)";
-        if (d.message) label.textContent = `${d.label} — ${d.message}`;
-        if (wasRunning) {
-          wasRunning = false;
-          setTimeout(() => window.location.reload(), 1200);
+      });
+    }
+
+    const poll = async () => {
+      try {
+        const r = await fetch(`/studio/episodes/${epId}/bg-status`, { credentials: "same-origin" });
+        if (!r.ok) return;
+        const d = await r.json().catch(() => null);
+        if (!d || d.state === "idle") return;
+        banner.hidden = false;
+        label.textContent = d.label || "กำลังทำงานพื้นหลัง...";
+        timer.textContent = fmt(Number(d.elapsed_s || 0));
+        fill.style.width = Math.max(8, Math.min(100, Number(d.progress || 15))) + "%";
+        if (d.state === "running") {
+          clearActionTimer();
+          wasRunning = true;
+          if (killBtn) {
+            killBtn.hidden = false;
+            killBtn.disabled = false;
+            killBtn.textContent = "หยุด (Kill)";
+          }
+          if (dot) dot.style.background = "";
+          fill.style.background = "";
+          banner.style.background = "rgba(37,99,235,0.08)";
+          banner.style.borderColor = "rgba(37,99,235,0.28)";
+          pollTimer = setTimeout(poll, 2500);
+        } else if (d.state === "done") {
+          clearActionTimer();
+          if (killBtn) killBtn.hidden = true;
+          if (dot) dot.style.background = "#10b981";
+          fill.style.background = "#10b981";
+          banner.style.background = "rgba(16,185,129,0.10)";
+          banner.style.borderColor = "rgba(16,185,129,0.35)";
+          if (d.message) label.textContent = `${d.label} — ${d.message}`;
+          if (wasRunning) {
+            wasRunning = false;
+            setTimeout(() => window.location.reload(), 1200);
+          }
+        } else if (d.state === "cancelled") {
+          clearActionTimer();
+          if (killBtn) killBtn.hidden = true;
+          if (dot) dot.style.background = "#f59e0b";
+          fill.style.background = "#f59e0b";
+          banner.style.background = "rgba(245,158,11,0.10)";
+          banner.style.borderColor = "rgba(245,158,11,0.35)";
+          label.textContent = `${d.label}${d.message ? " — " + d.message : ""}`;
+        } else if (d.state === "error") {
+          clearActionTimer();
+          if (killBtn) killBtn.hidden = true;
+          if (dot) dot.style.background = "#ef4444";
+          fill.style.background = "#ef4444";
+          banner.style.background = "rgba(239,68,68,0.10)";
+          banner.style.borderColor = "rgba(239,68,68,0.35)";
+          label.textContent = `${d.label}${d.message ? ": " + d.message : ""}`;
         }
-      } else if (d.state === "cancelled") {
-        if (killBtn) killBtn.hidden = true;
-        if (dot) dot.style.background = "#f59e0b";
-        banner.style.background = "rgba(245,158,11,0.10)";
-        banner.style.borderColor = "rgba(245,158,11,0.35)";
-        label.textContent = `${d.label}${d.message ? " — " + d.message : ""}`;
-      } else if (d.state === "error") {
-        if (killBtn) killBtn.hidden = true;
-        banner.style.background = "rgba(239,68,68,0.10)";
-        banner.style.borderColor = "rgba(239,68,68,0.35)";
-        label.textContent = `${d.label}${d.message ? ": " + d.message : ""}`;
-      }
-    } catch (_) {}
-  };
-  poll();
+      } catch (_) {}
+    };
+    poll();
+  })();
 })();
