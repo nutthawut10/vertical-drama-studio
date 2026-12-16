@@ -2347,8 +2347,10 @@ def _merge(job_id: int) -> None:
             )
             _apply_bgm(out_16_9)
             episode.final_video_16_9 = str(out_16_9) if out_16_9.is_file() else None
-            episode.final_video_9_16 = None
-            episode.final_video_4_5 = None
+            if master.is_file() and master.stat().st_size > 1000:
+                episode.final_video_9_16 = str(master)
+            if out_4_5.is_file() and out_4_5.stat().st_size > 1000:
+                episode.final_video_4_5 = str(out_4_5)
             outputs_to_upload.append(out_16_9)
         elif aspect_mode == "both":
             # Build BOTH native 9:16 AND native 16:9 Full HD (1080p) with properly proportioned Prompt subtitles + watermark!
