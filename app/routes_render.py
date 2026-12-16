@@ -263,9 +263,24 @@ def episode_render_state(request: Request, episode_id: int):
                 eta_sec = int(rem_units * rate + 25)  # +25s for final mux/burn
 
         # Pull cached live GPU telemetry (zero extra latency when cached; never crashes if offline/None!)
-        from app.services.compute_router import fetch_vast_status, parse_render_aspect_mode
+        from app.services.compute_router import fetch_vast_status, parse_render_aspect_mode, parse_render_task_id
 
-        aspect_mode = parse_render_aspect_mode(job.celery_task_id if job else "")
+        raw_task_id = job.celery_task_id if job else ""
+        aspect_mode = parse_render_aspect_mode(raw_task_id)
+        is_local_job, render_quality, render_backend = parse_render_task_id(raw_task_id)
+        stage = (
+            "vps_merge"
+            if step == "ffmpeg_merge"
+            else (
+                "gpu_queue"
+                if step == "queued"
+                else (
+                    "gpu_render"
+                    if step in {"video_scenes", "video", "tts_audio", "script", "character_images"}
+                    else step
+                )
+            )
+        )
         gpu_telemetry: dict = {
             "online": False,
             "provider": "Offline",
@@ -372,6 +387,11 @@ def episode_render_state(request: Request, episode_id: int):
                 "progress": smooth_progress,
                 "raw_progress": progress,
                 "job_id": job_id,
+                "stage": stage,
+                "aspect_mode": aspect_mode,
+                "quality": render_quality,
+                "backend": render_backend,
+                "is_local": is_local_job,
                 "can_cancel": can_cancel,
                 "cancelled": cancelled,
                 "elapsed_sec": elapsed_sec,

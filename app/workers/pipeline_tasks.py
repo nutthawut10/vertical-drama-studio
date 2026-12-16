@@ -57,6 +57,10 @@ _stop = threading.Event()
 _thread: threading.Thread | None = None
 _lane_lock = threading.Lock()
 _active_lanes: dict[int, str] = {}  # job_id -> "colab" | "vast" | "split" | "auto" | "local"
+_vps_post_lock = threading.Lock()
+_vps_post_queued_ids: set[int] = set()
+_vps_post_queue: _queue.Queue[int] = _queue.Queue()
+_vps_post_thread: threading.Thread | None = None
 
 _CANCEL_STEPS = {"cancelling", "cancelled"}
 _CANCEL_NOTE = "ยกเลิกโดยผู้ใช้"
@@ -664,6 +668,7 @@ def cancel_episode_jobs(db: Session, episode_id: int) -> int:
 
 def start_worker() -> None:
     global _thread
+    _ensure_vps_post_worker()
     recover_interrupted_jobs()
     if _thread and _thread.is_alive():
         return
@@ -676,7 +681,29 @@ def stop_worker() -> None:
     _stop.set()
 
 
+def _all_approved_clips_ready(db: Session, job: RenderJob) -> bool:
+    """True when every approved scene of the job's episode has a valid local clip file."""
+    episode = job.episode
+    if episode is None:
+        return False
+    scenes = [
+        s
+        for s in sorted(episode.scenes, key=lambda sc: sc.scene_order)
+        if getattr(s, "approval_status", "approved") == "approved"
+    ]
+    if not scenes:
+        return False
+    for s in scenes:
+        if not s.clip_path:
+            return False
+        cp = Path(s.clip_path)
+        if not cp.is_file() or cp.stat().st_size <= 1000:
+            return False
+    return True
+
+
 def recover_interrupted_jobs() -> None:
+    post_to_enqueue: list[int] = []
     db = SessionLocal()
     try:
         # Finalize jobs that were mid-cancel when the process stopped; never resurrect cancelled jobs.
@@ -694,6 +721,25 @@ def recover_interrupted_jobs() -> None:
                 db.flush()
                 _restore_episode_status(db, job.episode)
 
+        # Jobs interrupted during VPS post-production: resume FFmpeg merge directly if clips are ready.
+        post_jobs = (
+            db.query(RenderJob)
+            .filter(
+                RenderJob.current_step.in_(("ffmpeg_merge", "vps_post_queued")),
+                RenderJob.completed_at.is_(None),
+            )
+            .all()
+        )
+        for job in post_jobs:
+            if _all_approved_clips_ready(db, job):
+                job.current_step = "vps_post_queued"
+                job.progress_percent = max(job.progress_percent or 0, 86)
+                job.error_log = "ต่อคิวรวมไฟล์หลังบริการกลับมา"
+                post_to_enqueue.append(job.id)
+            else:
+                job.current_step = "queued"
+                job.error_log = "เริ่มใหม่หลังบริการกลับมา"
+
         jobs = (
             db.query(RenderJob)
             .filter(RenderJob.current_step == "running", RenderJob.completed_at.is_(None))
@@ -705,6 +751,44 @@ def recover_interrupted_jobs() -> None:
         db.commit()
     finally:
         db.close()
+
+    for jid in post_to_enqueue:
+        _enqueue_vps_post(jid)
+
+
+def _vps_post_loop() -> None:
+    while True:
+        job_id = _vps_post_queue.get()
+        try:
+            _run_vps_post_phase(job_id)
+        except Exception:
+            traceback.print_exc()
+        finally:
+            _vps_post_queue.task_done()
+
+
+def _ensure_vps_post_worker() -> None:
+    global _vps_post_thread
+    with _vps_post_lock:
+        if _vps_post_thread is not None and _vps_post_thread.is_alive():
+            return
+        _vps_post_thread = threading.Thread(
+            target=_vps_post_loop,
+            name="vps-post",
+            daemon=True,
+        )
+        _vps_post_thread.start()
+
+
+def _enqueue_vps_post(job_id: int) -> bool:
+    """Enqueue a job for single-worker VPS post-production. Returns False if already queued."""
+    with _vps_post_lock:
+        if job_id in _vps_post_queued_ids:
+            return False
+        _vps_post_queued_ids.add(job_id)
+        _vps_post_queue.put(job_id)
+    _ensure_vps_post_worker()
+    return True
 
 
 def _resolve_job_lane(db: Session, job: RenderJob) -> str:
@@ -735,11 +819,24 @@ def _can_start_lane(lane: str, running_lanes: set[str]) -> bool:
 
 
 def _run_job_in_lane(job_id: int, lane: str) -> None:
+    handed_off = False
+    cancel_registry.begin(job_id)
     try:
-        execute_job(job_id)
+        _run_gpu_phase(job_id)
+        # Hand off FFmpeg merge / subtitles / cover / teaser / NAS upload to the dedicated
+        # single-worker VPS post queue and release the GPU lane immediately.
+        _enqueue_vps_post(job_id)
+        handed_off = True
+    except JobCancelled:
+        _mark_cancelled(job_id)
+    except Exception as exc:
+        _fail_or_retry(job_id, exc)
     finally:
         with _lane_lock:
             _active_lanes.pop(job_id, None)
+        if not handed_off:
+            cancel_registry.end(job_id)
+            _last_db_check.pop(job_id, None)
 
 
 def _loop() -> None:
@@ -778,6 +875,9 @@ def _claim_next_for_lanes() -> tuple[int, str] | None:
             .all()
         )
         for job in candidates:
+            with _vps_post_lock:
+                if job.id in _vps_post_queued_ids:
+                    continue
             lane = _resolve_job_lane(db, job)
             with _lane_lock:
                 if not _can_start_lane(lane, set(_active_lanes.values())):
@@ -811,16 +911,43 @@ def _touch(job_id: int, step: str, progress: int) -> None:
         db.close()
 
 
-def execute_job(job_id: int) -> None:
+def _run_gpu_phase(job_id: int) -> None:
+    """GPU-heavy phase: script -> character ref -> scene video rendering."""
+    _check_cancel(job_id, force=True)
+    _ensure_script(job_id)
+    _touch(job_id, "character_ref", 18)
+    _ensure_characters(job_id)
+    _touch(job_id, "video_scenes", 30)
+    _render_scenes(job_id)
+    _check_cancel(job_id, force=True)
+    _touch(job_id, "ffmpeg_merge", 86)
+
+
+def _run_vps_post_phase(job_id: int) -> None:
+    """VPS-only post-production phase (single worker): FFmpeg merge -> subtitles/cover/teaser/NAS."""
     cancel_registry.begin(job_id)
     try:
         _check_cancel(job_id, force=True)
-        _ensure_script(job_id)
-        _touch(job_id, "character_ref", 18)
-        _ensure_characters(job_id)
-        _touch(job_id, "video_scenes", 30)
-        _render_scenes(job_id)
         _touch(job_id, "ffmpeg_merge", 86)
+        _merge(job_id)
+        _check_cancel(job_id, force=True)
+        _finish(job_id)
+    except JobCancelled:
+        _mark_cancelled(job_id)
+    except Exception as exc:
+        _fail_or_retry(job_id, exc)
+    finally:
+        with _vps_post_lock:
+            _vps_post_queued_ids.discard(job_id)
+        cancel_registry.end(job_id)
+        _last_db_check.pop(job_id, None)
+
+
+def execute_job(job_id: int) -> None:
+    """Run the full job synchronously end-to-end (fallback for direct callers)."""
+    cancel_registry.begin(job_id)
+    try:
+        _run_gpu_phase(job_id)
         _check_cancel(job_id)
         _merge(job_id)
         _check_cancel(job_id, force=True)

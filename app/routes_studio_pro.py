@@ -1804,7 +1804,7 @@ def assign_queue_job_server(
 ):
     """กำหนดหรือย้ายเซิร์ฟเวอร์เป้าหมาย (Auto / Split / Colab / Vast.ai) ให้กับงานที่รออยู่ในคิว."""
     from app.main import check_csrf, current_user, db_session, flash, go_login
-    from app.services.compute_router import VALID_BACKENDS, format_render_task_id, parse_render_task_id
+    from app.services.compute_router import VALID_BACKENDS, format_render_task_id, parse_render_aspect_mode, parse_render_task_id
 
     db = db_session()
     try:
@@ -1829,7 +1829,8 @@ def assign_queue_job_server(
         if is_local:
             flash(request, "งานพรีวิวในเครื่องไม่ได้รันบน GPU Server", "info")
             return RedirectResponse("/queue", status_code=303)
-        job.celery_task_id = format_render_task_id(qual, bk)
+        aspect_mode = parse_render_aspect_mode(job.celery_task_id)
+        job.celery_task_id = format_render_task_id(qual, bk, aspect_mode)
         db.commit()
         flash(request, f"กำหนดเซิร์ฟเวอร์ของงาน #{job.id} เป็น {bk.upper()} แล้ว", "ok")
         return RedirectResponse("/queue", status_code=303)
@@ -1844,7 +1845,7 @@ def auto_balance_queue_servers(
 ):
     """แบ่งงานที่รอคิวอยู่ทั้งหมดสลับกันระหว่าง Colab Pro+ และ Vast.ai เพื่อให้รัน 2 ตอนพร้อมกันทันที."""
     from app.main import check_csrf, current_user, db_session, flash, go_login
-    from app.services.compute_router import format_render_task_id, parse_render_task_id
+    from app.services.compute_router import format_render_task_id, parse_render_aspect_mode, parse_render_task_id
 
     db = db_session()
     try:
@@ -1861,7 +1862,7 @@ def auto_balance_queue_servers(
                 RenderJob.completed_at.is_(None),
                 RenderJob.current_step == "queued",
             )
-            .order_by(RenderJob.id.asc())
+            .order_by(Episode.episode_number.asc(), RenderJob.id.asc())
             .all()
         )
         n_colab, n_vast = 0, 0
@@ -1869,8 +1870,9 @@ def auto_balance_queue_servers(
             is_local, qual, _old = parse_render_task_id(job.celery_task_id)
             if is_local:
                 continue
+            aspect_mode = parse_render_aspect_mode(job.celery_task_id)
             target = "vast" if (idx % 2 == 0) else "colab"
-            job.celery_task_id = format_render_task_id(qual, target)
+            job.celery_task_id = format_render_task_id(qual, target, aspect_mode)
             if target == "vast":
                 n_vast += 1
             else:
