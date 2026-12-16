@@ -175,12 +175,12 @@
     </div>
     <div class="row" style="gap:6px;flex-wrap:wrap">
       {% if cnt.clips > 0 %}
-      <form method="post" action="/studio/episodes/{{ episode.id }}/reassemble" style="margin:0">
+      <form method="post" action="/studio/episodes/{{ episode.id }}/reassemble" style="margin:0" data-prog-action="กำลังประกอบวิดีโอใหม่ (Full HD 1080p + ซับ + โลโก้)..." data-prog-est="15">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="btn-ios-quiet btn-small" type="submit" {% if is_busy %}disabled{% endif %} title="{{ L('Fast FFmpeg re-assembly of existing scene clips (~10s, no GPU)', 'รวมคลิปฉากที่มีอยู่เป็นวิดีโอเต็มตอนใหม่ทันที (~10 วิ ไม่ต้องเรนเดอร์ GPU ใหม่)') }}">{{ L('Re-Assemble Video (~10s)', 'ประกอบวิดีโอใหม่ (เร็ว ~10 วิ)') }}</button>
       </form>
       {% endif %}
-      <form method="post" action="/studio/episodes/{{ episode.id }}/storyboard" style="margin:0">
+      <form method="post" action="/studio/episodes/{{ episode.id }}/storyboard" style="margin:0" data-prog-action="กำลังสร้างภาพ Storyboard ด้วย AI..." data-prog-est="40">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="btn-ios-quiet btn-small" type="submit" {% if not scenes or is_busy %}disabled{% endif %}>สร้าง Storyboard ด้วย AI</button>
       </form>
@@ -201,16 +201,26 @@
       {% set avg_c = workflow_graph.avg_consistency|default(0) %}
       <span class="badge {% if avg_c >= 75 %}green{% elif avg_c >= 50 %}orange{% else %}gray{% endif %}" id="wf-avg-score" title="คะแนนความสอดคล้องของ Workflow (ตัวละคร/รูป/สถานที่/ความต่อเนื่อง)">Consistency {{ avg_c }}%</span>
       <a class="btn-ios-quiet btn-small" href="/studio/episodes/{{ episode.id }}/export-dataset.jsonl" download title="ส่งออกซีนที่อนุมัติแล้วเป็นไฟล์ JSONL สำหรับเทรน AI LLM">{{ L('Export JSONL', 'ส่งออก JSONL') }}</a>
-      <form method="post" action="/studio/episodes/{{ episode.id }}/generate-voices" style="margin:0">
+      <form method="post" action="/studio/episodes/{{ episode.id }}/generate-voices" style="margin:0" data-prog-action="กำลังสร้างเสียงพากย์ทั้งตอน (Google Gemini TTS)..." data-prog-est="90">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="btn-ios-quiet btn-small" type="submit">{{ L('Generate All Voices', 'สร้างเสียงทั้งตอน') }}</button>
       </form>
-      <form method="post" action="/studio/episodes/{{ episode.id }}/auto-subtitle" style="margin:0">
+      <form method="post" action="/studio/episodes/{{ episode.id }}/auto-subtitle" style="margin:0" data-prog-action="กำลังสร้างซับไตเติลอัตโนมัติ (Prompt Full HD)..." data-prog-est="25">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="reburn" value="1">
         <button class="btn-ios-quiet btn-small" type="submit" {% if not scenes or is_busy %}disabled{% endif %} title="{{ L('Generate audio-synced Thai/EN auto subtitles with Prompt font', 'สร้างซับไตเติลอัตโนมัติตามจังหวะเสียงพูดด้วยฟอนต์ Prompt') }}">{{ L('Auto Subtitle (Prompt)', 'ซับอัตโนมัติ (Prompt)') }}</button>
       </form>
     </div>
+  </div>
+  <div id="action-progress-banner" hidden style="margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(15,23,42,0.06);border:1px solid rgba(15,23,42,0.12)">
+    <div class="row" style="justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+      <div class="row" style="gap:8px;align-items:center">
+        <span class="prog-live-dot"></span>
+        <strong id="action-prog-label" style="font-size:13px">กำลังทำงาน...</strong>
+      </div>
+      <span id="action-prog-timer" class="tiny" style="font-variant-numeric:tabular-nums;font-weight:700">00:00</span>
+    </div>
+    <div class="progress prog-track" style="height:6px"><span id="action-prog-fill" class="prog-fill" style="width:12%;transition:width 0.6s ease"></span></div>
   </div>
   {% endif %}
 </section>
@@ -772,6 +782,12 @@
             </div>
             <div class="row" style="gap:6px;align-items:center">
               <span class="tiny sc-ar-status" id="scene-ar-status-{{ scene.id }}"></span>
+              {% if clip_rel and (scene_audios|default({})).get(scene.id) %}
+              <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/re-lipsync" style="margin:0" data-prog-action="กำลัง Re-LipSync ฉาก {{ scene.scene_order }} (Pose Guard + Fast CodeFormer)..." data-prog-est="45">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <button type="submit" class="btn-ios-quiet btn-small" style="font-size:11px;padding:3px 9px" title="{{ L('Re-run Thai Lip-Sync with latest audio without re-rendering video', 'ซิงค์ปากใหม่ให้ตรงเสียงล่าสุดโดยไม่ต้องเจนวิดีโอซ้ำ (~40 วิ)') }}">Re-LipSync</button>
+              </form>
+              {% endif %}
               <a class="btn-ios-quiet btn-small sc-dl-btn" id="scene-dl-{{ scene.id }}" href="/media/{{ clip_rel or clip_16_9_rel }}" download style="font-size:11px;padding:3px 9px">{{ L('Download', 'โหลดคลิป') }}</a>
             </div>
           </div>

@@ -1734,3 +1734,33 @@
     });
   })();
 })();
+
+/* Live Action Progress Banner for toolbar & per-scene forms */
+document.addEventListener("submit", (ev) => {
+  const form = ev.target;
+  if (!form || !form.dataset || !form.dataset.progAction) return;
+  const banner = document.getElementById("action-progress-banner");
+  const label = document.getElementById("action-prog-label");
+  const timer = document.getElementById("action-prog-timer");
+  const fill = document.getElementById("action-prog-fill");
+  const est = Math.max(8, Number(form.dataset.progEst || 20));
+  if (banner && label && timer && fill) {
+    banner.hidden = false;
+    label.textContent = form.dataset.progAction;
+    banner.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const started = Date.now();
+    let pct = 10;
+    fill.style.width = pct + "%";
+    const tick = () => {
+      const s = Math.floor((Date.now() - started) / 1000);
+      const mm = String(Math.floor(s / 60)).padStart(2, "0");
+      const ss = String(s % 60).padStart(2, "0");
+      timer.textContent = `${mm}:${ss}`;
+      pct = Math.min(92, Math.round(10 + 82 * (1 - Math.exp(-s / (est * 0.65)))));
+      fill.style.width = pct + "%";
+    };
+    tick();
+    if (window.__actionProgTimer) clearInterval(window.__actionProgTimer);
+    window.__actionProgTimer = setInterval(tick, 1000);
+  }
+});

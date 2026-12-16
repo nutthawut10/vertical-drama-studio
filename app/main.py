@@ -3048,6 +3048,47 @@ def export_scene_16x9(request: Request, episode_id: int, scene_id: int, csrf: st
         db.close()
 
 
+@app.post("/studio/episodes/{episode_id}/scenes/{scene_id}/re-lipsync")
+def re_lipsync_scene(request: Request, episode_id: int, scene_id: int, csrf: str = Form("")):
+    """Re-run neural Thai Lip-Sync (Pose Guard + Fast CodeFormer) on an existing scene clip using its latest voice track."""
+    db = db_session()
+    try:
+        check_csrf(request, csrf)
+        user = current_user(request, db)
+        if user is None:
+            return go_login()
+        episode = _own_episode(db, user, episode_id)
+        scene = db.get(EpisodeScene, scene_id) if episode else None
+        if episode is None or scene is None or scene.episode_id != episode.id:
+            return RedirectResponse("/studio", status_code=303)
+        ep_dir = settings.storage_path / f"series_{episode.series_id}" / "episodes" / str(episode.id)
+        clip_p = Path(scene.clip_path) if scene.clip_path else (ep_dir / f"scene_{scene.scene_order:02d}.mp4")
+        aud_p = ep_dir / f"scene_{scene.scene_order:02d}.mp3"
+        if not clip_p.is_file() or not aud_p.is_file():
+            flash(request, f"ฉาก {scene.scene_order} ยังไม่มีคลิปหรือไฟล์เสียงสำหรับ Re-LipSync", "warn")
+            return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
+        gw_key = get_user_api_key(db, user.id, "ai_gateway") or ""
+        if not gw_key.strip():
+            flash(request, "ยังไม่ได้ตั้งค่า AI Gateway API Key", "warn")
+            return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
+        from app.workers.pipeline_tasks import _apply_colab_lipsync
+        from app.services.nas_storage import upload_file_async
+        tmp_out = ep_dir / f"scene_{scene.scene_order:02d}.relipsync.mp4"
+        ok, engine = _apply_colab_lipsync(gw_key, clip_p, aud_p, tmp_out, target_backend="vast")
+        if ok and tmp_out.is_file() and tmp_out.stat().st_size > 10_000:
+            tmp_out.replace(clip_p)
+            rel_c = _rel(str(clip_p))
+            if rel_c:
+                upload_file_async(clip_p, rel_c, keep_local_override=True)
+            flash(request, f"Re-LipSync ฉาก {scene.scene_order} สำเร็จ ({engine})", "ok")
+        else:
+            tmp_out.unlink(missing_ok=True)
+            flash(request, f"Re-LipSync ฉาก {scene.scene_order} ไม่สำเร็จ — กรุณาตรวจสอบว่า GPU Node เปิดอยู่ ({engine})", "warn")
+        return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
+    finally:
+        db.close()
+
+
 @app.get("/api/episodes/{episode_id}/progress")
 def episode_progress(request: Request, episode_id: int):
     db = db_session()
