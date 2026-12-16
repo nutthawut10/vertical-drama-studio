@@ -118,23 +118,40 @@
   <!-- Right: Active Renders + Compact GPU Control + Recent Schedules -->
   <aside class="dash-side-stack">
     {% if live_eps.items %}
+    {% set n_rendering = live_eps.items|selectattr('status', 'equalto', 'rendering')|list|length %}
+    {% set n_queued = live_eps.items|length - n_rendering %}
     <section class="ios-card" aria-label="Active renders" style="padding:14px 16px">
-      <div class="row" style="justify-content:space-between;margin-bottom:8px">
-        <strong style="font-size:13.5px">{{ L('Active Renders', 'กำลังเรนเดอร์') }} ({{ live_eps.items|length }})</strong>
-        <a class="tiny" href="/queue">{{ L('Queue ->', 'คิวงาน ->') }}</a>
+      <div class="row" style="justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:nowrap">
+        <div class="row" style="gap:6px;align-items:center;min-width:0;flex-wrap:nowrap">
+          <span class="nas-status-dot {% if n_rendering %}is-on{% else %}is-off{% endif %}" style="flex-shrink:0"></span>
+          <strong style="font-size:13.5px;white-space:nowrap">{{ L('Active Renders', 'กำลังเรนเดอร์') }}</strong>
+          <span class="badge {% if n_rendering %}green{% else %}orange{% endif %}" style="font-size:11px;padding:2px 7px">{{ live_eps.items|length }}</span>
+        </div>
+        <a class="tiny" href="/queue" style="white-space:nowrap;flex-shrink:0">{{ L('Manage ->', 'จัดการคิว ->') }}</a>
       </div>
-      <div style="display:grid;gap:8px">
-        {% for ep in live_eps.items %}
-        <div class="row" style="justify-content:space-between;gap:8px">
-          <a href="/studio/episodes/{{ ep.id }}" class="tiny" style="min-width:0;font-weight:600;color:var(--ios-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ L('Ep.', 'ตอน') }} {{ ep.episode_number }} · {{ ep.title }}</a>
-          <form method="post" action="/studio/episodes/{{ ep.id }}/cancel-render" style="margin:0" data-confirm="{{ L('Stop rendering this episode?', 'หยุดการเรนเดอร์ของตอนนี้?') }}" data-confirm-tone="danger">
+      <div class="row" style="gap:6px;margin-bottom:10px;flex-wrap:wrap">
+        {% if n_rendering %}<span class="badge green" style="font-size:10.5px;padding:2px 8px">{{ L('Rendering', 'กำลังทำ') }} {{ n_rendering }}</span>{% endif %}
+        {% if n_queued %}<span class="badge orange" style="font-size:10.5px;padding:2px 8px">{{ L('Queued', 'รอคิว') }} {{ n_queued }}</span>{% endif %}
+      </div>
+      <div style="display:grid;gap:5px;max-height:288px;overflow-y:auto;padding-right:4px">
+        {% for ep in live_eps.items|sort(attribute='episode_number') %}
+        {% set ep_clean_title = ep.title.split(':', 1)[1].strip() if (':' in ep.title and ep.title.startswith('ตอนที่')) else ep.title %}
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:10px;background:{% if ep.status == 'rendering' %}rgba(16,185,129,0.08){% else %}rgba(15,23,42,0.03){% endif %};border:1px solid {% if ep.status == 'rendering' %}rgba(16,185,129,0.28){% else %}rgba(15,23,42,0.07){% endif %};flex-wrap:nowrap">
+          <a href="/studio/episodes/{{ ep.id }}" style="display:flex;align-items:center;gap:7px;min-width:0;flex:1 1 auto;text-decoration:none;color:var(--ios-text)">
+            <span style="flex-shrink:0;font-size:10px;font-weight:700;font-variant-numeric:tabular-nums;padding:2px 6px;border-radius:6px;background:{% if ep.status == 'rendering' %}#10b981;color:#fff{% else %}rgba(15,23,42,0.08);color:var(--ios-text-secondary, #475569){% endif %}">EP{{ ep.episode_number }}</span>
+            <span class="tiny" style="min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{ ep.title }}">{{ ep_clean_title }}</span>
+          </a>
+          <form method="post" action="/studio/episodes/{{ ep.id }}/cancel-render" style="margin:0;flex-shrink:0" data-confirm="{{ L('Stop rendering this episode?', 'หยุดการเรนเดอร์ของตอนนี้?') }}" data-confirm-tone="danger">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="back" value="/dashboard">
-            <button class="btn-ios-danger btn-small" type="submit" style="padding:3px 8px;font-size:11px">{{ L('Stop', 'หยุด') }}</button>
+            <button class="btn-ios-danger btn-small" type="submit" style="padding:2px 9px;font-size:11px;line-height:1.4;white-space:nowrap">{{ L('Stop', 'หยุด') }}</button>
           </form>
         </div>
         {% endfor %}
       </div>
+      {% if live_eps.items|length > 6 %}
+      <a href="/queue" class="tiny" style="display:block;text-align:center;margin-top:8px;padding-top:8px;border-top:1px solid var(--ios-border, rgba(15,23,42,0.08));font-weight:600">{{ L('Open all', 'เปิดดูคิวทั้งหมด') }} {{ live_eps.items|length }} {{ L('jobs ->', 'งาน ->') }}</a>
+      {% endif %}
     </section>
     {% endif %}
 
