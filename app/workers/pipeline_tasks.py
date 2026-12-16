@@ -1770,14 +1770,19 @@ def _render_scenes(job_id: int) -> None:
                     note = f"{note} · {sc_tag}"
             else:
                 mix_voice(raw, audio if voiced_ok else None, voiced)
-            if not _is_secondary_aspect:
+            _keep_primary_9x16 = voiced.name.endswith("_16x9.mp4") and (voiced.parent / f"scene_{scene.scene_order:02d}.mp4").is_file()
+            if not _is_secondary_aspect and not _keep_primary_9x16:
                 scene.clip_path = str(voiced)
                 scene.audio_path = str(audio) if voiced_ok else None
                 voice_label = "ใช้เสียงเดิมที่เจนไว้" if spoken == "cached-existing" else voice_display_label(spoken, voice_id)
                 scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
                 scene.status = "completed"
             elif ok:
-                scene.render_note = ((scene.render_note or "") + " · +16:9")[:255]
+                if "+16:9" not in (scene.render_note or ""):
+                    scene.render_note = ((scene.render_note or "") + " · +16:9")[:255]
+                if _keep_primary_9x16:
+                    scene.clip_path = str(voiced.parent / f"scene_{scene.scene_order:02d}.mp4")
+                    scene.status = "completed"
             # Only cache scene signature when GPU render succeeded (or explicit local preview);
             # NEVER cache fallback animatic clips after a GPU error or future renders will skip GPU!
             if ok or local_only:
@@ -2191,7 +2196,8 @@ def _render_scenes_split_cluster(
                     )
                     if ok_sc and sc_tag and "ใช้เสียงเดิม" not in sc_tag and "ผสมเสียงพากย์" not in sc_tag:
                         note = f"{note} · {sc_tag}"
-                    if not is_secondary_aspect:
+                    _keep_primary_9x16 = voiced.name.endswith("_16x9.mp4") and (voiced.parent / f"scene_{scene.scene_order:02d}.mp4").is_file()
+                    if not is_secondary_aspect and not _keep_primary_9x16:
                         scene.clip_path = str(voiced)
                         scene.audio_path = str(audio) if voiced_ok else None
                         scene.scene_cost_usd = Decimal("0")
@@ -2199,7 +2205,11 @@ def _render_scenes_split_cluster(
                         scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
                         scene.status = "completed"
                     elif ok:
-                        scene.render_note = ((scene.render_note or "") + " · +16:9")[:255]
+                        if "+16:9" not in (scene.render_note or ""):
+                            scene.render_note = ((scene.render_note or "") + " · +16:9")[:255]
+                        if _keep_primary_9x16:
+                            scene.clip_path = str(voiced.parent / f"scene_{scene.scene_order:02d}.mp4")
+                            scene.status = "completed"
                     db.commit()
                     with state_lock:
                         if ok:
