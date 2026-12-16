@@ -2686,9 +2686,14 @@ def render_series_all_colab(
     quality: str = Form("tela_h3_ref2va"),
     server_target: str = Form("split"),
     aspect_mode: str = Form(""),
+    force: str = Form(""),
     csrf: str = Form(""),
 ):
+    from app.services.clip_versions import archive_clip_version
     from app.services.compute_router import normalize_aspect_mode
+    from app.workers.pipeline_tasks import cancel_episode_jobs
+
+    force_overwrite = str(force or "").strip().lower() in ("1", "true", "yes", "on")
     db = db_session()
     try:
         check_csrf(request, csrf)
@@ -2717,13 +2722,34 @@ def render_series_all_colab(
             if _approved_scene_count(db, ep.id) == 0:
                 skipped_unapproved += 1
                 continue
-            busy = (
-                db.query(RenderJob)
-                .filter(RenderJob.episode_id == ep.id, RenderJob.completed_at.is_(None))
-                .first()
-            )
-            if busy:
-                continue
+            if force_overwrite:
+                cancel_episode_jobs(db, ep.id)
+                ep_dir = settings.storage_path / f"series_{ep.series_id}" / "episodes" / str(ep.id)
+                for sig_name in (".scene_sig.json", ".scene_sigs.json", ".bg_cancel"):
+                    sig_file = ep_dir / sig_name
+                    if sig_file.is_file():
+                        try:
+                            sig_file.unlink()
+                        except OSError:
+                            pass
+                for sc in ep.scenes:
+                    if getattr(sc, "approval_status", "approved") == "approved":
+                        if sc.clip_path and Path(sc.clip_path).is_file():
+                            try:
+                                archive_clip_version(ep.series_id, ep.id, sc.id, Path(sc.clip_path))
+                            except Exception:
+                                pass
+                        sc.status = "pending"
+                        sc.render_note = "รอเรนเดอร์ใหม่ทับทั้งหมด (Force Overwrite)"
+                db.flush()
+            else:
+                busy = (
+                    db.query(RenderJob)
+                    .filter(RenderJob.episode_id == ep.id, RenderJob.completed_at.is_(None))
+                    .first()
+                )
+                if busy:
+                    continue
             ep_bk = ("vast" if idx_ep % 2 == 0 else "colab") if srv == "balance" else srv
             db.add(RenderJob(
                 episode_id=ep.id,
@@ -2742,7 +2768,8 @@ def render_series_all_colab(
             return RedirectResponse(f"/studio/series/{series.id}", status_code=303)
         db.commit()
         asp_lbl = {"9:16": "แนวตั้ง 9:16", "16:9": "แนวนอน 16:9", "both": "ทั้งสองแนว 9:16 + 16:9"}.get(eff_aspect, eff_aspect)
-        flash(request, f"เข้าคิวเรนเดอร์ทั้งซีรีส์ ({queued} ตอน · {asp_lbl} · โหมด {q}) บน GPU แล้ว", "ok")
+        mode_lbl = "เรนเดอร์ใหม่ทับทั้งซีรีส์" if force_overwrite else "เข้าคิวเรนเดอร์ทั้งซีรีส์"
+        flash(request, f"{mode_lbl} ({queued} ตอน · {asp_lbl} · โหมด {q}) บน GPU แล้ว", "ok")
         return RedirectResponse("/queue", status_code=303)
     finally:
         db.close()
