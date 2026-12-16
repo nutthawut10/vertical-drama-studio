@@ -595,6 +595,82 @@ def detect_scene_sfx(dialogue: str, visual_prompt: str) -> str | None:
     return cues[0] if cues else None
 
 
+_HEAVY_STINGS = frozenset({"dramatic_sting", "tension_hit", "tension_riser", "heavy_impact"})
+_QUIET_DIALOGUE_RE = re.compile(r"(อบอุ่น|อ่อนโยน|ปลอบ|ถามเบา|ยิ้มเบา|นิ่งเงียบ|สนทนา|whisper|gentle|softly|calm)", re.I)
+
+
+def recommend_scene_sound_design(
+    *,
+    dialogue: str = "",
+    visual_prompt: str = "",
+    location_context: str = "",
+    camera_movement: str = "",
+    scene_order: int = 1,
+) -> dict[str, Any]:
+    """Production-grade context-aware sound designer with cinematic restraint.
+    Adds SFX ONLY where a clear physical action, reveal, or dramatic pivot warrants it;
+    keeps quiet conversational scenes clean (`sfx1='none'`) so impacts hit harder.
+    """
+    amb = detect_scene_ambience(dialogue, visual_prompt, location_context)
+    # Tighter haystack focused on actual dialogue & scene action (avoid triggering SFX on generic location adjectives like "marble")
+    action_text = f"{dialogue or ''} {visual_prompt or ''}"
+    found: list[str] = []
+    for sfx_key, pattern in _SFX_RULES:
+        if pattern.search(action_text):
+            # Avoid stacking redundant generic ambience words as SFX
+            if sfx_key == "heels_marble" and not re.search(r"(ส้นสูง|เดินเข้ามา|ก้าวเข้า|stiletto|heels|walks in)", action_text, re.I):
+                continue
+            if sfx_key == "luxury_door_latch" and not re.search(r"(เปิดประตู|ปิดประตู|ก้าวเข้าห้อง|doorway|opens door)", action_text, re.I):
+                continue
+            if sfx_key == "champagne_clink" and not re.search(r"(ชนแก้ว|ยกแก้ว|เทแชมเปญ|toast|clink|raises glass)", action_text, re.I):
+                continue
+            # Never stack two heavy stings in one short scene
+            if sfx_key in _HEAVY_STINGS and any(x in _HEAVY_STINGS for x in found):
+                continue
+            found.append(sfx_key)
+            if len(found) >= 2:
+                break
+
+    # Restraint: on quiet/calm dialogue scenes without physical hits, skip generic stings
+    is_quiet = bool(_QUIET_DIALOGUE_RE.search(dialogue or ""))
+    if is_quiet:
+        found = [k for k in found if k not in _HEAVY_STINGS]
+
+    sfx1 = found[0] if len(found) >= 1 else "none"
+    sfx2 = found[1] if len(found) >= 2 else "none"
+
+    # Calibrate volumes by environment & intimacy
+    if amb in ("rain_storm", "wind_rooftop", "fire_battlefield"):
+        amb_vol = 0.18
+    elif amb in ("cafe_lounge", "arena_crowd", "city_night"):
+        amb_vol = 0.14
+    elif is_quiet:
+        amb_vol = 0.08
+    else:
+        amb_vol = 0.12
+
+    if sfx1 == "none":
+        sfx_vol = 0.0
+    elif sfx1 in ("romantic_swell", "stock_alert_ping", "phone_ring"):
+        sfx_vol = 0.18
+    elif sfx1 in ("slap_hit", "glass_shatter", "thunder_strike", "heavy_impact", "contract_slap"):
+        sfx_vol = 0.28
+    else:
+        sfx_vol = 0.22
+
+    # Scene 1 hook boost: slight presence lift so the opening 3 seconds grab attention
+    if scene_order == 1 and sfx1 != "none":
+        sfx_vol = min(0.32, round(sfx_vol + 0.04, 2))
+
+    return {
+        "ambience": amb,
+        "sfx1": sfx1,
+        "sfx2": sfx2,
+        "amb_vol": round(amb_vol, 2),
+        "sfx_vol": round(sfx_vol, 2),
+    }
+
+
 # ---------------------------------------------------------------------------
 # 4. PER-EPISODE / PER-SCENE SOUND DESIGN METADATA PERSISTENCE
 # ---------------------------------------------------------------------------
