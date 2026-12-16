@@ -444,7 +444,7 @@ def episode_render_state(request: Request, episode_id: int):
                         continue
                     try:
                         cmd = (entry / "cmdline").read_bytes().decode("utf-8", errors="ignore")
-                        if "ffmpeg" in cmd and needle in cmd:
+                        if "ffmpeg" in cmd and needle in cmd and ("final_" in cmd or ".build-final" in cmd):
                             ffmpeg_running = True
                             break
                     except Exception:
