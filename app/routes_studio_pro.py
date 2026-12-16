@@ -2998,7 +2998,8 @@ def generate_character_wardrobe_pack_route(
             with ThreadPoolExecutor(max_workers=3) as ex:
                 list(ex.map(_one, target_slots))
 
-        threading.Thread(target=_bg_wardrobe, daemon=True).start()
+        import threading as _threading
+        _threading.Thread(target=_bg_wardrobe, daemon=True).start()
         msg = f"เริ่มเจนคลังชุดและมุมกล้องของ {ch.name} ({len(target_slots)} แบบ) ในพื้นหลังแล้ว — รีเฟรชหน้าใน ~30 วินาทีเพื่อดูภาพทั้งหมด"
         if wants_json:
             return JSONResponse({"ok": True, "queued_slots": len(target_slots), "message": msg})

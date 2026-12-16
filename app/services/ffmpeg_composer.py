@@ -752,10 +752,13 @@ def reburn_subtitles_on_video(
     has_wm = watermark_path is not None and watermark_path.is_file() and watermark_path.stat().st_size > 0
     try:
         if has_wm:
+            wm_w = max(220, int(round(width * (0.24 if height >= width else 0.18))))
+            wm_px = max(26, int(round(width * 0.032)))
+            wm_py = max(28, int(round(height * 0.022)))
             fc = (
                 f"[0:v]{ass_filter}[vsub];"
-                f"[1:v]scale=188:-1,format=rgba,colorchannelmixer=aa=0.90[wm];"
-                f"[vsub][wm]overlay=W-w-22:24[vout]"
+                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"
+                f"[vsub][wm]overlay=W-w-{wm_px}:{wm_py}[vout]"
             )
             _run(
                 [
@@ -825,8 +828,8 @@ def burn_master(
             if _build_intro_card_clip(intro_cover_path, intro_mp4, width, height, dur=1.6):
                 intro_offset = probe_duration(intro_mp4) or 1.6
 
-        # Unified Cinema Color Match + subtle micro-sharpen across all scenes so cuts feel cohesive
-        cinema_grade = "eq=contrast=1.04:saturation=1.06:gamma=0.99,unsharp=5:5:0.35:5:5:0.0"
+        # Unified Cinema Color Match + ARRI-style subtle fine film grain (reduces AI plastic sheen) + micro-sharpen
+        cinema_grade = "eq=contrast=1.04:saturation=1.06:gamma=0.99,unsharp=5:5:0.35:5:5:0.0,noise=alls=3:allf=t"
 
         for index, clip in enumerate(clips):
             out = work / f"{index + 1:02d}.mp4"
@@ -943,10 +946,12 @@ def burn_master(
             except Exception:
                 pass
         # Broadcast Audio Mastering (-14 LUFS streaming standard + warm vocal presence EQ)
+        # Broadcast cinema audio mastering: vocal presence + subtle spatial room warmth (aecho) + -14 LUFS loudnorm
         master_af = (
             "highpass=f=70,"
             "equalizer=f=240:t=q:w=1.0:g=1.2,"
             "equalizer=f=3400:t=q:w=1.2:g=1.8,"
+            "aecho=0.8:0.88:28:0.12,"
             "loudnorm=I=-14:TP=-1.5:LRA=11"
         )
         audio_out_args = ["-af", master_af, "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k"]

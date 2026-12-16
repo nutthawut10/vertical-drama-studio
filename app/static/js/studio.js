@@ -476,7 +476,22 @@
       }
 
       const video = document.getElementById("preview-video");
-      const targetSrc = renderedVideos[ratio] || renderedVideos["9:16"] || "";
+      const exactSrc = renderedVideos[ratio] || "";
+      if (video && !exactSrc) {
+        const toast = document.getElementById("preview-ratio-toast") || (() => {
+          const el = document.createElement("div");
+          el.id = "preview-ratio-toast";
+          el.className = "tiny muted";
+          el.style.cssText = "text-align:center;margin-top:6px;color:#f59e0b;font-weight:600";
+          frame.parentElement && frame.parentElement.insertBefore(el, frame.nextSibling);
+          return el;
+        })();
+        toast.textContent = `ยังไม่ได้เรนเดอร์สัดส่วน ${ratio} — กำลังแสดงคลิปที่มีอยู่แทน`;
+      } else {
+        const oldToast = document.getElementById("preview-ratio-toast");
+        if (oldToast) oldToast.textContent = "";
+      }
+      const targetSrc = exactSrc || renderedVideos["9:16"] || renderedVideos["16:9"] || "";
       if (!video || !targetSrc) return;
 
       const targetAbs = resolveUrl(targetSrc);

@@ -705,7 +705,7 @@ def generate_episode_auto_subtitle(
                             for it in ready_inputs
                         ],
                         master_9_16,
-                        (720, 1280),
+                        (1080, 1920),
                         subtitle_style=burn_style,
                         watermark_path=wm_path if wm_path.is_file() else None,
                     )

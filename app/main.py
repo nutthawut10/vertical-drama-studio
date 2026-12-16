@@ -2857,7 +2857,8 @@ def rerender_scene(
             flash(request, f"ฉาก {scene.scene_order} ยังไม่ได้รับการอนุมัติ กรุณากดอนุมัติฉากนี้ก่อนสั่งเรนเดอร์ใหม่", "warn")
             return RedirectResponse(f"/studio/episodes/{episode.id}#scene-{scene.id}", status_code=303)
         scene.status = "pending"
-        req_am = normalize_aspect_mode(aspect_mode) if (aspect_mode or "").strip() else ""
+        from app.services.compute_router import normalize_aspect_mode as _norm_am
+        req_am = _norm_am(aspect_mode) if (aspect_mode or "").strip() else ""
         task_mode_ov = None
         if req_am:
             prefs = load_compute_prefs(user.id)
@@ -2989,7 +2990,9 @@ def export_scene_16x9(request: Request, episode_id: int, scene_id: int, csrf: st
         user = current_user(request, db)
         if user is None:
             return JSONResponse({"ok": False, "error": "login"}, status_code=401)
-        if not verify_csrf(request, csrf):
+        try:
+            check_csrf(request, csrf)
+        except Exception:
             return JSONResponse({"ok": False, "error": "csrf"}, status_code=403)
         episode = _own_episode(db, user, episode_id)
         if episode is None:
@@ -2999,7 +3002,7 @@ def export_scene_16x9(request: Request, episode_id: int, scene_id: int, csrf: st
             return JSONResponse({"ok": False, "error": "ฉากนี้ยังไม่มีคลิปวิดีโอ"}, status_code=404)
 
         from app.services.nas_storage import ensure_local_file, upload_file_async
-        from app.services.ffmpeg_composer import probe_dimensions, run_ffmpeg
+        from app.services.ffmpeg_composer import ffmpeg_path, probe_dimensions, _run as _ff_run
 
         src_p = Path(scene.clip_path)
         if not src_p.is_file():
@@ -3016,8 +3019,8 @@ def export_scene_16x9(request: Request, episode_id: int, scene_id: int, csrf: st
             w_in, h_in = probe_dimensions(src_p)
             if w_in >= h_in and w_in > 0:
                 vf = "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1,format=yuv420p"
-                run_ffmpeg([
-                    "-y", "-i", str(src_p), "-vf", vf,
+                _ff_run([
+                    ffmpeg_path(), "-y", "-i", str(src_p), "-vf", vf,
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
                     "-c:a", "copy", "-movflags", "+faststart", str(out_16_9),
                 ])
@@ -3027,8 +3030,8 @@ def export_scene_16x9(request: Request, episode_id: int, scene_id: int, csrf: st
                     "[0:v]scale=-2:1080:force_original_aspect_ratio=decrease[fg];"
                     "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[vout]"
                 )
-                run_ffmpeg([
-                    "-y", "-i", str(src_p), "-filter_complex", fc,
+                _ff_run([
+                    ffmpeg_path(), "-y", "-i", str(src_p), "-filter_complex", fc,
                     "-map", "[vout]", "-map", "0:a?",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
                     "-c:a", "copy", "-movflags", "+faststart", str(out_16_9),

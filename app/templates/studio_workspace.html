@@ -763,27 +763,28 @@
 
       {% set clip_16_9_rel = (scene_clips_16_9|default({})).get(scene.id) %}
       {% if clip_rel or clip_16_9_rel %}
+        {% set init_169 = (not clip_rel) and clip_16_9_rel %}
         <div class="sc-media-shell" data-scene-player="{{ scene.id }}" data-src-916="{{ '/media/' ~ clip_rel if clip_rel else '' }}" data-src-169="{{ '/media/' ~ clip_16_9_rel if clip_16_9_rel else '' }}">
           <div class="sc-media-bar">
             <div class="sc-ar-switch" role="tablist" aria-label="สัดส่วนวิดีโอฉาก">
-              <button type="button" class="sc-ar-btn is-active" data-ar="9:16">{{ L('Vertical 9:16', 'แนวตั้ง 9:16') }}</button>
-              <button type="button" class="sc-ar-btn" data-ar="16:9">{{ L('Landscape 16:9', 'แนวนอน 16:9') }}{% if not clip_16_9_rel %} · ยังไม่เจน{% endif %}</button>
+              <button type="button" class="sc-ar-btn {% if not init_169 %}is-active{% endif %}" data-ar="9:16">{{ L('Vertical 9:16', 'แนวตั้ง 9:16') }}{% if not clip_rel %} · ยังไม่เจน{% endif %}</button>
+              <button type="button" class="sc-ar-btn {% if init_169 %}is-active{% endif %}" data-ar="16:9">{{ L('Landscape 16:9', 'แนวนอน 16:9') }}{% if not clip_16_9_rel %} · ยังไม่เจน{% endif %}</button>
             </div>
             <div class="row" style="gap:6px;align-items:center">
               <span class="tiny sc-ar-status" id="scene-ar-status-{{ scene.id }}"></span>
               <a class="btn-ios-quiet btn-small sc-dl-btn" id="scene-dl-{{ scene.id }}" href="/media/{{ clip_rel or clip_16_9_rel }}" download style="font-size:11px;padding:3px 9px">{{ L('Download', 'โหลดคลิป') }}</a>
             </div>
           </div>
-          <div class="sc-media-preview is-9-16" id="scene-preview-box-{{ scene.id }}">
+          <div class="sc-media-preview {% if init_169 %}is-16-9{% else %}is-9-16{% endif %}" id="scene-preview-box-{{ scene.id }}">
             <video id="scene-video-{{ scene.id }}" controls preload="none" playsinline aria-label="Scene {{ scene.scene_order }}" src="/media/{{ clip_rel or clip_16_9_rel }}"></video>
             <div class="sc-ar-empty" id="scene-empty-169-{{ scene.id }}" hidden>
               <div style="text-align:center;padding:18px;max-width:340px">
                 <strong style="display:block;font-size:13.5px;color:#fff;margin-bottom:6px">{{ L('Native 16:9 Video Not Generated Yet', 'ยังไม่ได้เจนคลิปแนวนอน 16:9 ของฉากนี้') }}</strong>
-                <p class="tiny" style="color:#cbd5e1;margin:0 0 12px">{{ L('Generate a dedicated native 16:9 widescreen GPU video (not cropped from 9:16).', 'ระบบจะเจนคลิปแนวนอน 16:9 (1280×720) ใหม่ทั้งฉากบน Vast.ai A100 โดยไม่ตัดครอปจากแนวตั้ง') }}</p>
+                <p class="tiny" style="color:#cbd5e1;margin:0 0 12px">{{ L('Generate a dedicated native 16:9 Full HD GPU video (not cropped from 9:16).', 'ระบบจะเจนคลิปแนวนอน 16:9 Full HD (1920×1080) ใหม่ทั้งฉากบน Vast.ai GPU โดยไม่ตัดครอปจากแนวตั้ง') }}</p>
                 <form method="post" action="/studio/episodes/{{ episode.id }}/scenes/{{ scene.id }}/rerender" style="margin:0">
                   <input type="hidden" name="csrf" value="{{ csrf }}">
                   <input type="hidden" name="aspect_mode" value="16:9">
-                  <button type="submit" class="btn-ios-primary btn-small">{{ L('Generate Native 16:9 Clip', 'เจนคลิปแนวนอน 16:9 ใหม่ (Vast A100)') }}</button>
+                  <button type="submit" class="btn-ios-primary btn-small">{{ L('Generate Native 16:9 Clip', 'เจนคลิปแนวนอน 16:9 ใหม่ (Vast GPU)') }}</button>
                 </form>
               </div>
             </div>
@@ -1037,7 +1038,7 @@
             <select id="spk-{{ scene.id }}" name="speaker_character_id">
               <option value="">{{ L('Auto', 'เลือกอัตโนมัติ') }}</option>
               {% for ch in speaker_chars %}
-                <option value="{{ ch.id }}" {% if scene.speaker_character_id == ch.id %}selected{% endif %}>{{ ch.name }}{% if ch.role %} ({{ ch.role }}){% endif %}</option>
+                <option value="{{ ch.id }}" {% if scene.speaker_character_id == ch.id %}selected{% endif %}>{{ ch.name }}{% if ch.role_type %} ({{ ch.role_type }}){% endif %}</option>
               {% endfor %}
             </select>
           </div>

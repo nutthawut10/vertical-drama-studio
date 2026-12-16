@@ -320,6 +320,24 @@ def try_lip_sync_via_gateway(
                 tmp_trim.unlink(missing_ok=True)
                 tmp_trim = None
 
+        elif aud_dur >= 1.5 and aud_dur > vid_dur + 0.12:
+            # Never clip off the end of spoken dialogue! Gently extend video tail with smooth last-frame hold (+0.45s breath)
+            pad_s = round(min(4.0, (aud_dur - vid_dur) + 0.45), 3)
+            tmp_trim = destination.with_suffix(".lipsync_pad.mp4")
+            try:
+                _ff_run([
+                    _ff_bin(), "-y", "-i", str(video_path),
+                    "-vf", f"tpad=stop_mode=clone:stop_duration={pad_s:.3f}",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-an", "-movflags", "+faststart", str(tmp_trim),
+                ])
+                if tmp_trim.is_file() and tmp_trim.stat().st_size > 1000:
+                    send_video = tmp_trim
+                    vid_dur = probe_duration(tmp_trim) or (vid_dur + pad_s)
+            except Exception:
+                tmp_trim.unlink(missing_ok=True)
+                tmp_trim = None
+
         # 1. Pad VAD-gated audio with trailing silence as exact sample-accurate WAV (eliminates MP3 encoder delay shift).
         if vid_dur > 0.5 and aud_dur > 0.1 and (vid_dur - aud_dur) > 0.05:
             tmp_pad_audio = destination.with_suffix(".lipsync_aud.wav")
@@ -1299,8 +1317,8 @@ def _render_scenes(job_id: int) -> None:
             _check_cancel(job_id, force=True)
             audio_dur = probe_duration(audio) if voiced_ok else 0.0
             if voiced_ok and audio_dur >= 1.2:
-                # Tightly lock video duration to actual spoken audio (+0.35s natural breath) so mouth NEVER flaps silently at end!
-                target_dur = max(2.5, min(30.0, round(audio_dur + 0.35, 2)))
+                # TTS-First Duration Lock: give +0.60s natural breath tail so expressive Google TTS never clips
+                target_dur = max(2.5, min(30.0, round(audio_dur + 0.60, 2)))
             else:
                 target_dur = max(2.5, min(30.0, float(scene.duration_sec or 4)))
 
