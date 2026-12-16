@@ -208,7 +208,7 @@ def _wrap_subtitle_2lines(text: str, max_chars_per_line: int = 22) -> str:
     def _vis_len(t: str) -> int:
         return sum(1 for ch in t if ch not in combining)
 
-    if not s or _vis_len(s) <= limit:
+    if not s or _vis_len(s) <= limit + 2:
         return s
 
     # Find balanced midpoint by visible character count (not raw codepoints)
@@ -223,11 +223,12 @@ def _wrap_subtitle_2lines(text: str, max_chars_per_line: int = 22) -> str:
             mid = idx + 1
             break
 
-    # Prefer pythainlp word boundaries if available, otherwise fall back to _safe_split_index
+    # Prefer pythainlp word boundaries (with custom drama dict) so Thai words never split mid-word
     split_at = None
     try:
-        from pythainlp.tokenize import word_tokenize as _th_tok
-        tokens = _th_tok(s, engine="newmm")
+        from app.services.subtitle_style import thai_word_tokenize
+
+        tokens = thai_word_tokenize(s)
         pos = 0
         best_pos = None
         best_dist = 10**9
@@ -239,7 +240,7 @@ def _wrap_subtitle_2lines(text: str, max_chars_per_line: int = 22) -> str:
             if d < best_dist:
                 best_dist = d
                 best_pos = pos
-        if best_pos is not None and best_dist <= max(8, len(s) // 4):
+        if best_pos is not None and best_dist <= max(12, len(s) // 3):
             split_at = best_pos
     except Exception:
         pass
@@ -434,7 +435,7 @@ def _ass_for(
     margin_lr = max(56, int(round(width * 0.068)))
     scaled_margin_v = max(60, int(round(bottom_margin * res_scale))) if bottom_margin < 260 else bottom_margin
     hide_speaker = bool(st.get("hide_speaker", True))
-    max_cpl = 18 if height >= width else 34
+    max_cpl = 21 if height >= width else 36
     events = []
     for start, end, text in lines:
         cleaned = clean_subtitle_text(text, hide_speaker=hide_speaker)
@@ -577,16 +578,42 @@ def detect_speech_segments(
     return merged
 
 
+def _prepare_trimmed_watermark(watermark_path: Path, work_dir: Path) -> Path:
+    """Crop transparent dead margin around channel_logo.png so top-right sizing is crisp and accurate."""
+    try:
+        from PIL import Image
+
+        with Image.open(watermark_path) as im:
+            rgba = im.convert("RGBA")
+            bbox = rgba.getbbox()
+            if bbox:
+                pad = 4
+                crop_box = (
+                    max(0, bbox[0] - pad),
+                    max(0, bbox[1] - pad),
+                    min(rgba.width, bbox[2] + pad),
+                    min(rgba.height, bbox[3] + pad),
+                )
+                trimmed = rgba.crop(crop_box)
+                out = work_dir / "wm_trimmed.png"
+                trimmed.save(out, format="PNG")
+                return out
+    except Exception:
+        pass
+    return watermark_path
+
+
 def _align_scene_cues(
     text: str,
     scene_offset: float,
     scene_duration: float,
     *,
     audio_path: Path | None = None,
-    max_chars_per_line: int = 16,
+    is_clean_voice: bool = False,
+    max_chars_per_line: int = 21,
     hide_speaker: bool = True,
 ) -> tuple[list[tuple[float, float, str]], bool]:
-    """Segment a scene's dialogue into crisp 1-2 line cues (~1.3-2.0s rhythm) aligned to speech activity."""
+    """Segment a scene's dialogue into crisp 1-2 line cues aligned strictly to spoken voice activity."""
     from app.services.subtitle_style import clean_subtitle_text, segment_dialogue_into_cues
 
     cleaned = clean_subtitle_text(text or "", hide_speaker=hide_speaker)
@@ -598,22 +625,32 @@ def _align_scene_cues(
     if not chunks:
         return [], False
 
-    speech_spans = detect_speech_segments(audio_path, dur)
+    detect_dur = dur
+    if is_clean_voice and audio_path is not None and audio_path.is_file():
+        v_dur = probe_duration(audio_path)
+        if v_dur > 0.25:
+            detect_dur = min(dur, v_dur)
+    speech_spans = detect_speech_segments(
+        audio_path,
+        detect_dur,
+        noise_db=-32.0 if is_clean_voice else -34.0,
+        min_silence_sec=0.20 if is_clean_voice else 0.28,
+    )
     audio_synced = bool(speech_spans)
     if not speech_spans:
-        pad = min(0.15, dur * 0.08)
-        speech_spans = [(pad, max(pad + 0.6, dur - pad))]
+        pad = min(0.15, detect_dur * 0.08)
+        speech_spans = [(pad, max(pad + 0.6, detect_dur - pad))]
 
     # Map proportional character weights onto active speech spans so cues disappear cleanly during pauses
     total_speech = sum(max(0.05, e - s) for s, e in speech_spans)
     if total_speech <= 0.2:
-        speech_spans = [(0.1, max(0.7, dur - 0.1))]
+        speech_spans = [(0.1, max(0.7, detect_dur - 0.1))]
         total_speech = speech_spans[0][1] - speech_spans[0][0]
 
-    # Tighten to snappy 1-line ReelShort/DramaBox cadence (~1.3-2.0s/cue) when 2-line cues would linger too long
-    if chunks and (total_speech / len(chunks)) > 2.2 and len(cleaned) > max_chars_per_line + 2:
+    # Only tighten to 1-line cues when a 2-line cue would linger > 2.9s
+    if chunks and (total_speech / len(chunks)) > 2.9 and len(cleaned) > max_chars_per_line + 4:
         snappy = segment_dialogue_into_cues(cleaned, max_chars_per_line=max_chars_per_line, max_lines=1)
-        if snappy and (total_speech / len(snappy)) >= 1.15:
+        if snappy and (total_speech / len(snappy)) >= 1.25:
             chunks = snappy
 
     def _speech_pos_to_time(pos_sec: float) -> tuple[float, int]:
@@ -647,8 +684,8 @@ def _align_scene_cues(
         # Keep cue cleanly bounded and readable
         if local_end < local_start + 0.45:
             local_end = min(dur, local_start + 0.45)
-        abs_start = scene_offset + local_start
-        abs_end = scene_offset + local_end
+        abs_start = scene_offset + max(0.0, local_start - 0.05)
+        abs_end = scene_offset + min(dur, local_end + 0.08)
         if cues and abs_start < cues[-1][1]:
             abs_start = cues[-1][1]
         if abs_end <= abs_start + 0.25:
@@ -678,7 +715,7 @@ def auto_generate_episode_subtitles(
     font_family = str(st.get("font_family") or DEFAULT_FONT_FAMILY).strip() or DEFAULT_FONT_FAMILY
     st["font_family"] = font_family
     hide_speaker = bool(st.get("hide_speaker", True))
-    max_cpl = 16 if height >= width else 32
+    max_cpl = 21 if height >= width else 36
 
     cues: list[tuple[float, float, str]] = []
     cursor = 0.0
@@ -700,12 +737,14 @@ def auto_generate_episode_subtitles(
         scene_dur = measured if measured > 0.3 else max(1.0, fallback)
 
         # Prefer dedicated TTS audio for silencedetect, falling back to rendered clip audio
-        detect_src = audio_p if (audio_p is not None and audio_p.is_file()) else clip_p
+        has_clean_tts = audio_p is not None and audio_p.is_file()
+        detect_src = audio_p if has_clean_tts else clip_p
         scene_cues, synced = _align_scene_cues(
             dialogue,
             cursor,
             scene_dur,
             audio_path=detect_src,
+            is_clean_voice=has_clean_tts,
             max_chars_per_line=max_cpl,
             hide_speaker=hide_speaker,
         )
@@ -753,17 +792,19 @@ def reburn_subtitles_on_video(
     has_wm = watermark_path is not None and watermark_path.is_file() and watermark_path.stat().st_size > 0
     try:
         if has_wm:
-            wm_w = max(280, int(round(width * (0.30 if height >= width else 0.22))))
-            wm_px = max(30, int(round(width * 0.034)))
-            wm_py = max(32, int(round(height * 0.024)))
+            width, height = probe_dimensions(src_video)
+            wm_src = _prepare_trimmed_watermark(watermark_path, destination.parent)
+            wm_w = max(360, int(round(width * (0.40 if height >= width else 0.26))))
+            wm_px = max(32, int(round(width * 0.032)))
+            wm_py = max(34, int(round(height * 0.024)))
             fc = (
                 f"[0:v]{ass_filter}[vsub];"
-                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.92[wm];"
+                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.96[wm];"
                 f"[vsub][wm]overlay=W-w-{wm_px}:{wm_py}[vout]"
             )
             _run(
                 [
-                    ffmpeg_path(), "-y", "-i", str(src_video), "-i", str(watermark_path),
+                    ffmpeg_path(), "-y", "-i", str(src_video), "-i", str(wm_src),
                     "-filter_complex", fc,
                     "-map", "[vout]", "-map", "0:a:0?",
                     "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
@@ -807,6 +848,7 @@ def burn_master(
     watermark_path: Path | None = None,
     intro_cover_path: Path | None = None,
     outro_hook: str = "",
+    voice_paths: list[Path | None] | None = None,
 ) -> None:
     from app.services.subtitle_style import DEFAULT_STYLE, clean_subtitle_text
 
@@ -923,16 +965,19 @@ def burn_master(
         st["font_family"] = str(st.get("font_family") or "Prompt").strip() or "Prompt"
         hide_speaker = bool(st.get("hide_speaker", True))
         sub_enabled = bool(st.get("enabled", True))
-        max_cpl = 16 if height >= width else 32
+        max_cpl = 21 if height >= width else 36
         cursor = intro_offset
         cues: list[tuple[float, float, str]] = []
         audio_synced_scenes = 0
-        for clip_file, text, duration in zip(scaled, dialogues, real_durations):
+        v_list = voice_paths if voice_paths is not None else [None] * len(scaled)
+        for clip_file, text, duration, vp in zip(scaled, dialogues, real_durations, v_list):
+            use_clean_voice = vp is not None and vp.is_file() and vp.stat().st_size > 1000
             scene_cues, synced = _align_scene_cues(
                 text or "",
                 cursor,
                 duration,
-                audio_path=clip_file,
+                audio_path=vp if use_clean_voice else clip_file,
+                is_clean_voice=use_clean_voice,
                 max_chars_per_line=max_cpl,
                 hide_speaker=hide_speaker,
             )
@@ -1001,18 +1046,19 @@ def burn_master(
             ass = work / "subs.ass"
             ass.write_text(_ass_for(burn_cues, width, height, margin, style=st), encoding="utf-8")
             ass_filter = f"ass=filename={_ffmpeg_filter_path(ass)}:fontsdir={_ffmpeg_filter_path(fonts)}"
-        wm_w = max(280, int(round(width * (0.30 if height >= width else 0.22))))
-        wm_px = max(30, int(round(width * 0.034)))
-        wm_py = max(32, int(round(height * 0.024)))
+        wm_src = _prepare_trimmed_watermark(watermark_path, work) if has_wm else watermark_path
+        wm_w = max(360, int(round(width * (0.40 if height >= width else 0.26))))
+        wm_px = max(32, int(round(width * 0.032)))
+        wm_py = max(34, int(round(height * 0.024)))
         if has_wm and burn_cues:
             fc = (
                 f"[0:v]{ass_filter}[vsub];"
-                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.92[wm];"
+                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.96[wm];"
                 f"[vsub][wm]overlay=W-w-{wm_px}:{wm_py}[vout]"
             )
             _run(
                 [
-                    ffmpeg_path(), "-y", "-i", str(merged), "-i", str(watermark_path),
+                    ffmpeg_path(), "-y", "-i", str(merged), "-i", str(wm_src),
                     "-filter_complex", fc,
                     "-map", "[vout]", "-map", "0:a:0?",
                     "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
@@ -1021,12 +1067,12 @@ def burn_master(
             )
         elif has_wm:
             fc = (
-                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.92[wm];"
+                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.96[wm];"
                 f"[0:v][wm]overlay=W-w-{wm_px}:{wm_py}[vout]"
             )
             _run(
                 [
-                    ffmpeg_path(), "-y", "-i", str(merged), "-i", str(watermark_path),
+                    ffmpeg_path(), "-y", "-i", str(merged), "-i", str(wm_src),
                     "-filter_complex", fc,
                     "-map", "[vout]", "-map", "0:a:0?",
                     "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",

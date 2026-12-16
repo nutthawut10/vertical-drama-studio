@@ -2299,6 +2299,7 @@ def _merge(job_id: int) -> None:
         use_bgm = audio_cfg.get("bgm_mood", "none") != "none" and not local_preview
         dialogues_for_sub = [s.dialogue_text or "" for s in scenes] if burn_subs else []
         durations_for_sub = [s.duration_sec for s in scenes]
+        voice_paths_for_sub = [Path(s.audio_path) if s.audio_path else None for s in scenes]
 
         def _apply_bgm(target_mp4: Path) -> None:
             if use_bgm and target_mp4.is_file():
@@ -2342,6 +2343,7 @@ def _merge(job_id: int) -> None:
                 watermark_path=wm_path,
                 intro_cover_path=intro_16,
                 outro_hook=ep_outro_hook,
+                voice_paths=voice_paths_for_sub,
             )
             _apply_bgm(out_16_9)
             episode.final_video_16_9 = str(out_16_9) if out_16_9.is_file() else None
@@ -2371,6 +2373,7 @@ def _merge(job_id: int) -> None:
                 watermark_path=wm_path,
                 intro_cover_path=intro_9,
                 outro_hook=ep_outro_hook,
+                voice_paths=voice_paths_for_sub,
             )
             _apply_bgm(master)
             burn_master(
@@ -2383,6 +2386,7 @@ def _merge(job_id: int) -> None:
                 watermark_path=wm_path,
                 intro_cover_path=intro_16,
                 outro_hook=ep_outro_hook,
+                voice_paths=voice_paths_for_sub,
             )
             _apply_bgm(out_16_9)
             # Also produce 4:5 from vertical master (skip redundant 16:9 re-encode)
@@ -2402,6 +2406,7 @@ def _merge(job_id: int) -> None:
                 watermark_path=wm_path,
                 intro_cover_path=intro_9,
                 outro_hook=ep_outro_hook,
+                voice_paths=voice_paths_for_sub,
             )
             _apply_bgm(master)
             export_ratios(master, out_4_5, out_16_9)

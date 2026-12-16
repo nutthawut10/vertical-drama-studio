@@ -194,10 +194,50 @@ def _safe_split_index(text: str, target: int, min_idx: int, max_idx: int) -> int
     return cut
 
 
+_CUSTOM_THAI_WORDS = (
+    "นรินทร์กรุ๊ป",
+    "อคิราห์",
+    "เพนต์เฮาส์",
+    "นลิน",
+    "มิริน",
+    "คิริน",
+    "ธนพล",
+    "พลอยใส",
+    "คุณหญิงดารา",
+    "ภีม",
+    "ไสหัว",
+    "เดรัจฉาน",
+    "พันทวี",
+    "หมื่นล้าน",
+    "พันล้าน",
+    "เซ็นซะ",
+    "หุบปาก",
+)
+_THAI_DICT_TRIE = None
+
+
+def thai_word_tokenize(text: str) -> list[str]:
+    """Tokenize Thai text cleanly using pythainlp newmm + custom drama dictionary."""
+    global _THAI_DICT_TRIE
+    from pythainlp.tokenize import word_tokenize as _th_tok
+
+    if _THAI_DICT_TRIE is None:
+        try:
+            from pythainlp.corpus.common import thai_words
+            from pythainlp.util import dict_trie
+
+            _THAI_DICT_TRIE = dict_trie(set(thai_words()) | set(_CUSTOM_THAI_WORDS))
+        except Exception:
+            _THAI_DICT_TRIE = False
+    if _THAI_DICT_TRIE:
+        return _th_tok(text, engine="newmm", custom_dict=_THAI_DICT_TRIE)
+    return _th_tok(text, engine="newmm")
+
+
 def segment_dialogue_into_cues(
     text: str,
     *,
-    max_chars_per_line: int = 18,
+    max_chars_per_line: int = 21,
     max_lines: int = 2,
 ) -> list[str]:
     """Segment a scene's cleaned Thai/EN dialogue into crisp, bold 1-2 line spoken-phrase cues using visible Thai chars & word boundaries."""
@@ -210,8 +250,8 @@ def segment_dialogue_into_cues(
     def _vlen(s: str) -> int:
         return sum(1 for ch in s if ch not in comb)
 
-    max_cue_vis = max(14, int(max_chars_per_line) * max(1, int(max_lines)))
-    soft_cue_vis = max(12, int(max_cue_vis * 0.82))
+    max_cue_vis = max(16, int(max_chars_per_line) * max(1, int(max_lines)))
+    soft_cue_vis = max(14, int(max_cue_vis * 0.85))
 
     raw_clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(cleaned) if c and c.strip()]
     if not raw_clauses:
@@ -234,8 +274,7 @@ def segment_dialogue_into_cues(
                     break
             cut = None
             try:
-                from pythainlp.tokenize import word_tokenize as _th_tok
-                toks = _th_tok(rem, engine="newmm")
+                toks = thai_word_tokenize(rem)
                 pos, best_p, best_d = 0, None, 10**9
                 for tk in toks[:-1]:
                     pos += len(tk)
