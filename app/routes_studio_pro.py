@@ -2522,10 +2522,12 @@ def _kill_episode_ffmpeg(folder: Path) -> int:
 @router.post("/studio/episodes/{episode_id}/bg-kill")
 def episode_bg_kill_route(request: Request, episode_id: int, csrf: str = Form("")):
     """Cancel a running background task and terminate its episode-scoped FFmpeg processes."""
-    from app.main import _own_episode, current_user, db_session, flash, verify_csrf
+    from app.main import _own_episode, check_csrf, current_user, db_session, flash
 
     wants_json = "application/json" in (request.headers.get("accept") or "").lower()
-    if not verify_csrf(request, csrf):
+    try:
+        check_csrf(request, csrf)
+    except Exception:
         if wants_json:
             return JSONResponse({"ok": False, "error": "เซสชันหมดอายุ กรุณารีเฟรชหน้า"}, status_code=403)
         flash(request, "เซสชันหมดอายุ กรุณารีเฟรชหน้า", "warn")
