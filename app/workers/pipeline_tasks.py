@@ -258,6 +258,16 @@ def _prepare_scene_keyframe_and_context(
     return scene_prompt, combined_appearance, loc_prompt, shot_beats, effective_ref, ref_tag, best_ref
 
 
+def _existing_scene_audio_valid(audio_path: Path | None) -> bool:
+    """Return True if a scene already has a valid pre-generated voice audio file (>= 4 KB)
+    so Render / Force Re-Render preserves the existing voice instead of overwriting it.
+    """
+    try:
+        return bool(audio_path is not None and audio_path.is_file() and audio_path.stat().st_size >= 4096)
+    except OSError:
+        return False
+
+
 def try_lip_sync_via_gateway(
     *,
     api_key: str,
@@ -1345,26 +1355,29 @@ def _render_scenes(job_id: int) -> None:
             if _cancel_requested(job_id):
                 return res
             nxt_audio = folder / f"scene_{nxt_order:02d}.mp3"
-            try:
-                res["spoken"] = synthesize(
-                    nxt_dialogue,
-                    nxt_voice_id,
-                    nxt_audio,
-                    secrets.get("elevenlabs", ""),
-                    ai_gateway_key=secrets.get("ai_gateway", ""),
-                    ai_gateway_url=settings.ai_gateway_url,
-                    google_key=secrets.get("gemini", ""),
-                    voice_sample_path=nxt_sample_p if (nxt_sample_p and nxt_sample_p.is_file()) else None,
-                    voice_ref_text=nxt_sample_txt,
-                    tts_model=locked_tts_model,
-                    voice_target=locked_voice_target,
-                    character_name=nxt_char_name,
-                    character_gender=nxt_char_gender,
-                    character_role=nxt_char_role,
-                    locked_provider=nxt_locked_prov,
-                )
-            except Exception:
-                pass
+            if _existing_scene_audio_valid(nxt_audio):
+                res["spoken"] = "cached-existing"
+            else:
+                try:
+                    res["spoken"] = synthesize(
+                        nxt_dialogue,
+                        nxt_voice_id,
+                        nxt_audio,
+                        secrets.get("elevenlabs", ""),
+                        ai_gateway_key=secrets.get("ai_gateway", ""),
+                        ai_gateway_url=settings.ai_gateway_url,
+                        google_key=secrets.get("gemini", ""),
+                        voice_sample_path=nxt_sample_p if (nxt_sample_p and nxt_sample_p.is_file()) else None,
+                        voice_ref_text=nxt_sample_txt,
+                        tts_model=locked_tts_model,
+                        voice_target=locked_voice_target,
+                        character_name=nxt_char_name,
+                        character_gender=nxt_char_gender,
+                        character_role=nxt_char_role,
+                        locked_provider=nxt_locked_prov,
+                    )
+                except Exception:
+                    pass
             if _cancel_requested(job_id):
                 return res
             if nxt_use_colab and secrets.get("ai_gateway"):
@@ -1466,15 +1479,11 @@ def _render_scenes(job_id: int) -> None:
                     prefetched_res = pf_fut.result(timeout=180)
                 except Exception:
                     prefetched_res = None
-            if (
-                _is_secondary_aspect
-                and audio.is_file()
-                and audio.stat().st_size > 0
-            ):
-                spoken = episode_tts_provider or "edge-tts"
+            if _existing_scene_audio_valid(audio):
+                spoken = "cached-existing"
             elif (
                 prefetched_res
-                and str(prefetched_res.get("spoken") or "").startswith(("edge-tts", "google", "gateway-", "elevenlabs"))
+                and str(prefetched_res.get("spoken") or "").startswith(("cached-existing", "edge-tts", "google", "gateway-", "elevenlabs"))
                 and audio.is_file()
                 and audio.stat().st_size > 0
             ):
@@ -1498,11 +1507,11 @@ def _render_scenes(job_id: int) -> None:
                     locked_provider=episode_tts_provider,
                 )
             voiced_ok = (
-                spoken.startswith(("edge-tts", "google", "gateway-", "elevenlabs"))
+                spoken.startswith(("cached-existing", "edge-tts", "google", "gateway-", "elevenlabs"))
                 and audio.is_file()
                 and audio.stat().st_size > 0
             )
-            if voiced_ok and not episode_tts_provider and not spoken.startswith("edge-tts"):
+            if voiced_ok and not episode_tts_provider and not spoken.startswith(("edge-tts", "cached-existing")):
                 episode_tts_provider = spoken
             _check_cancel(job_id, force=True)
             audio_dur = probe_duration(audio) if voiced_ok else 0.0
@@ -1764,7 +1773,7 @@ def _render_scenes(job_id: int) -> None:
             if not _is_secondary_aspect:
                 scene.clip_path = str(voiced)
                 scene.audio_path = str(audio) if voiced_ok else None
-                voice_label = voice_display_label(spoken, voice_id)
+                voice_label = "ใช้เสียงเดิมที่เจนไว้" if spoken == "cached-existing" else voice_display_label(spoken, voice_id)
                 scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
                 scene.status = "completed"
             elif ok:
@@ -1957,8 +1966,8 @@ def _render_scenes_split_cluster(
                     sample_txt = voice_sample_ref_text(series_id, resolved_cid) if resolved_cid else ""
                     with state_lock:
                         cur_locked_prov = episode_tts_provider_box[0]
-                    if is_secondary_aspect and audio.is_file() and audio.stat().st_size > 0:
-                        spoken = cur_locked_prov or "edge-tts"
+                    if _existing_scene_audio_valid(audio):
+                        spoken = "cached-existing"
                     else:
                         spoken = synthesize(
                             scene.dialogue_text or "",
@@ -1978,11 +1987,11 @@ def _render_scenes_split_cluster(
                             locked_provider=cur_locked_prov,
                         )
                     voiced_ok = (
-                        spoken.startswith(("edge-tts", "google", "gateway-", "elevenlabs"))
+                        spoken.startswith(("cached-existing", "edge-tts", "google", "gateway-", "elevenlabs"))
                         and audio.is_file()
                         and audio.stat().st_size > 0
                     )
-                    if voiced_ok and not spoken.startswith("edge-tts"):
+                    if voiced_ok and not spoken.startswith(("edge-tts", "cached-existing")):
                         with state_lock:
                             if not episode_tts_provider_box[0]:
                                 episode_tts_provider_box[0] = spoken
@@ -2186,7 +2195,7 @@ def _render_scenes_split_cluster(
                         scene.clip_path = str(voiced)
                         scene.audio_path = str(audio) if voiced_ok else None
                         scene.scene_cost_usd = Decimal("0")
-                        voice_label = voice_display_label(spoken, voice_id)
+                        voice_label = "ใช้เสียงเดิมที่เจนไว้" if spoken == "cached-existing" else voice_display_label(spoken, voice_id)
                         scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
                         scene.status = "completed"
                     elif ok:
