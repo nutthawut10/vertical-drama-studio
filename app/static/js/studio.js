@@ -246,6 +246,48 @@
           } else if (costEl) {
             costEl.hidden = true;
           }
+          const vramEl = document.getElementById("prog-tel-vram");
+          if (vramEl && typeof gt.vram_total_gb === "number" && gt.vram_total_gb > 0) {
+            vramEl.hidden = false;
+            vramEl.textContent = typeof gt.vram_used_gb === "number"
+              ? `VRAM ${gt.vram_used_gb}/${gt.vram_total_gb}GB`
+              : `VRAM ${gt.vram_total_gb}GB`;
+          } else if (vramEl) {
+            vramEl.hidden = true;
+          }
+        }
+        // Live VPS Server Monitor & Current Server Activity Strip
+        if (state && state.server_monitor) {
+          const sm = state.server_monitor;
+          const vpsEl = document.getElementById("prog-tel-vps");
+          if (vpsEl && (typeof sm.vps_ram_pct === "number" || typeof sm.vps_load_1m === "number")) {
+            const parts = [];
+            if (typeof sm.vps_ram_pct === "number") parts.push(`RAM ${sm.vps_ram_pct}%`);
+            if (typeof sm.vps_load_1m === "number") parts.push(`Load ${sm.vps_load_1m}`);
+            vpsEl.textContent = `VPS ${parts.join(" · ")}`;
+            vpsEl.hidden = false;
+            if (telWrap) telWrap.hidden = false;
+          } else if (vpsEl) {
+            vpsEl.hidden = true;
+          }
+          const pqEl = document.getElementById("prog-tel-postq");
+          if (pqEl && typeof sm.vps_post_queue === "number" && sm.vps_post_queue > 0) {
+            pqEl.textContent = `Post-Q: ${sm.vps_post_queue}`;
+            pqEl.hidden = false;
+            if (telWrap) telWrap.hidden = false;
+          } else if (pqEl) {
+            pqEl.hidden = true;
+          }
+          const actWrap = document.getElementById("prog-server-activity");
+          const actTxt = document.getElementById("prog-server-activity-text");
+          const actPct = document.getElementById("prog-server-activity-pct");
+          if (actWrap && actTxt && sm.activity) {
+            actWrap.hidden = false;
+            actTxt.textContent = sm.activity;
+            if (actPct) {
+              actPct.textContent = typeof sm.activity_pct === "number" ? `${Math.round(sm.activity_pct)}%` : "";
+            }
+          }
         }
 
         // 6-Stage Sub-Pipeline Tracker for the active scene

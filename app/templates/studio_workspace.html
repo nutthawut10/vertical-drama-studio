@@ -337,9 +337,16 @@
       Util <strong id="prog-tel-util-val">0%</strong>
       <span class="prog-util-bar"><i id="prog-tel-util-fill" style="width:0%"></i></span>
     </span>
+    <span class="prog-tel-pill" id="prog-tel-vram" hidden>VRAM --</span>
     <span class="prog-tel-pill" id="prog-tel-temp" hidden>--°C</span>
     <span class="prog-tel-pill" id="prog-tel-speed" hidden>-- วิ/ฉาก</span>
     <span class="prog-tel-pill" id="prog-tel-cost" hidden>฿--/ชม.</span>
+    <span class="prog-tel-pill" id="prog-tel-vps" hidden>VPS --</span>
+    <span class="prog-tel-pill" id="prog-tel-postq" hidden>Post-Q: 0</span>
+  </div>
+  <div id="prog-server-activity" hidden style="margin-top:6px;padding:6px 10px;border-radius:10px;background:rgba(15,23,42,0.04);border:1px solid rgba(15,23,42,0.08);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px">
+    <span id="prog-server-activity-text" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--ios-text)">กำลังเตรียมเซิร์ฟเวอร์...</span>
+    <span id="prog-server-activity-pct" style="flex-shrink:0;font-variant-numeric:tabular-nums;font-weight:700;color:var(--ios-blue)">0%</span>
   </div>
   <div class="step-pills">
     {% for step in progress.steps %}

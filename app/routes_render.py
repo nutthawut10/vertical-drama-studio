@@ -356,20 +356,128 @@ def episode_render_state(request: Request, episode_id: int):
                     dph_usd = _safe_float(ins.get("dph_total")) if running_ins else None
                     fx_rate = _safe_float(vst.get("usd_thb_rate")) or 34.5
                     dph_thb = round(dph_usd * fx_rate, 1) if (dph_usd is not None and dph_usd > 0) else None
+                    vram_used_mb = _safe_float(online_node.get("vram_used_mb")) or _safe_float(vst.get("vram_used_mb"))
+                    vram_used_gb = round(vram_used_mb / 1024.0, 1) if (vram_used_mb is not None and vram_used_mb > 0) else None
+                    w_task = str(online_node.get("current_task") or online_node.get("worker_stage") or online_node.get("status_detail") or vst.get("current_task") or "").strip()
+                    w_pct = _safe_float(online_node.get("progress_pct"))
+                    if w_pct is None:
+                        w_pct = _safe_float(online_node.get("task_progress"))
+                    gq = online_node.get("gpu_queue_status") if isinstance(online_node.get("gpu_queue_status"), dict) else (vst.get("gpu_queue_status") if isinstance(vst.get("gpu_queue_status"), dict) else {})
+                    gpu_q_depth = int((gq.get("queued") or 0) + (gq.get("running") or 0)) if gq else None
                     gpu_telemetry = {
                         "online": bool(vast_on or colab_on),
                         "provider": "Vast.ai" if vast_on else ("Colab Pro+" if colab_on else "Offline"),
                         "gpu_name": gpu_name,
                         "vram_total_gb": round(vram_total, 1) if vram_total > 0 else None,
+                        "vram_used_gb": vram_used_gb,
                         "gpu_util_pct": round(gpu_util, 1) if gpu_util is not None else None,
                         "gpu_temp_c": round(gpu_temp, 1) if gpu_temp is not None else None,
                         "dph_usd": round(dph_usd, 3) if dph_usd is not None else None,
                         "dph_thb": dph_thb,
                         "tier": _infer_telemetry_tier(gpu_name, vram_total),
                         "aspect_mode": aspect_mode,
+                        "worker_task": w_task[:120],
+                        "worker_pct": round(w_pct, 1) if w_pct is not None else None,
+                        "gpu_queue_depth": gpu_q_depth,
                     }
         except Exception:
             pass
+
+        # Real-time VPS server monitoring (stdlib-only, <5ms)
+        import os as _os
+        from pathlib import Path as _P
+        vps_ram_used_mb = None
+        vps_ram_total_mb = None
+        vps_ram_pct = None
+        vps_load_1m = None
+        ffmpeg_running = False
+        try:
+            meminfo: dict[str, int] = {}
+            for line in _P("/proc/meminfo").read_text(encoding="utf-8", errors="ignore").splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    meminfo[parts[0].rstrip(":")] = int(parts[1])
+            tot_kb = meminfo.get("MemTotal", 0)
+            avail_kb = meminfo.get("MemAvailable", meminfo.get("MemFree", 0))
+            if tot_kb > 0:
+                used_kb = max(0, tot_kb - avail_kb)
+                vps_ram_total_mb = round(tot_kb / 1024)
+                vps_ram_used_mb = round(used_kb / 1024)
+                vps_ram_pct = round(used_kb * 100.0 / tot_kb)
+        except Exception:
+            pass
+        try:
+            vps_load_1m = round(_os.getloadavg()[0], 2)
+        except Exception:
+            pass
+        try:
+            needle = f"/episodes/{episode.id}"
+            proc_root = _P("/proc")
+            if proc_root.is_dir():
+                for entry in proc_root.iterdir():
+                    if not entry.name.isdigit():
+                        continue
+                    try:
+                        cmd = (entry / "cmdline").read_bytes().decode("utf-8", errors="ignore")
+                        if "ffmpeg" in cmd and needle in cmd:
+                            ffmpeg_running = True
+                            break
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+        try:
+            vps_post_queue = int(
+                db.query(RenderJob)
+                .filter(RenderJob.completed_at.is_(None), RenderJob.current_step.in_(("ffmpeg_merge", "vps_post_queued")))
+                .count()
+            )
+        except Exception:
+            vps_post_queue = 0
+
+        if cancelled:
+            activity = "ยกเลิกงานโดยผู้ใช้แล้ว"
+            activity_pct = progress
+        elif ffmpeg_running or step in ("ffmpeg_merge", "vps_post_queued"):
+            activity = "VPS กำลังประกอบวิดีโอ / เบิร์นซับ Prompt / โลโก้ (FFmpeg)"
+            activity_pct = max(86, smooth_progress)
+        elif step == "queued":
+            activity = "รอคิว GPU (พร้อมส่งงานทันทีเมื่อเลนว่าง)"
+            activity_pct = smooth_progress
+        elif gpu_telemetry.get("worker_task"):
+            activity = str(gpu_telemetry["worker_task"])
+            activity_pct = gpu_telemetry.get("worker_pct") if gpu_telemetry.get("worker_pct") is not None else smooth_progress
+        elif active_scenes:
+            sc0 = active_scenes[0]
+            note0 = str(sc0.get("full_note") or "").strip()
+            activity = f"ฉาก {sc0['scene_order']}/{total_scenes}: {note0 or 'GPU กำลังประมวลผล...'}"
+            activity_pct = smooth_progress
+        elif episode.status == "rendering":
+            if gpu_telemetry.get("online") and (gpu_telemetry.get("gpu_util_pct") or 0) < 10:
+                activity = "กำลังโหลดโมเดล / ไฟล์ขึ้น GPU..."
+            else:
+                activity = "กำลังประมวลผลบนเซิร์ฟเวอร์ GPU..."
+            activity_pct = smooth_progress
+        elif episode.status in ("ready", "published"):
+            activity = "เสร็จสมบูรณ์ พร้อมเผยแพร่"
+            activity_pct = 100
+        elif episode.status == "failed":
+            activity = "เกิดข้อผิดพลาด — ตรวจสอบบันทึกฉาก"
+            activity_pct = smooth_progress
+        else:
+            activity = "พร้อมใช้งาน (Idle)"
+            activity_pct = smooth_progress
+
+        server_monitor = {
+            "vps_ram_used_mb": vps_ram_used_mb,
+            "vps_ram_total_mb": vps_ram_total_mb,
+            "vps_ram_pct": vps_ram_pct,
+            "vps_load_1m": vps_load_1m,
+            "ffmpeg_running": ffmpeg_running,
+            "vps_post_queue": vps_post_queue,
+            "activity": activity,
+            "activity_pct": round(float(activity_pct), 1) if activity_pct is not None else None,
+        }
 
         # Prioritize active -> failed -> latest completed (never drown the user in pending "Fresh Render" rows!)
         prioritized_notes: list[dict] = []
@@ -398,6 +506,7 @@ def episode_render_state(request: Request, episode_id: int):
                 "eta_sec": eta_sec,
                 "sec_per_scene": sec_per_scene,
                 "gpu_telemetry": gpu_telemetry,
+                "server_monitor": server_monitor,
                 "counts": {
                     "total": total_scenes,
                     "completed": completed_n,
