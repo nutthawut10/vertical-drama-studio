@@ -15,10 +15,10 @@ SUBTITLE_PRESETS = {
         "font_family": DEFAULT_FONT_FAMILY,
         "primary_hex": "#FFFFFF",
         "outline_hex": "#000000",
-        "font_size": 50,
+        "font_size": 58,
         "bold": True,
-        "outline": 3.0,
-        "shadow": 1.2,
+        "outline": 4.2,
+        "shadow": 1.8,
         "box": False,
         "hide_speaker": True,
     },
@@ -89,12 +89,12 @@ DEFAULT_STYLE = {
     "preset": "lakorn_clean",
     "font_family": DEFAULT_FONT_FAMILY,
     "prompt_font": "",
-    "font_size": 50,
+    "font_size": 58,
     "primary_hex": "#FFFFFF",
     "outline_hex": "#000000",
     "bold": True,
-    "outline": 3.0,
-    "shadow": 1.2,
+    "outline": 4.2,
+    "shadow": 1.8,
     "box": False,
     "hide_speaker": True,
     "enabled": True,
@@ -197,35 +197,64 @@ def _safe_split_index(text: str, target: int, min_idx: int, max_idx: int) -> int
 def segment_dialogue_into_cues(
     text: str,
     *,
-    max_chars_per_line: int = 16,
+    max_chars_per_line: int = 18,
     max_lines: int = 2,
 ) -> list[str]:
-    """Segment a scene's cleaned Thai/EN dialogue into crisp ReelShort/DramaBox 1-2 line subtitle cues (14-18 Thai chars/line)."""
+    """Segment a scene's cleaned Thai/EN dialogue into crisp, bold 1-2 line spoken-phrase cues using visible Thai chars & word boundaries."""
     cleaned = re.sub(r"\s{2,}", " ", (text or "").replace("\r", "\n")).strip()
     if not cleaned:
         return []
 
-    max_cue_chars = max(14, int(max_chars_per_line) * max(1, int(max_lines)))
-    soft_cue_chars = max(12, int(max_cue_chars * 0.85))
+    comb = frozenset("\u0e31\u0e34\u0e35\u0e36\u0e37\u0e38\u0e39\u0e3a\u0e47\u0e48\u0e49\u0e4a\u0e4b\u0e4c\u0e4d\u0e4e")
+
+    def _vlen(s: str) -> int:
+        return sum(1 for ch in s if ch not in comb)
+
+    max_cue_vis = max(14, int(max_chars_per_line) * max(1, int(max_lines)))
+    soft_cue_vis = max(12, int(max_cue_vis * 0.82))
 
     raw_clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(cleaned) if c and c.strip()]
     if not raw_clauses:
         raw_clauses = [cleaned]
 
-    # Step 1: Split any overly long clause into balanced natural chunks
+    # Step 1: Split overly long clauses cleanly on Thai word boundaries (pythainlp) or _safe_split_index
     pieces: list[str] = []
     for clause in raw_clauses:
         rem = clause.strip()
-        while len(rem) > max_cue_chars:
-            # Aim for balanced chunks rather than leaving a tiny 3-char orphan at the end
-            chunks_needed = (len(rem) + max_cue_chars - 1) // max_cue_chars
-            target = len(rem) // chunks_needed
-            lo = max(6, int(target * 0.65))
-            hi = min(len(rem) - 4, max_cue_chars)
-            if hi <= lo:
-                hi = min(len(rem) - 1, max_cue_chars)
-                lo = min(lo, hi)
-            cut = _safe_split_index(rem, target, lo, hi)
+        while _vlen(rem) > max_cue_vis:
+            chunks_needed = (_vlen(rem) + max_cue_vis - 1) // max_cue_vis
+            target_vis = _vlen(rem) // chunks_needed
+            cur_v = 0
+            target = len(rem) // 2
+            for idx_c, ch in enumerate(rem):
+                if ch not in comb:
+                    cur_v += 1
+                if cur_v >= target_vis:
+                    target = idx_c + 1
+                    break
+            cut = None
+            try:
+                from pythainlp.tokenize import word_tokenize as _th_tok
+                toks = _th_tok(rem, engine="newmm")
+                pos, best_p, best_d = 0, None, 10**9
+                for tk in toks[:-1]:
+                    pos += len(tk)
+                    if _vlen(rem[:pos]) < 6 or _vlen(rem[pos:]) < 4:
+                        continue
+                    if _vlen(rem[:pos]) <= max_cue_vis:
+                        d = abs(pos - target)
+                        if d < best_d:
+                            best_d, best_p = d, pos
+                if best_p is not None:
+                    cut = best_p
+            except Exception:
+                pass
+            if cut is None:
+                lo = max(6, int(target * 0.65))
+                hi = min(len(rem) - 4, int(target * 1.35))
+                if hi <= lo:
+                    hi = max(lo, len(rem) - 1)
+                cut = _safe_split_index(rem, target, lo, hi)
             head = rem[:cut].strip()
             tail = rem[cut:].strip()
             if not head or not tail:
@@ -235,7 +264,7 @@ def segment_dialogue_into_cues(
         if rem:
             pieces.append(rem)
 
-    # Step 2: Merge very short adjacent clauses when they comfortably fit within one 1-2 line cue
+    # Step 2: Merge very short adjacent clauses when they fit comfortably inside one 1-2 line cue
     merged: list[str] = []
     for piece in pieces:
         if not merged:
@@ -244,8 +273,8 @@ def segment_dialogue_into_cues(
         prev = merged[-1]
         ends_strong = prev[-1] in ".!?…。！？"
         combined = f"{prev} {piece}".strip()
-        if (not ends_strong and len(combined) <= soft_cue_chars) or (
-            len(prev) <= 8 and len(combined) <= max_cue_chars
+        if (not ends_strong and _vlen(combined) <= soft_cue_vis) or (
+            _vlen(prev) <= 8 and _vlen(combined) <= max_cue_vis
         ):
             merged[-1] = combined
         else:

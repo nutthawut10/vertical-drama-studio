@@ -424,16 +424,16 @@ def _ass_for(
         shadow_w = 0.0 if st.get("box") else max(0.0, float(st.get("shadow") if st.get("shadow") is not None else 1.2))
     except (TypeError, ValueError):
         shadow_w = 0.0 if st.get("box") else 1.2
-    # Scale font size, stroke, and margins proportionally to PlayResY (calibrated at 1280p -> scales crisply to 1920p Full HD!)
+    # Scale font size, stroke, and margins proportionally to PlayResY (bold mobile-first ReelShort sizing: ~87px on 1080x1920!)
     res_scale = max(0.75, float(height) / 1280.0) if height >= width else max(0.75, float(height) / 720.0)
-    base_fs = int(st.get("font_size") or 52)
-    font_size = max(36, int(round(base_fs * res_scale)))
-    outline_w = round(outline_w * res_scale, 1)
-    shadow_w = round(shadow_w * res_scale, 1)
-    margin_lr = max(56, int(round(width * 0.072)))
+    base_fs = max(56, int(st.get("font_size") or 58))
+    font_size = max(44, int(round(base_fs * res_scale)))
+    outline_w = round(max(3.8, outline_w) * res_scale, 1)
+    shadow_w = round(max(1.4, shadow_w) * res_scale, 1) if not st.get("box") else 0.0
+    margin_lr = max(56, int(round(width * 0.068)))
     scaled_margin_v = max(60, int(round(bottom_margin * res_scale))) if bottom_margin < 260 else bottom_margin
     hide_speaker = bool(st.get("hide_speaker", True))
-    max_cpl = 22 if height >= width else 38
+    max_cpl = 18 if height >= width else 34
     events = []
     for start, end, text in lines:
         cleaned = clean_subtitle_text(text, hide_speaker=hide_speaker)
@@ -752,12 +752,12 @@ def reburn_subtitles_on_video(
     has_wm = watermark_path is not None and watermark_path.is_file() and watermark_path.stat().st_size > 0
     try:
         if has_wm:
-            wm_w = max(220, int(round(width * (0.24 if height >= width else 0.18))))
-            wm_px = max(26, int(round(width * 0.032)))
-            wm_py = max(28, int(round(height * 0.022)))
+            wm_w = max(280, int(round(width * (0.30 if height >= width else 0.22))))
+            wm_px = max(30, int(round(width * 0.034)))
+            wm_py = max(32, int(round(height * 0.024)))
             fc = (
                 f"[0:v]{ass_filter}[vsub];"
-                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"
+                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.92[wm];"
                 f"[vsub][wm]overlay=W-w-{wm_px}:{wm_py}[vout]"
             )
             _run(
@@ -976,13 +976,13 @@ def burn_master(
             ass = work / "subs.ass"
             ass.write_text(_ass_for(burn_cues, width, height, margin, style=st), encoding="utf-8")
             ass_filter = f"ass=filename={_ffmpeg_filter_path(ass)}:fontsdir={_ffmpeg_filter_path(fonts)}"
-        wm_w = max(220, int(round(width * (0.24 if height >= width else 0.18))))
-        wm_px = max(26, int(round(width * 0.032)))
-        wm_py = max(28, int(round(height * 0.022)))
+        wm_w = max(280, int(round(width * (0.30 if height >= width else 0.22))))
+        wm_px = max(30, int(round(width * 0.034)))
+        wm_py = max(32, int(round(height * 0.024)))
         if has_wm and burn_cues:
             fc = (
                 f"[0:v]{ass_filter}[vsub];"
-                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"
+                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.92[wm];"
                 f"[vsub][wm]overlay=W-w-{wm_px}:{wm_py}[vout]"
             )
             _run(
@@ -996,7 +996,7 @@ def burn_master(
             )
         elif has_wm:
             fc = (
-                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.88[wm];"
+                f"[1:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.92[wm];"
                 f"[0:v][wm]overlay=W-w-{wm_px}:{wm_py}[vout]"
             )
             _run(
