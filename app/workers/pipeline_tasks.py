@@ -38,7 +38,9 @@ from app.services.sfx_engine import (
     load_episode_sound_design,
     mix_scene_soundscape,
     mix_sfx_into_clip,
+    recommend_scene_sound_design,
     resolve_scene_soundscape,
+    save_scene_sound_design,
 )
 from app.services.social_publisher import build_caption, key_name_for, publish
 from app.services.tts_engine import (
@@ -1076,7 +1078,8 @@ def _render_scenes(job_id: int) -> None:
         run_local, run_quality, job_backend_override = parse_render_task_id(run_mode)
         c_prefs = load_compute_prefs(series.user_id)
         aspect_mode = parse_render_aspect_mode(run_mode) if "#" in run_mode else str(c_prefs.get("aspect_mode") or "9:16")
-        gen_aspect = "16:9" if aspect_mode == "16:9" else "9:16"
+        aspects_to_run = ["9:16", "16:9"] if aspect_mode == "both" else (["16:9"] if aspect_mode == "16:9" else ["9:16"])
+        gen_aspect = aspects_to_run[0]
         effective_backend = job_backend_override or str(c_prefs.get("video_target") or c_prefs.get("backend") or "split")
         locked_video_model = str(c_prefs.get("video_model") or "ltx-2.5-22b")
         locked_tts_model = str(c_prefs.get("tts_model") or "eleven_multilingual_v2")
@@ -1101,6 +1104,39 @@ def _render_scenes(job_id: int) -> None:
             _wf_locs_map = {}
             _wf_nodes = {}
 
+        # Auto Sound Design pre-flight: fill missing scene entries in sound_design.json safely
+        try:
+            _sd_added = False
+            for _sc_sd in scenes:
+                if _sc_sd.id in sound_design_map:
+                    continue
+                _wf_sd_node = _wf_nodes.get(_sc_sd.id, {})
+                _loc_sd_id = str(_wf_sd_node.get("location_id") or "")
+                _loc_sd_obj = _wf_locs_map.get(_loc_sd_id) if _loc_sd_id else None
+                _loc_sd_ctx = str((_loc_sd_obj or {}).get("prompt_anchor") or (_loc_sd_obj or {}).get("prompt") or (_loc_sd_obj or {}).get("description") or "").strip()
+                _rec_sd = recommend_scene_sound_design(
+                    dialogue=_sc_sd.dialogue_text or "",
+                    visual_prompt=_sc_sd.visual_prompt or "",
+                    location_context=_loc_sd_ctx,
+                    camera_movement=_sc_sd.camera_movement or "",
+                    scene_order=_sc_sd.scene_order,
+                )
+                save_scene_sound_design(
+                    series.id,
+                    episode.id,
+                    _sc_sd.id,
+                    ambience=_rec_sd["ambience"],
+                    sfx1=_rec_sd["sfx1"],
+                    sfx2=_rec_sd["sfx2"],
+                    sfx_vol=_rec_sd["sfx_vol"],
+                    amb_vol=_rec_sd["amb_vol"],
+                )
+                _sd_added = True
+            if _sd_added:
+                sound_design_map = load_episode_sound_design(series.id, episode.id)
+        except Exception:
+            pass
+
         # Determine if Split-Cluster Parallel mode (Colab + Vast.ai simultaneously) is available;
         # when Colab is offline while Vast.ai is online, route directly to Vast.ai A100 without waiting on Colab!
         split_parallel = False
@@ -1116,37 +1152,40 @@ def _render_scenes(job_id: int) -> None:
                 effective_backend = "colab"
 
         if split_parallel:
-            _render_scenes_split_cluster(
-                job_id=job_id,
-                series_id=series.id,
-                episode_id=episode.id,
-                episode_title=episode.title,
-                scene_ids=[s.id for s in scenes],
-                folder=folder,
-                sigs=sigs,
-                secrets=secrets,
-                voices=voices,
-                voices_names=voices_names,
-                appearances=appearances,
-                ref_images=ref_images,
-                chars_by_id=chars_by_id,
-                run_quality=run_quality,
-                run_sub=run_sub,
-                audio_cfg=audio_cfg,
-                sound_design_map=sound_design_map,
-                wf_nodes=_wf_nodes,
-                wf_locs_map=_wf_locs_map,
-                locked_video_model=locked_video_model,
-                locked_tts_model=locked_tts_model,
-                locked_voice_target=locked_voice_target,
-                locked_keyframe=locked_keyframe,
-                locked_lipsync=locked_lipsync,
-                locked_upscale=locked_upscale,
-                locked_upscale_res=locked_upscale_res,
-                colab_offload_on=colab_offload_on,
-                visual_style=series.visual_style or "",
-                gen_aspect=gen_aspect,
-            )
+            for _cur_aspect in aspects_to_run:
+                _is_sec = aspect_mode == "both" and _cur_aspect == "16:9"
+                _render_scenes_split_cluster(
+                    job_id=job_id,
+                    series_id=series.id,
+                    episode_id=episode.id,
+                    episode_title=episode.title,
+                    scene_ids=[s.id for s in scenes],
+                    folder=folder,
+                    sigs=sigs,
+                    secrets=secrets,
+                    voices=voices,
+                    voices_names=voices_names,
+                    appearances=appearances,
+                    ref_images=ref_images,
+                    chars_by_id=chars_by_id,
+                    run_quality=run_quality,
+                    run_sub=run_sub,
+                    audio_cfg=audio_cfg,
+                    sound_design_map=sound_design_map,
+                    wf_nodes=_wf_nodes,
+                    wf_locs_map=_wf_locs_map,
+                    locked_video_model=locked_video_model,
+                    locked_tts_model=locked_tts_model,
+                    locked_voice_target=locked_voice_target,
+                    locked_keyframe=locked_keyframe,
+                    locked_lipsync=locked_lipsync,
+                    locked_upscale=locked_upscale,
+                    locked_upscale_res=locked_upscale_res,
+                    colab_offload_on=colab_offload_on,
+                    visual_style=series.visual_style or "",
+                    gen_aspect=_cur_aspect,
+                    is_secondary_aspect=_is_sec,
+                )
             return
 
         _prev_end_state = ""
@@ -1226,11 +1265,25 @@ def _render_scenes(job_id: int) -> None:
             return res
 
         try:
+         _total_passes = len(aspects_to_run) * total
+         _pass_done = 0
+         for _cur_aspect in aspects_to_run:
+          gen_aspect = _cur_aspect
+          _is_secondary_aspect = aspect_mode == "both" and _cur_aspect == "16:9"
+          _prev_end_state = ""
           for index, scene in enumerate(scenes, start=1):
             _check_cancel(job_id, force=True)
-            if job.target_scene_id and scene.id != job.target_scene_id and scene.clip_path and Path(scene.clip_path).exists():
-                actual += scene.scene_cost_usd or 0
-                continue
+            _pass_done += 1
+            raw = folder / (f"scene_{scene.scene_order:02d}_16x9_raw.mp4" if gen_aspect == "16:9" else f"scene_{scene.scene_order:02d}_raw.mp4")
+            voiced = folder / (f"scene_{scene.scene_order:02d}_16x9.mp4" if gen_aspect == "16:9" else f"scene_{scene.scene_order:02d}.mp4")
+            audio = folder / f"scene_{scene.scene_order:02d}.mp3"
+            sig_key = f"{scene.id}:16x9" if _is_secondary_aspect else str(scene.id)
+            if job.target_scene_id and scene.id != job.target_scene_id:
+                _existing_ok = voiced.exists() if _is_secondary_aspect else bool(scene.clip_path and Path(scene.clip_path).exists())
+                if _existing_ok:
+                    if not _is_secondary_aspect:
+                        actual += scene.scene_cost_usd or 0
+                    continue
             run_spec = VIDEO_PROVIDERS.get(scene.video_provider)
             run_colab = (not run_local) and (run_mode.startswith("colab-gpu") or (run_spec is not None and run_spec.key_provider == "ai_gateway"))
             kind = "preview" if run_local else ("colab" if run_colab else "remote")
@@ -1243,25 +1296,29 @@ def _render_scenes(job_id: int) -> None:
                 aspect_ratio=gen_aspect,
             )
             # reuse a finished clip when nothing about the scene changed (saves GPU time on re-render)
+            _reuse_ok = (
+                voiced.is_file() and voiced.stat().st_size > 1000
+                if _is_secondary_aspect
+                else bool(scene.status == "completed" and scene.clip_path and Path(scene.clip_path).exists())
+            )
             if (
                 not job.target_scene_id
-                and scene.status == "completed"
-                and scene.clip_path
-                and Path(scene.clip_path).exists()
-                and sigs.get(str(scene.id)) == sig
+                and _reuse_ok
+                and sigs.get(sig_key) == sig
             ):
-                actual += scene.scene_cost_usd or 0
-                scene.render_note = ("ใช้คลิปเดิม (ไม่มีการแก้ไข) · " + (scene.render_note or ""))[:255]
-                progress = 30 + int(50 * index / total)
+                if not _is_secondary_aspect:
+                    actual += scene.scene_cost_usd or 0
+                    scene.render_note = ("ใช้คลิปเดิม (ไม่มีการแก้ไข) · " + (scene.render_note or ""))[:255]
+                progress = 30 + int(50 * _pass_done / max(1, _total_passes))
                 job.progress_percent = progress
                 db.commit()
                 continue
-            scene.status = "generating"
-            scene.render_note = "กำลังสังเคราะห์เสียงพากย์ (TTS)..."
+            if not _is_secondary_aspect:
+                scene.status = "generating"
+                scene.render_note = "กำลังสังเคราะห์เสียงพากย์ (TTS)..."
+            else:
+                scene.render_note = (f"[16:9] กำลังเรนเดอร์คลิปแนวนอน..." )[:255]
             db.commit()
-            raw = folder / (f"scene_{scene.scene_order:02d}_16x9_raw.mp4" if gen_aspect == "16:9" else f"scene_{scene.scene_order:02d}_raw.mp4")
-            voiced = folder / (f"scene_{scene.scene_order:02d}_16x9.mp4" if gen_aspect == "16:9" else f"scene_{scene.scene_order:02d}.mp4")
-            audio = folder / f"scene_{scene.scene_order:02d}.mp3"
             local_only = run_local
             quality = run_quality
             spec = VIDEO_PROVIDERS.get(scene.video_provider)
@@ -1283,6 +1340,12 @@ def _render_scenes(job_id: int) -> None:
                 except Exception:
                     prefetched_res = None
             if (
+                _is_secondary_aspect
+                and audio.is_file()
+                and audio.stat().st_size > 0
+            ):
+                spoken = episode_tts_provider or "edge-tts"
+            elif (
                 prefetched_res
                 and str(prefetched_res.get("spoken") or "").startswith(("edge-tts", "google", "gateway-", "elevenlabs"))
                 and audio.is_file()
@@ -1382,7 +1445,7 @@ def _render_scenes(job_id: int) -> None:
                 if len(sb_kfs) <= 1:
                     use_chain = True
                 # Lookahead Prefetch: prepare Scene N+1 TTS + 3-frame Storyboard while GPU renders Scene N!
-                if not job.target_scene_id and index < len(scenes):
+                if not _is_secondary_aspect and not job.target_scene_id and index < len(scenes):
                     nxt_sc = scenes[index]
                     if nxt_sc.id not in prefetch_futures and nxt_sc.status != "completed":
                         nxt_cid = _resolve_char_id(nxt_sc)
@@ -1481,13 +1544,16 @@ def _render_scenes(job_id: int) -> None:
                     scene.dialogue_text or "",
                     aspect_ratio=gen_aspect,
                 )
-                scene.scene_cost_usd = Decimal("0")
+                if not _is_secondary_aspect:
+                    scene.scene_cost_usd = Decimal("0")
             elif use_colab:
-                scene.scene_cost_usd = Decimal("0")
+                if not _is_secondary_aspect:
+                    scene.scene_cost_usd = Decimal("0")
             else:
-                actual += scene.scene_cost_usd or 0
+                if not _is_secondary_aspect:
+                    actual += scene.scene_cost_usd or 0
             # Archive previous clip before overwriting so user can roll back
-            if voiced.is_file():
+            if not _is_secondary_aspect and voiced.is_file():
                 archive_clip_version(series.id, episode.id, scene.id, voiced)
             pic_src = raw
             need_lipsync = ok and (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) and voiced_ok and not local_only and secrets.get("ai_gateway")
@@ -1568,24 +1634,27 @@ def _render_scenes(job_id: int) -> None:
                     note = f"{note} · {sc_tag}"
             else:
                 mix_voice(raw, audio if voiced_ok else None, voiced)
-            scene.clip_path = str(voiced)
-            scene.audio_path = str(audio) if voiced_ok else None
-            voice_label = voice_display_label(spoken, voice_id)
-            scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
-            scene.status = "completed"
+            if not _is_secondary_aspect:
+                scene.clip_path = str(voiced)
+                scene.audio_path = str(audio) if voiced_ok else None
+                voice_label = voice_display_label(spoken, voice_id)
+                scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
+                scene.status = "completed"
+            elif ok:
+                scene.render_note = ((scene.render_note or "") + " · +16:9")[:255]
             # Only cache scene signature when GPU render succeeded (or explicit local preview);
             # NEVER cache fallback animatic clips after a GPU error or future renders will skip GPU!
             if ok or local_only:
-                sigs[str(scene.id)] = sig
+                sigs[sig_key] = sig
             else:
-                sigs.pop(str(scene.id), None)
+                sigs.pop(sig_key, None)
             _save_sigs(folder, sigs)
-            progress = 30 + int(50 * index / total)
+            progress = 30 + int(50 * _pass_done / max(1, _total_passes))
             db.refresh(job)
             if job.current_step in _CANCEL_STEPS:
                 db.commit()
                 raise JobCancelled(_CANCEL_NOTE)
-            job.current_step = "tts_audio" if index == total else "video_scenes"
+            job.current_step = "tts_audio" if _pass_done == _total_passes else "video_scenes"
             job.progress_percent = progress
             db.commit()
         finally:
@@ -1651,6 +1720,7 @@ def _render_scenes_split_cluster(
     colab_offload_on: bool = True,
     visual_style: str = "",
     gen_aspect: str = "9:16",
+    is_secondary_aspect: bool = False,
 ) -> None:
     """Vast.ai Primary (Hero/Dialogue + Lip-Sync + SeedVR2) + Colab Pro+ Helper (B-roll/Establishing Offload + Work-Stealing)."""
     from app.services.compute_router import classify_scene_server
@@ -1716,6 +1786,10 @@ def _render_scenes_split_cluster(
                 if scene is None:
                     continue
                 resolved_cid = _resolve_cid(scene)
+                sig_key = f"{scene.id}:16x9" if is_secondary_aspect else str(scene.id)
+                raw = folder / (f"scene_{scene.scene_order:02d}_16x9_raw.mp4" if gen_aspect == "16:9" else f"scene_{scene.scene_order:02d}_raw.mp4")
+                voiced = folder / (f"scene_{scene.scene_order:02d}_16x9.mp4" if gen_aspect == "16:9" else f"scene_{scene.scene_order:02d}.mp4")
+                audio = folder / f"scene_{scene.scene_order:02d}.mp3"
                 sig = _scene_signature(
                     scene, "colab", run_quality,
                     appearances.get(resolved_cid, ""),
@@ -1724,22 +1798,29 @@ def _render_scenes_split_cluster(
                     aspect_ratio=gen_aspect,
                 )
                 with state_lock:
-                    cached_sig = sigs.get(str(scene.id))
-                if scene.status == "completed" and scene.clip_path and Path(scene.clip_path).exists() and cached_sig == sig:
-                    scene.render_note = (f"[{srv_tag}] ใช้คลิปเดิม · " + (scene.render_note or ""))[:255]
-                    db.commit()
+                    cached_sig = sigs.get(sig_key)
+                _clip_cached_ok = (
+                    voiced.is_file() and voiced.stat().st_size > 1000
+                    if is_secondary_aspect
+                    else bool(scene.status == "completed" and scene.clip_path and Path(scene.clip_path).exists())
+                )
+                if _clip_cached_ok and cached_sig == sig:
+                    if not is_secondary_aspect:
+                        scene.render_note = (f"[{srv_tag}] ใช้คลิปเดิม · " + (scene.render_note or ""))[:255]
+                        db.commit()
                 else:
                     eff_video_model = (
                         "tela-minimax-h3-ref2va"
                         if run_quality in ("tela_h3_ref2va", "rtx4090_48gb_cinema")
                         else ("tela-minimax-h3-fl2va" if run_quality == "tela_h3_fl2va" else locked_video_model)
                     )
-                    scene.status = "generating"
-                    scene.render_note = f"[{srv_tag}] กำลังเริ่ม ({eff_video_model})"[:255]
-                    db.commit()
-                    raw = folder / (f"scene_{scene.scene_order:02d}_16x9_raw.mp4" if gen_aspect == "16:9" else f"scene_{scene.scene_order:02d}_raw.mp4")
-                    voiced = folder / (f"scene_{scene.scene_order:02d}_16x9.mp4" if gen_aspect == "16:9" else f"scene_{scene.scene_order:02d}.mp4")
-                    audio = folder / f"scene_{scene.scene_order:02d}.mp3"
+                    if not is_secondary_aspect:
+                        scene.status = "generating"
+                        scene.render_note = f"[{srv_tag}] กำลังเริ่ม ({eff_video_model})"[:255]
+                        db.commit()
+                    else:
+                        scene.render_note = f"[{srv_tag}] กำลังเรนเดอร์ 16:9 ({eff_video_model})"[:255]
+                        db.commit()
 
                     char_obj = chars_by_id.get(resolved_cid) if resolved_cid else None
                     voice_id, char_name, char_gender, char_role = _resolve_locked_voice_profile(
@@ -1749,23 +1830,26 @@ def _render_scenes_split_cluster(
                     sample_txt = voice_sample_ref_text(series_id, resolved_cid) if resolved_cid else ""
                     with state_lock:
                         cur_locked_prov = episode_tts_provider_box[0]
-                    spoken = synthesize(
-                        scene.dialogue_text or "",
-                        voice_id,
-                        audio,
-                        secrets.get("elevenlabs", ""),
-                        ai_gateway_key=secrets.get("ai_gateway", ""),
-                        ai_gateway_url=settings.ai_gateway_url,
-                        google_key=secrets.get("gemini", ""),
-                        voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
-                        voice_ref_text=sample_txt,
-                        tts_model=locked_tts_model,
-                        voice_target=locked_voice_target,
-                        character_name=char_name,
-                        character_gender=char_gender,
-                        character_role=char_role,
-                        locked_provider=cur_locked_prov,
-                    )
+                    if is_secondary_aspect and audio.is_file() and audio.stat().st_size > 0:
+                        spoken = cur_locked_prov or "edge-tts"
+                    else:
+                        spoken = synthesize(
+                            scene.dialogue_text or "",
+                            voice_id,
+                            audio,
+                            secrets.get("elevenlabs", ""),
+                            ai_gateway_key=secrets.get("ai_gateway", ""),
+                            ai_gateway_url=settings.ai_gateway_url,
+                            google_key=secrets.get("gemini", ""),
+                            voice_sample_path=sample_p if (sample_p and sample_p.is_file()) else None,
+                            voice_ref_text=sample_txt,
+                            tts_model=locked_tts_model,
+                            voice_target=locked_voice_target,
+                            character_name=char_name,
+                            character_gender=char_gender,
+                            character_role=char_role,
+                            locked_provider=cur_locked_prov,
+                        )
                     voiced_ok = (
                         spoken.startswith(("edge-tts", "google", "gateway-", "elevenlabs"))
                         and audio.is_file()
@@ -1893,7 +1977,7 @@ def _render_scenes_split_cluster(
                         spk_cid = scene.speaker_character_id or resolved_cid
                         speaker_name = voices_names.get(spk_cid, "") if spk_cid else ""
                         render_animatic(raw, max(1, int(round(target_dur))), scene.scene_order, episode_title, speaker_name, scene.dialogue_text or "", aspect_ratio=gen_aspect)
-                    if voiced.is_file():
+                    if not is_secondary_aspect and voiced.is_file():
                         archive_clip_version(series_id, episode_id, scene.id, voiced)
                     pic_src = raw
                     need_lipsync = ok and (locked_lipsync != "off" or audio_cfg.get("lip_sync", False)) and voiced_ok and secrets.get("ai_gateway")
@@ -1971,18 +2055,21 @@ def _render_scenes_split_cluster(
                     )
                     if ok_sc and sc_tag and "ใช้เสียงเดิม" not in sc_tag and "ผสมเสียงพากย์" not in sc_tag:
                         note = f"{note} · {sc_tag}"
-                    scene.clip_path = str(voiced)
-                    scene.audio_path = str(audio) if voiced_ok else None
-                    scene.scene_cost_usd = Decimal("0")
-                    voice_label = voice_display_label(spoken, voice_id)
-                    scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
-                    scene.status = "completed"
+                    if not is_secondary_aspect:
+                        scene.clip_path = str(voiced)
+                        scene.audio_path = str(audio) if voiced_ok else None
+                        scene.scene_cost_usd = Decimal("0")
+                        voice_label = voice_display_label(spoken, voice_id)
+                        scene.render_note = f"{note} · {voice_label}".strip(" ·")[:255]
+                        scene.status = "completed"
+                    elif ok:
+                        scene.render_note = ((scene.render_note or "") + " · +16:9")[:255]
                     db.commit()
                     with state_lock:
                         if ok:
-                            sigs[str(scene.id)] = sig
+                            sigs[sig_key] = sig
                         else:
-                            sigs.pop(str(scene.id), None)
+                            sigs.pop(sig_key, None)
                         _save_sigs(folder, sigs)
 
                 with state_lock:
@@ -2088,8 +2175,13 @@ def _merge(job_id: int) -> None:
                     custom_bgm_path=folder / "custom_bgm.mp3",
                 )
 
-        # Resolve episode highlight covers (local or NAS) for 1.6s Cinema Intro Card + 2.0s Cliffhanger Outro Card
-        from app.services.cover_generator import episode_cover_path
+        # Cover-Before-Merge: generate 9:16 + 16:9 Episode Highlight Covers BEFORE resolving intro cards
+        from app.services.cover_generator import episode_cover_path, generate_episode_cover
+        if not local_preview and episode.series is not None:
+            try:
+                generate_episode_cover(episode.series, episode, ratios=("9x16", "16x9"))
+            except Exception:
+                pass
         ep_cov_9 = episode_cover_path(episode.series_id, episode.id, "9x16")
         ep_cov_16 = episode_cover_path(episode.series_id, episode.id, "16x9")
         for _cp_img in (ep_cov_9, ep_cov_16):
@@ -2122,6 +2214,17 @@ def _merge(job_id: int) -> None:
             outputs_to_upload.append(out_16_9)
         elif aspect_mode == "both":
             # Build BOTH native 9:16 AND native 16:9 Full HD (1080p) with properly proportioned Prompt subtitles + watermark!
+            clips_16: list[Path] = []
+            for s in scenes:
+                cp16 = folder / f"scene_{s.scene_order:02d}_16x9.mp4"
+                if not cp16.is_file():
+                    try:
+                        ensure_local_file(cp16.resolve().relative_to(root).as_posix(), cp16)
+                    except Exception:
+                        pass
+                if cp16.is_file() and cp16.stat().st_size > 1000:
+                    clips_16.append(cp16)
+            use_clips_16 = clips_16 if len(clips_16) == len(scenes) else clips
             burn_master(
                 clips,
                 dialogues_for_sub,
@@ -2135,7 +2238,7 @@ def _merge(job_id: int) -> None:
             )
             _apply_bgm(master)
             burn_master(
-                clips,
+                use_clips_16,
                 dialogues_for_sub,
                 durations_for_sub,
                 out_16_9,
@@ -2197,17 +2300,119 @@ def _finish(job_id: int) -> None:
         job.completed_at = datetime.utcnow()
         job.error_log = None
         job.episode.status = "ready"
-        uid = job.episode.series.user_id if job.episode and job.episode.series else None
-        ep_title = job.episode.title if job.episode else f"Episode #{job.episode_id}"
-        ep_num = job.episode.episode_number if job.episode else 0
-        # Automatically generate 9:16 + 16:9 Episode Highlight Cover using Prompt font & offload to NAS
-        try:
-            if job.episode is not None and job.episode.series is not None:
-                from app.services.cover_generator import generate_episode_cover
-                generate_episode_cover(job.episode.series, job.episode, ratios=("9x16", "16x9"))
-        except Exception:
-            pass
+        episode = job.episode
+        series = episode.series if episode else None
+        uid = series.user_id if series else None
+        ep_title = episode.title if episode else f"Episode #{job.episode_id}"
+        ep_num = episode.episode_number if episode else 0
         db.commit()
+
+        # Auto Post-Pack (each step guarded independently so optional failures never fail a completed render)
+        if episode is not None and series is not None:
+            root = settings.storage_path.resolve()
+            folder = settings.storage_path / f"series_{series.id}" / "episodes" / str(episode.id)
+            approved_scenes = [
+                s
+                for s in sorted(episode.scenes, key=lambda sc: sc.scene_order)
+                if getattr(s, "approval_status", "approved") == "approved"
+            ]
+            postpack_files: list[Path] = []
+
+            # 1) Safety fallback: ensure 9:16 + 16:9 covers exist
+            try:
+                from app.services.cover_generator import episode_cover_path, generate_episode_cover
+
+                cov9 = episode_cover_path(series.id, episode.id, "9x16")
+                cov16 = episode_cover_path(series.id, episode.id, "16x9")
+                if not cov9.is_file() or not cov16.is_file():
+                    generate_episode_cover(series, episode, ratios=("9x16", "16x9"))
+                for _c in (cov9, cov16):
+                    if _c.is_file():
+                        postpack_files.append(_c)
+            except Exception:
+                pass
+
+            # 2) Standalone .srt / .ass auto subtitle export
+            try:
+                from app.services.ffmpeg_composer import auto_generate_episode_subtitles
+
+                sub_style = load_episode_subtitle_style(series.id, episode.id)
+                sub_scenes = [
+                    {
+                        "dialogue": sc.dialogue_text or "",
+                        "clip_path": sc.clip_path,
+                        "audio_path": sc.audio_path,
+                        "duration": sc.duration_sec,
+                    }
+                    for sc in approved_scenes
+                ]
+                if sub_scenes:
+                    sub_res = auto_generate_episode_subtitles(
+                        series.id,
+                        episode.id,
+                        sub_scenes,
+                        size=(1080, 1920),
+                        subtitle_style=sub_style,
+                    )
+                    for _k in ("srt_path", "ass_path"):
+                        _p = sub_res.get(_k)
+                        if isinstance(_p, Path) and _p.is_file():
+                            postpack_files.append(_p)
+            except Exception:
+                pass
+
+            # 3) Teaser MP4 + thumbnail + export_pack.json
+            try:
+                from app.services.teaser_export import build_episode_teaser
+
+                if approved_scenes:
+                    build_episode_teaser(episode, approved_scenes)
+                    for _name in ("teaser_9x16.mp4", "teaser_thumb.jpg", "export_pack.json"):
+                        _tp = folder / _name
+                        if _tp.is_file():
+                            postpack_files.append(_tp)
+            except Exception:
+                pass
+
+            # 4) Hook / cliffhanger score (only if not yet computed)
+            try:
+                from app.services.hook_scorer import compute_and_save_hook_score, load_hook_score
+
+                if load_hook_score(series.id, episode.id) is None and approved_scenes:
+                    _gw_key = _user_secret(db, series.user_id, "ai_gateway")
+                    compute_and_save_hook_score(
+                        series_id=series.id,
+                        episode_id=episode.id,
+                        title=episode.title or "",
+                        cliffhanger_hook=episode.cliffhanger_hook or "",
+                        scenes=[
+                            {
+                                "dialogue": sc.dialogue_text or "",
+                                "visual": sc.visual_prompt or "",
+                                "duration": sc.duration_sec,
+                            }
+                            for sc in approved_scenes
+                        ],
+                        ai_gateway_key=_gw_key or "",
+                        origin=settings.ai_gateway_url,
+                    )
+                _hp = folder / "hook_score.json"
+                if _hp.is_file():
+                    postpack_files.append(_hp)
+            except Exception:
+                pass
+
+            # 5) Offload generated post-pack files to NAS
+            try:
+                pairs: list[tuple[Path, str]] = []
+                for _pf in postpack_files:
+                    if _pf.is_file():
+                        pairs.append((_pf, _pf.resolve().relative_to(root).as_posix()))
+                if pairs:
+                    upload_many(pairs)
+            except Exception:
+                pass
+
         _notify_user(
             uid,
             f"เรนเดอร์เสร็จแล้ว: ตอนที่ {ep_num}",

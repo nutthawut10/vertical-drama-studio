@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -833,42 +834,57 @@ def burn_master(
 
         for index, clip in enumerate(clips):
             out = work / f"{index + 1:02d}.mp4"
-            audio_ok = has_audio(clip)
-            src_w, src_h = probe_dimensions(clip)
-            orient_mismatch = (
-                src_w > 0
-                and src_h > 0
-                and ((src_w < src_h and width > height) or (src_w > src_h and height > width))
+            info = _probe_video_stream(clip)
+            src_w, src_h = info["width"], info["height"]
+            audio_ok = info["has_audio"]
+            if src_w == 0 and src_h == 0:
+                audio_ok = has_audio(clip)
+                src_w, src_h = probe_dimensions(clip)
+            can_stream_copy = (
+                src_w == width
+                and src_h == height
+                and info["codec_name"] == "h264"
+                and info["pix_fmt"] == "yuv420p"
+                and info["audio_codec"] == "aac"
             )
-            args = [ffmpeg_path(), "-y", "-i", str(clip)]
-            if not audio_ok:
-                # every segment must carry an audio track, otherwise the concat step drops/desyncs sound
-                args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
-            if orient_mismatch:
-                # Dual-format safety: blurred cinema pillarbox/letterbox preserves full actor framing (never chops faces!)
-                fc_seg = (
-                    f"[0:v]split[bg][fg];"
-                    f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},boxblur=20:5,eq=brightness=-0.12[bgb];"
-                    f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease[fgs];"
-                    f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2,fps=30,setsar=1,{cinema_grade}[vseg]"
-                )
-                args += [
-                    "-filter_complex", fc_seg,
-                    "-map", "[vseg]", "-map", "0:a:0" if audio_ok else "1:a:0",
-                ]
+            if can_stream_copy:
+                # Fast path: clip already matches target resolution/codec/pix_fmt with AAC audio
+                _run([ffmpeg_path(), "-y", "-i", str(clip), "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", str(out)])
             else:
+                orient_mismatch = (
+                    src_w > 0
+                    and src_h > 0
+                    and ((src_w < src_h and width > height) or (src_w > src_h and height > width))
+                )
+                args = [ffmpeg_path(), "-y", "-i", str(clip)]
+                if not audio_ok:
+                    # every segment must carry an audio track, otherwise the concat step drops/desyncs sound
+                    args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
+                if orient_mismatch:
+                    # Dual-format safety: blurred cinema pillarbox/letterbox preserves full actor framing (never chops faces!)
+                    fc_seg = (
+                        f"[0:v]split[bg][fg];"
+                        f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},boxblur=20:5,eq=brightness=-0.12[bgb];"
+                        f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease[fgs];"
+                        f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2,fps=30,setsar=1,{cinema_grade}[vseg]"
+                    )
+                    args += [
+                        "-filter_complex", fc_seg,
+                        "-map", "[vseg]", "-map", "0:a:0" if audio_ok else "1:a:0",
+                    ]
+                else:
+                    args += [
+                        "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,setsar=1,{cinema_grade}",
+                        "-map", "0:v:0", "-map", "0:a:0" if audio_ok else "1:a:0",
+                    ]
                 args += [
-                    "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,setsar=1,{cinema_grade}",
-                    "-map", "0:v:0", "-map", "0:a:0" if audio_ok else "1:a:0",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
                 ]
-            args += [
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
-            ]
-            if not audio_ok:
-                args += ["-shortest"]
-            args += [str(out)]
-            _run(args)
+                if not audio_ok:
+                    args += ["-shortest"]
+                args += [str(out)]
+                _run(args)
             scaled.append(out)
             measured = probe_duration(out)
             fallback = float(durations[index]) if index < len(durations) else 4.0
@@ -893,7 +909,16 @@ def burn_master(
             encoding="utf-8",
         )
         merged = work / "merged.mp4"
-        _run([ffmpeg_path(), "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(merged)])
+        try:
+            _run([ffmpeg_path(), "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(merged)])
+        except subprocess.CalledProcessError:
+            # Fallback to re-encode if stream-copied segments have mismatched timebases/parameters
+            _run([
+                ffmpeg_path(), "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list),
+                "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
+                str(merged),
+            ])
         st = {**DEFAULT_STYLE, **(subtitle_style or {})}
         st["font_family"] = str(st.get("font_family") or "Prompt").strip() or "Prompt"
         hide_speaker = bool(st.get("hide_speaker", True))
@@ -1062,6 +1087,60 @@ def export_ratios(master_9_16: Path, out_4_5: Path | None, out_16_9: Path | None
                 str(dest),
             ]
         )
+
+
+def _probe_video_stream(path: Path) -> dict:
+    """Probe primary video/audio stream metadata with ffprobe for fast stream-copy decisions."""
+    result = {
+        "codec_name": None,
+        "width": 0,
+        "height": 0,
+        "pix_fmt": None,
+        "audio_codec": None,
+        "sample_rate": 0,
+        "channels": 0,
+        "has_audio": False,
+    }
+    ffprobe = shutil.which("ffprobe") or "ffprobe"
+    try:
+        out = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,codec_name,width,height,pix_fmt,sample_rate,channels",
+                "-of",
+                "json",
+                str(path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        data = json.loads(out.stdout or "{}")
+        for stream in data.get("streams") or []:
+            stype = stream.get("codec_type")
+            if stype == "video" and result["codec_name"] is None:
+                result["codec_name"] = stream.get("codec_name")
+                result["width"] = int(stream.get("width") or 0)
+                result["height"] = int(stream.get("height") or 0)
+                result["pix_fmt"] = stream.get("pix_fmt")
+            elif stype == "audio" and not result["has_audio"]:
+                result["has_audio"] = True
+                result["audio_codec"] = stream.get("codec_name")
+                try:
+                    result["sample_rate"] = int(stream.get("sample_rate") or 0)
+                except (TypeError, ValueError):
+                    result["sample_rate"] = 0
+                try:
+                    result["channels"] = int(stream.get("channels") or 0)
+                except (TypeError, ValueError):
+                    result["channels"] = 0
+    except Exception:
+        pass
+    return result
 
 
 def probe_dimensions(path: Path) -> tuple[int, int]:
