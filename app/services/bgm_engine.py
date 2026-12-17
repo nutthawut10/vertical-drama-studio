@@ -187,7 +187,7 @@ def ensure_bgm_track(mood: str, duration_sec: float = 36.0) -> Path | None:
         subprocess.run(
             [
                 ffmpeg, "-y", "-f", "lavfi",
-                "-i", f"aevalsrc={spec['expr']}:s=44100:d={dur:.1f}",
+                "-i", f"aevalsrc='{spec['expr']}':s=44100:d={dur:.1f}",
                 "-af", af,
                 "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k",
                 str(tmp),
